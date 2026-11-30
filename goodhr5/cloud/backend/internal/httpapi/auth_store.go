@@ -48,6 +48,7 @@ type passwordLoginFailures struct {
 type loginCode struct {
 	Code      string
 	ExpiresAt time.Time
+	Failures  int
 }
 
 func NewMemoryAuthStore() *MemoryAuthStore {
@@ -94,6 +95,7 @@ func (s *MemoryAuthStore) ClearPasswordLoginFailures(email string) error {
 	return nil
 }
 
+// SaveLoginCode 保存新登录验证码，并重置该验证码的错误次数。
 func (s *MemoryAuthStore) SaveLoginCode(email string, code string, ttl time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,6 +107,7 @@ func (s *MemoryAuthStore) SaveLoginCode(email string, code string, ttl time.Dura
 	return nil
 }
 
+// ConsumeLoginCode 原子校验登录验证码；累计输错三次后删除，正确验证码也不能再使用。
 func (s *MemoryAuthStore) ConsumeLoginCode(email string, code string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -113,11 +116,17 @@ func (s *MemoryAuthStore) ConsumeLoginCode(email string, code string) (bool, err
 	if !ok {
 		return false, nil
 	}
-	if s.now().After(saved.ExpiresAt) {
+	if !s.now().Before(saved.ExpiresAt) {
 		delete(s.codes, email)
 		return false, nil
 	}
 	if saved.Code != code {
+		saved.Failures++
+		if saved.Failures >= maxLoginCodeAttempts {
+			delete(s.codes, email)
+		} else {
+			s.codes[email] = saved
+		}
 		return false, nil
 	}
 

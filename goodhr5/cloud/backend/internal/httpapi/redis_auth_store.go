@@ -1,3 +1,4 @@
+// 本文件负责Redis登录认证存储，原子校验验证码并管理登录会话。
 package httpapi
 
 import (
@@ -34,27 +35,51 @@ func (s *RedisAuthStore) Ping(ctx context.Context) error {
 	return nil
 }
 
+// SaveLoginCode 原子保存新登录验证码并重置错误次数，兼容现有字符串验证码。
 func (s *RedisAuthStore) SaveLoginCode(email string, code string, ttl time.Duration) error {
-	return s.client.Set(context.Background(), loginCodeKey(email), code, ttl).Err()
+	ctx := context.Background()
+	key, failures := loginCodeKey(email), loginCodeFailuresKey(email)
+	if ttl <= 0 {
+		return s.client.Del(ctx, key, failures).Err()
+	}
+	_, err := s.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Set(ctx, key, code, ttl)
+		pipe.Del(ctx, failures)
+		return nil
+	})
+	return err
 }
 
+// consumeLoginCodeScript 在同一原子操作内计错和消费，防止并发请求绕过三次限制或重复登录。
+var consumeLoginCodeScript = redis.NewScript(`
+local saved=redis.call('GET',KEYS[1])
+if not saved then
+ redis.call('DEL',KEYS[2])
+ return 0
+end
+local ttl=redis.call('PTTL',KEYS[1])
+if ttl<=0 then
+ redis.call('DEL',KEYS[1],KEYS[2])
+ return 0
+end
+if saved==ARGV[1] then
+ redis.call('DEL',KEYS[1],KEYS[2])
+ return 1
+end
+local failures=redis.call('INCR',KEYS[2])
+if failures>=tonumber(ARGV[2]) then
+ redis.call('DEL',KEYS[1],KEYS[2])
+else
+ redis.call('PEXPIRE',KEYS[2],ttl)
+end
+return 0
+`)
+
+// ConsumeLoginCode 校验登录验证码；累计输错三次立即失效，错误计数不会延长验证码有效期。
 func (s *RedisAuthStore) ConsumeLoginCode(email string, code string) (bool, error) {
-	ctx := context.Background()
-	key := loginCodeKey(email)
-	saved, err := s.client.Get(ctx, key).Result()
-	if err == redis.Nil {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if saved != code {
-		return false, nil
-	}
-	if err := s.client.Del(ctx, key).Err(); err != nil {
-		return false, err
-	}
-	return true, nil
+	result, err := consumeLoginCodeScript.Run(context.Background(), s.client,
+		[]string{loginCodeKey(email), loginCodeFailuresKey(email)}, code, maxLoginCodeAttempts).Int()
+	return result == 1, err
 }
 
 // SavePasswordResetCode 在 Redis 保存一个只能用于重置密码的验证码。
@@ -223,6 +248,11 @@ func passwordFailuresKey(email string) string {
 
 func loginCodeKey(email string) string {
 	return "login_code:" + email
+}
+
+// loginCodeFailuresKey 返回当前登录验证码的错误计数键，保存新验证码时一并重置。
+func loginCodeFailuresKey(email string) string {
+	return "login_code_failures:" + email
 }
 
 // passwordResetCodeKey 返回重置密码验证码的 Redis 键，与登录验证码分开存放。

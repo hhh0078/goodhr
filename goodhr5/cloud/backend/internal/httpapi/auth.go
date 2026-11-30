@@ -18,6 +18,7 @@ import (
 )
 
 const codeTTL = 5 * time.Minute
+const maxLoginCodeAttempts = 3
 const sessionTTL = 30 * 24 * time.Hour
 const passwordFailureTTL = 15 * time.Minute
 const maxPasswordLoginAttempts = 5
@@ -173,10 +174,6 @@ func (s *AuthService) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	code := strings.TrimSpace(req.Code)
-	if len(code) != 4 {
-		writeError(w, http.StatusBadRequest, "invalid code")
-		return
-	}
 	if !accountExists && !req.AgreementAccepted {
 		writeError(w, http.StatusForbidden, "请先阅读并同意 GoodHR 使用协议")
 		return
@@ -209,7 +206,11 @@ func (s *AuthService) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !matched {
-		writeError(w, http.StatusUnauthorized, "验证码错误或已过期")
+		status := http.StatusUnauthorized
+		if len(code) != 4 {
+			status = http.StatusBadRequest
+		}
+		writeError(w, status, "验证码错误")
 		return
 	}
 	if !accountExists {
@@ -480,7 +481,7 @@ func (s *AuthService) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	code := strings.TrimSpace(req.Code)
 	if len(code) != 4 {
-		writeError(w, http.StatusBadRequest, "invalid code")
+		writeError(w, http.StatusBadRequest, "验证码错误")
 		return
 	}
 	if err := validateNewPassword(req.Password); err != nil {
@@ -493,7 +494,7 @@ func (s *AuthService) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !matched {
-		writeError(w, http.StatusUnauthorized, "验证码错误或已过期")
+		writeError(w, http.StatusUnauthorized, "验证码错误")
 		return
 	}
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
