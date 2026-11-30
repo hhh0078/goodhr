@@ -110,6 +110,8 @@ async function mockWechat(page: Page, options: Partial<MockState> = {}) {
       encoding_aes_key: "",
       encoding_aes_key_configured: true,
       message_mode: "safe",
+      follow_reply: "感谢关注，首次绑定赠送 {reward_days} 天会员。",
+      login_success_reply: "登录成功\n作者同时承接小程序、后台系统、官网、AI系统 等等软件开发。有需要的可以联系我免费出方案。同时也有介绍费。",
       reward_days: 5,
       qr_image_url: "",
       callback_url: "https://goodhr.58it.cn/api/wechat-official/callback",
@@ -795,6 +797,37 @@ test("公众号专用表单保存空 AES 保留密钥，模式可筛选，只读
   await page.getByRole("menuitem", { name: /帮助中心/ }).click();
   await expect(page.locator(".cm-editor")).toBeVisible();
 });
+
+for (const width of [1390, 390]) {
+  test(`关注与登录回复独立编辑保存，换行重载保留，长度校验（${width}px）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const state = await mockWechat(page, { bound: true });
+    await page.goto("/admin/system-config?key=system.wechat_official_account");
+    const follow = page.getByLabel("关注回复", { exact: true });
+    const login = page.getByLabel("登录回复", { exact: true });
+    await expect(follow).toHaveValue(String(state.config.follow_reply));
+    await expect(login).toHaveValue(String(state.config.login_success_reply));
+    await login.fill("字".repeat(501));
+    await expect(page.getByText("登录回复有点长，请缩短到 500 字以内", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "保存当前配置", exact: true })).toBeDisabled();
+    const followText = "欢迎关注 GoodHR\n首次绑定赠送 {reward_days} 天会员。";
+    const loginText = "登录成功\n作者同时承接小程序、后台系统、官网、AI系统 等等软件开发。有需要的可以联系我免费出方案。同时也有介绍费。";
+    await follow.fill(followText);
+    await login.fill(loginText);
+    await page.getByRole("button", { name: "保存当前配置", exact: true }).click();
+    await expect(page.getByText("公众号配置已保存", { exact: true })).toBeVisible();
+    const saved = JSON.parse(state.calls.find(call => call.method === "PUT")!.body.config_value);
+    expect(saved).toMatchObject({ follow_reply: followText, login_success_reply: loginText, encoding_aes_key: "" });
+    await page.reload();
+    await expect(follow).toHaveValue(followText);
+    await expect(login).toHaveValue(loginText);
+    await expect(page.getByRole("button", { name: "保存当前配置", exact: true })).toBeDisabled();
+    await follow.scrollIntoViewIfNeeded();
+    await mkdir("../../../output/playwright", { recursive: true });
+    await page.screenshot({ path: `../../../output/playwright/wechat-replies-${width}.png`, fullPage: true });
+    expect(state.errors).toEqual([]);
+  });
+}
 
 test("新密钥必填且格式校验，旧密钥可留空，公众号禁用可保存草稿", async ({
   page,

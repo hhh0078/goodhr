@@ -212,7 +212,7 @@ func (s *WechatOfficialService) handleLoginMessage(ctx context.Context, config W
 		return "这个登录码已过期或没对上，请回 GoodHR 重新生成。", nil
 	}
 	log.Printf("GoodHR wechat login_message status=approved")
-	return "微信确认好了，请回刚才的 GoodHR 登录页，页面会自动进入。只发送你自己登录页上的验证码。", nil
+	return wechatReplyText(config.LoginSuccessReply, defaultWechatLoginSuccessReply), nil
 }
 
 // wechatLoginClientIP 仅接受本机或内网反向代理写入的单个真实IP，公网直连不能伪造限流来源。

@@ -271,7 +271,7 @@ func TestWechatLoginExistingFollowerAndLegacyCode(t *testing.T) {
 		}
 		response := wechatTestCallback(t, s, config, wechatTestMessage(config, now, openID, "text", "验证码："+code), true)
 		reply := wechatTestReply(t, response, config, true, openID)
-		if !strings.Contains(reply, "微信确认好了") {
+		if reply != defaultWechatLoginSuccessReply {
 			t.Fatal(reply)
 		}
 		if got := pollWechatLoginForTest(t, s, ticket, true); got["access_token"] == nil {
@@ -294,7 +294,7 @@ func TestWechatLoginNumericCode(t *testing.T) {
 		t.Fatal("登录码未与绑定码互斥", reserved, err)
 	}
 	response := wechatTestCallback(t, s, config, wechatTestMessage(config, s.wechatOfficial.now(), "numeric-follower", "text", code), true)
-	if reply := wechatTestReply(t, response, config, true, "numeric-follower"); !strings.Contains(reply, "微信确认好了") {
+	if reply := wechatTestReply(t, response, config, true, "numeric-follower"); reply != defaultWechatLoginSuccessReply {
 		t.Fatal(reply)
 	}
 	if result := pollWechatLoginForTest(t, s, ticket, true); result["access_token"] == nil {

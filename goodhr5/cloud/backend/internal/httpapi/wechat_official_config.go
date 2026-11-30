@@ -8,10 +8,15 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const wechatOfficialConfigKey = "system.wechat_official_account"
 const defaultWechatFollowRewardDays = 2
+
+// 默认关注文案中的奖励天数在回复时替换，沿用原有绑定提示和作者联系方式。
+const defaultWechatFollowReply = "感谢关注。回到 GoodHR 记下4位数字绑定码，再发到这里，首次绑定赠送 {reward_days} 天会员。已领过的朋友也能重新绑定，后续通知我继续认真送达。" + wechatFollowAuthorNotice
+const defaultWechatLoginSuccessReply = "登录成功\n作者同时承接小程序、后台系统、官网、AI系统 等等软件开发。有需要的可以联系我免费出方案。同时也有介绍费。"
 
 // loadWechatFollowRewardDays 从注册赠送所在的配置组读取关注天数，缺失时默认赠送两天。
 func loadWechatFollowRewardDays(store SystemConfigStore) (int, error) {
@@ -48,20 +53,31 @@ func parseWechatFollowRewardDays(raw string) (int, error) {
 // WechatOfficialConfig 保存回调与关注绑定配置，仅允许超级管理员编辑。
 type WechatOfficialConfig struct {
 	// LoginEnabled 独立控制免密登录，旧配置未填写时默认启用已配置的回调，不改变关注奖励。
-	LoginEnabled   *bool  `json:"login_enabled,omitempty"`
-	Enabled        bool   `json:"enabled"`
-	AccountName    string `json:"account_name"`
-	AppID          string `json:"app_id"`
-	OriginalID     string `json:"original_id"`
-	Token          string `json:"token"`
-	EncodingAESKey string `json:"encoding_aes_key"`
-	QRImageURL     string `json:"qr_image_url"`
-	MessageMode    string `json:"message_mode"`
+	LoginEnabled      *bool  `json:"login_enabled,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	AccountName       string `json:"account_name"`
+	AppID             string `json:"app_id"`
+	OriginalID        string `json:"original_id"`
+	Token             string `json:"token"`
+	EncodingAESKey    string `json:"encoding_aes_key"`
+	QRImageURL        string `json:"qr_image_url"`
+	MessageMode       string `json:"message_mode"`
+	FollowReply       string `json:"follow_reply,omitempty"`
+	LoginSuccessReply string `json:"login_success_reply,omitempty"`
 }
 
 // defaultWechatOfficialConfig 返回不含任何凭据、默认停用的公众号配置。
 func defaultWechatOfficialConfig() WechatOfficialConfig {
-	return WechatOfficialConfig{AccountName: "GoodHR", MessageMode: "safe"}
+	return WechatOfficialConfig{AccountName: "GoodHR", MessageMode: "safe", FollowReply: defaultWechatFollowReply, LoginSuccessReply: defaultWechatLoginSuccessReply}
+}
+
+// wechatReplyText 返回管理员原文并保留换行，留空或纯空白时使用默认回复。
+// text 为配置文案，fallback 为默认文案，返回实际发送的文本。
+func wechatReplyText(text, fallback string) string {
+	if strings.TrimSpace(text) == "" {
+		return fallback
+	}
+	return text
 }
 
 // loadWechatOfficialConfig 读取独立私有配置并填充展示默认值。
@@ -100,6 +116,11 @@ func (c WechatOfficialConfig) configured() bool {
 
 // validateWechatOfficialConfig 校验已填写的值，启用时要求所有回调参数齐全。
 func validateWechatOfficialConfig(c WechatOfficialConfig) error {
+	for label, text := range map[string]string{"关注回复": c.FollowReply, "登录回复": c.LoginSuccessReply} {
+		if utf8.RuneCountInString(text) > 500 {
+			return errors.New(label + "有点长，请缩短到 500 字以内")
+		}
+	}
 	if c.MessageMode != "" && c.MessageMode != "safe" && c.MessageMode != "compat" && c.MessageMode != "plaintext" {
 		return errors.New("消息模式请选安全、兼容或明文模式")
 	}
@@ -207,7 +228,7 @@ func canonicalWechatOfficialFields(values map[string]json.RawMessage) (map[strin
 	for key, value := range values {
 		canonical := key
 		switch strings.ToLower(key) {
-		case "enabled", "login_enabled", "account_name", "app_id", "original_id", "token", "encoding_aes_key", "qr_image_url", "message_mode", "encoding_aes_key_configured", "callback_url", "reward_days":
+		case "enabled", "login_enabled", "account_name", "app_id", "original_id", "token", "encoding_aes_key", "qr_image_url", "message_mode", "follow_reply", "login_success_reply", "encoding_aes_key_configured", "callback_url", "reward_days":
 			canonical = strings.ToLower(key)
 		}
 		if _, exists := result[canonical]; exists {
@@ -237,6 +258,10 @@ func redactWechatOfficialRecord(record SystemConfig, rewardDays ...int) SystemCo
 	}
 	values["encoding_aes_key"] = ""
 	values["encoding_aes_key_configured"] = configured
+	for field, fallback := range map[string]string{"follow_reply": defaultWechatFollowReply, "login_success_reply": defaultWechatLoginSuccessReply} {
+		text, _ := values[field].(string)
+		values[field] = wechatReplyText(text, fallback)
+	}
 	days := defaultWechatFollowRewardDays
 	if len(rewardDays) > 0 && rewardDays[0] >= 1 && rewardDays[0] <= 365 {
 		days = rewardDays[0]

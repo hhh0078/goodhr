@@ -34,9 +34,15 @@ export function parseOfficialConfig(value: string): ConfigValues {
   }
 }
 
-/** validateOfficialConfig 只校验已启用公众号的必要配置，AES 留空表示保留服务端密钥。 */
+/** validateOfficialConfig 校验回复文本和已启用公众号的必要配置，AES 留空表示保留服务端密钥。 */
 export function validateOfficialConfig(value: string) {
   const config = parseOfficialConfig(value);
+  for (const [key, label] of [["follow_reply", "关注回复"], ["login_success_reply", "登录回复"]]) {
+    if (config[key] !== undefined && typeof config[key] !== "string")
+      return `${label}请填写文字`;
+    if (Array.from(String(config[key] || "")).length > 500)
+      return `${label}有点长，请缩短到 500 字以内`;
+  }
   if (config.enabled === true) {
     if (!String(config.app_id || "").trim()) return "请填写公众号 AppID";
     if (!String(config.original_id || "").trim()) return "请填写公众号原始 ID";
@@ -118,6 +124,30 @@ export default function WechatOfficialConfigForm({
         description="把服务器地址、Token 和消息模式填到公众号后台。用户关注后发送绑定码，验证成功后领取一次会员奖励。安全消息也不需要 AppSecret。"
       />
       <Form layout="vertical" style={{ maxWidth: 720 }}>
+        <Form.Item
+          label="关注回复"
+          htmlFor="wechat-official-follow-reply"
+          extra="用户关注后发送，支持换行，最多 500 字。{reward_days} 会替换为当前赠送天数，留空恢复默认文案。"
+        >
+          <Input.TextArea
+            id="wechat-official-follow-reply"
+            value={String(config.follow_reply || "")}
+            autoSize={{ minRows: 4, maxRows: 10 }}
+            onChange={(event) => setField("follow_reply", event.target.value)}
+          />
+        </Form.Item>
+        <Form.Item
+          label="登录回复"
+          htmlFor="wechat-official-login-success-reply"
+          extra="微信登录码验证成功后发送，支持换行，最多 500 字。留空恢复默认文案，保存后下一条消息生效。"
+        >
+          <Input.TextArea
+            id="wechat-official-login-success-reply"
+            value={String(config.login_success_reply || "")}
+            autoSize={{ minRows: 4, maxRows: 10 }}
+            onChange={(event) => setField("login_success_reply", event.target.value)}
+          />
+        </Form.Item>
         <Form.Item label="启用公众号绑定" htmlFor="wechat-official-enabled">
           <Switch
             id="wechat-official-enabled"

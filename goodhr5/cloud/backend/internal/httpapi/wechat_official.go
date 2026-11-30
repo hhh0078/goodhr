@@ -371,7 +371,7 @@ func (s *WechatOfficialService) handleMessage(ctx context.Context, config Wechat
 				if err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("感谢关注。回到 GoodHR 记下4位数字绑定码，再发到这里，首次绑定赠送 %d 天会员。已领过的朋友也能重新绑定，后续通知我继续认真送达。", days) + wechatFollowAuthorNotice, nil
+				return strings.ReplaceAll(wechatReplyText(config.FollowReply, defaultWechatFollowReply), "{reward_days}", strconv.Itoa(days)), nil
 			}
 		}
 		return "", nil
