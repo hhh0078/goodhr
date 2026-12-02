@@ -78,6 +78,10 @@ func (f *Flow) runLoop(ctx context.Context, prepared shared.PreparedTask, runtim
 			message := "暂时没有新消息，我继续盯着"
 			if processed > 0 {
 				message = "本轮消息已处理，继续等新消息"
+			} else if counter, ok := runtime.(model.AutoReplyUnreadCounter); ok {
+				if remaining := counter.AutoReplyInboxUnread(); remaining != nil && *remaining > 0 {
+					message = fmt.Sprintf("消息入口还有 %d 条未读，继续翻找会话", *remaining)
+				}
 			}
 			shared.ReportProgress(f.Logger, prepared.Request.TaskID, message)
 		}

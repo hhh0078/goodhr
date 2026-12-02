@@ -31,6 +31,7 @@ func cleanBossAutoReplyPosition(value string) string {
 // InitializeAutoReplyPage 清理 Boss 遗留弹层。
 func (r *Runtime) InitializeAutoReplyPage(ctx context.Context, browser model.Browser, cfg model.Config, target *model.AutoReplyConversationSnapshot) error {
 	r.contactRows = nil
+	r.inboxScan = inboxScan{}
 	return initializeBossAutoReplyPage(ctx, browser, cfg, target)
 }
 
@@ -39,7 +40,7 @@ func (r *Runtime) ScanUnreadConversations(ctx context.Context, browser model.Bro
 	if err := ensureBossConversationDrawer(ctx, browser, cfg, true); err != nil {
 		return nil, err
 	}
-	return r.readBossContacts(ctx, browser, cfg)
+	return r.scanBossInbox(ctx, browser, cfg)
 }
 
 // OpenAutoReplyConversation 打开 Boss 会话并读取身份、岗位和差量历史。
@@ -154,7 +155,7 @@ func (r *Runtime) ReadOpenAutoReplyLatestMessage(ctx context.Context, browser mo
 	if readErr != nil || !found || strings.TrimSpace(name) != strings.TrimSpace(snapshot.CandidateName) {
 		return model.ConversationMessage{}, false, readErr
 	}
-	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot)
+	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot, false)
 	if err != nil || !matched {
 		return model.ConversationMessage{}, false, err
 	}

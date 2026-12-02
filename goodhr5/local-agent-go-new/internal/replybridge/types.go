@@ -29,6 +29,7 @@ type File struct {
 
 // Response 保存一次平台操作的真实观察证据。
 type Response struct {
+	InboxUnread   *int                                `json:"inbox_unread,omitempty"`
 	LocalPaths    []string                            `json:"-"`
 	Snapshot      model.AutoReplyConversationSnapshot `json:"snapshot"`
 	Conversations []model.Conversation                `json:"conversations,omitempty"`

@@ -255,6 +255,16 @@ type AutoReplyIdentityVerifier interface {
 	VerifyAutoReplyConversationIdentity(context.Context, Browser, Config, AutoReplyConversationSnapshot) error
 }
 
+// AutoReplyUnreadCounter 提供最近一次扫描到的平台总未读数，未提供角标的平台返回空值。
+type AutoReplyUnreadCounter interface {
+	AutoReplyInboxUnread() *int
+}
+
+// AutoReplyReceiptReader 从同一聊天读取包含触发来信的回执窗口，限已发消息的只读核对。
+type AutoReplyReceiptReader interface {
+	ReadAutoReplyReceiptWindow(context.Context, Browser, Config, AutoReplyConversationSnapshot) ([]ConversationMessage, bool, error)
+}
+
 // AutoReplyContactInspector 只打开并核实会话头，支持按 HistoryAfter 读取消息的平台才实现。
 type AutoReplyContactInspector interface {
 	InspectAutoReplyContact(context.Context, Browser, Config, Conversation) (AutoReplyConversationSnapshot, error)

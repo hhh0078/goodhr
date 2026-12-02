@@ -37,7 +37,7 @@ func verifyBossOpenAction(ctx context.Context, browser model.Browser, cfg model.
 	}
 	// 同一个实时核验已经覆盖原页、姓名、原生编号和岗位，避免每个动作重复读三轮身份。
 	snapshot.DeliveryPageURL = page
-	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot)
+	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot, false)
 	if err != nil {
 		return err
 	}
@@ -45,4 +45,30 @@ func verifyBossOpenAction(ctx context.Context, browser model.Browser, cfg model.
 		return fmt.Errorf("当前聊天身份或岗位已变化，这一步暂不继续")
 	}
 	return nil
+}
+
+// ReadAutoReplyReceiptWindow 在同一聊天内围绕原来信读取回执。跨时间组时保留来信和己方气泡，读取前后独立核对身份。
+func (r *Runtime) ReadAutoReplyReceiptWindow(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) ([]model.ConversationMessage, bool, error) {
+	if snapshot.DeliveryPageURL == "" || snapshot.ExpectedSendMessageKey == "" {
+		return nil, false, fmt.Errorf("回读 BOSS 回复需要原页面和触发来信")
+	}
+	verify := func() error {
+		matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot, true)
+		if err == nil && !matched {
+			return model.ErrAutoReplyConversationNotOpen
+		}
+		return err
+	}
+	if err := verify(); err != nil {
+		return nil, false, err
+	}
+	// 平台没有公开消息编号；复用历史读取来核准组内重复次序，不能只返回最新一个时间组。
+	history, err := readBossHistoryWindow(ctx, browser, cfg, []string{snapshot.ExpectedSendMessageKey}, 64, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	if err = verify(); err != nil {
+		return nil, false, err
+	}
+	return history.Messages, history.HistoryComplete, nil
 }

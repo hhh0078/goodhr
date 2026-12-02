@@ -19,9 +19,10 @@ type CallFunc func(context.Context, string, any, any) error
 // Platform 实现自动回复所需的平台接口，其余招聘功能仍由原平台实现。
 type Platform struct {
 	model.Runtime
-	id      string
-	call    CallFunc
-	tempDir string
+	id          string
+	call        CallFunc
+	tempDir     string
+	inboxUnread *int
 }
 
 // NewPlatform 创建服务器侧平台代理，临时文件仅保存到服务器目录。
@@ -51,7 +52,13 @@ func (p *Platform) InitializeMessagesPage(context.Context, model.Browser, model.
 func (p *Platform) ScanUnreadConversations(ctx context.Context, _ model.Browser, _ model.Config) ([]model.Conversation, error) {
 	var response Response
 	err := p.call(ctx, "scan", Request{}, &response)
+	p.inboxUnread = response.InboxUnread
 	return response.Conversations, err
+}
+
+// AutoReplyInboxUnread 返回本轮设备扫描实际提供的角标；旧设备未回传时沿用原有提示。
+func (p *Platform) AutoReplyInboxUnread() *int {
+	return p.inboxUnread
 }
 
 // InspectAutoReplyContact 获取不改变当前聊天的联系人核验结果。
