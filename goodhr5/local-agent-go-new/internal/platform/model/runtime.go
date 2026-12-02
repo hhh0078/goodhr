@@ -80,42 +80,43 @@ type ConfiguredAction struct {
 
 // Behavior 表示平台翻页、详情和岗位选择行为。
 type Behavior struct {
-	CandidateViewportTopInset    int    `json:"candidate_viewport_top_inset"`    // 推荐页完整卡片起点的固定顶部遮挡，不与后续操作避让混用。
-	CandidateViewportBottomInset int    `json:"candidate_viewport_bottom_inset"` // 推荐页完整卡片起点的固定底部遮挡，默认不额外扣减。
-	CandidateSearchFromViewport  bool   `json:"candidate_search_from_viewport"`  // 显式启用的搜索页也从当前完整卡片开始，后续翻页仍正常进行。
-	CandidateStartFromViewport   bool   `json:"candidate_start_from_viewport"`   // 推荐页从当前首张完整卡片起跑，搜索页由独立配置决定。
-	CandidateUniqueIdentity      bool   `json:"candidate_unique_identity"`       // 名单可换序的平台按完整身份唯一定位，不把启动行号永久绑定给后续动作。
-	CandidateIdentityField       string `json:"candidate_identity_field"`        // 显式指定的稳定属性字段仅在原行内核对，缺少或变化时拒绝动作，不改用姓名年龄。
-	CandidateResumeByIdentity    bool   `json:"candidate_resume_by_identity"`    // 推荐列表按唯一身份寻找断点，允许真实滚轮分批加载；零值保留严格前缀核对。
-	SkipGreetingPhoneRequest     bool   `json:"skip_greeting_phone_request"`     // 主动打招呼忽略电话索要勾选；零值保留其他平台行为。
-	SkipGreetingInfoRequests     bool   `json:"skip_greeting_info_requests"`     // 仅主动打招呼跳过电话、微信和简历索要；零值保留原行为，不影响自动回复。
-	AutoReplyAllContactInbox     bool   `json:"auto_reply_all_contact_inbox"`    // 扫描全部联系人，主流程按本机水位发现待核实的消息。
-	AutoReplyNativeInfoRequests  bool   `json:"auto_reply_native_info_requests"` // 资料索要使用平台原生能力，未满足平台条件时明确暂缓且不降级成文字。
-	SupportsPostDeletionHistory  bool   `json:"supports_post_deletion_history"`  // 可按稳定会话核身并且只读取删除后的消息。
-	AutoReplyResumeLoadsHistory  bool   `json:"auto_reply_resume_loads_history"` // 平台采集简历时自行加载并核验来源，公共流程无需先读历史再回到底部。
-	AutoReplyAvatarContainerKey  string `json:"auto_reply_avatar_container_key"` // 聊天历史内的头像使用已有滚动容器限定截图；页头头像无需配置。
-	CandidateTopInset            int    `json:"candidate_top_inset"`             // 卡片操作需避让的固定页头高度，单位CSS像素；零表示无需平台额外避让。
-	CandidateBottomInset         int    `json:"candidate_bottom_inset"`          // 实际操作按钮需避让的底部浮层高度，单位CSS像素；零保持旧平台行为。
-	RequestResumeMessage         string `json:"request_resume_message"`          // 平台邀请投递尚未验证时，在当前聊天框索要附件简历的文案。
-	SupportsPaging               bool   `json:"supports_paging"`
-	CandidateListMode            string `json:"candidate_list_mode"`
-	AttachmentMode               string `json:"attachment_mode"`
-	AttachmentAllowedScheme      string `json:"attachment_allowed_scheme"`
-	AttachmentAllowedHost        string `json:"attachment_allowed_host"`
-	AttachmentAllowedPath        string `json:"attachment_allowed_path"`
-	AttachmentPreviewPath        string `json:"attachment_preview_path"` // 从当前可见预览文件地址验证的路径前缀，未知形态不得推测下载地址。
-	SkipPositionSelection        bool   `json:"skip_position_selection"`
-	DirectPositionSelection      bool   `json:"direct_position_selection"`
-	SelectFirstPositionResult    bool   `json:"select_first_position_result"`
-	NeedsDetail                  bool   `json:"needs_detail"`
-	StitchDetailScreenshots      bool   `json:"stitch_detail_screenshots"`
-	DetailScreenshotMaxParts     int    `json:"detail_screenshot_max_parts"`     // 平台详情截图分段上限；零保持20段，不能把达到上限当作完整。
-	DetailScreenshotViewportOnly bool   `json:"detail_screenshot_viewport_only"` // 截取可见视口交集，避免元素截图隐式滚动或展开整个长元素。
-	DetailCloseEscapeFirst       bool   `json:"detail_close_escape_first"`       // 先按 Escape 并确认详情消失，未关闭时才点击备用关闭按钮。
-	AutoReplySendEnterFirst      bool   `json:"auto_reply_send_enter_first"`     // 自动回复优先用焦点已核验的回车发送。
-	AutoReplySingleLineMessages  bool   `json:"auto_reply_single_line_messages"` // 出站正文先把CRLF/LF换成普通空格，避免单行平台发送时直接连词。
-	MessageSendEnterFallback     bool   `json:"message_send_enter_fallback"`     // 发送按钮明确尚未点击时，允许聚焦输入框后按回车兜底。
-	MessageSendVerifyEmpty       bool   `json:"message_send_verify_empty"`       // 发送后确认输入框清空，避免把按键成功当成消息发送成功。
+	AutoReplyInboxSources        []string `json:"auto_reply_inbox_sources"`        // 明确允许回到自动回复消息入口的平台地址。
+	CandidateViewportTopInset    int      `json:"candidate_viewport_top_inset"`    // 推荐页完整卡片起点的固定顶部遮挡，不与后续操作避让混用。
+	CandidateViewportBottomInset int      `json:"candidate_viewport_bottom_inset"` // 推荐页完整卡片起点的固定底部遮挡，默认不额外扣减。
+	CandidateSearchFromViewport  bool     `json:"candidate_search_from_viewport"`  // 显式启用的搜索页也从当前完整卡片开始，后续翻页仍正常进行。
+	CandidateStartFromViewport   bool     `json:"candidate_start_from_viewport"`   // 推荐页从当前首张完整卡片起跑，搜索页由独立配置决定。
+	CandidateUniqueIdentity      bool     `json:"candidate_unique_identity"`       // 名单可换序的平台按完整身份唯一定位，不把启动行号永久绑定给后续动作。
+	CandidateIdentityField       string   `json:"candidate_identity_field"`        // 显式指定的稳定属性字段仅在原行内核对，缺少或变化时拒绝动作，不改用姓名年龄。
+	CandidateResumeByIdentity    bool     `json:"candidate_resume_by_identity"`    // 推荐列表按唯一身份寻找断点，允许真实滚轮分批加载；零值保留严格前缀核对。
+	SkipGreetingPhoneRequest     bool     `json:"skip_greeting_phone_request"`     // 主动打招呼忽略电话索要勾选；零值保留其他平台行为。
+	SkipGreetingInfoRequests     bool     `json:"skip_greeting_info_requests"`     // 仅主动打招呼跳过电话、微信和简历索要；零值保留原行为，不影响自动回复。
+	AutoReplyAllContactInbox     bool     `json:"auto_reply_all_contact_inbox"`    // 扫描全部联系人，主流程按本机水位发现待核实的消息。
+	AutoReplyNativeInfoRequests  bool     `json:"auto_reply_native_info_requests"` // 资料索要使用平台原生能力，未满足平台条件时明确暂缓且不降级成文字。
+	SupportsPostDeletionHistory  bool     `json:"supports_post_deletion_history"`  // 可按稳定会话核身并且只读取删除后的消息。
+	AutoReplyResumeLoadsHistory  bool     `json:"auto_reply_resume_loads_history"` // 平台采集简历时自行加载并核验来源，公共流程无需先读历史再回到底部。
+	AutoReplyAvatarContainerKey  string   `json:"auto_reply_avatar_container_key"` // 聊天历史内的头像使用已有滚动容器限定截图；页头头像无需配置。
+	CandidateTopInset            int      `json:"candidate_top_inset"`             // 卡片操作需避让的固定页头高度，单位CSS像素；零表示无需平台额外避让。
+	CandidateBottomInset         int      `json:"candidate_bottom_inset"`          // 实际操作按钮需避让的底部浮层高度，单位CSS像素；零保持旧平台行为。
+	RequestResumeMessage         string   `json:"request_resume_message"`          // 平台邀请投递尚未验证时，在当前聊天框索要附件简历的文案。
+	SupportsPaging               bool     `json:"supports_paging"`
+	CandidateListMode            string   `json:"candidate_list_mode"`
+	AttachmentMode               string   `json:"attachment_mode"`
+	AttachmentAllowedScheme      string   `json:"attachment_allowed_scheme"`
+	AttachmentAllowedHost        string   `json:"attachment_allowed_host"`
+	AttachmentAllowedPath        string   `json:"attachment_allowed_path"`
+	AttachmentPreviewPath        string   `json:"attachment_preview_path"` // 从当前可见预览文件地址验证的路径前缀，未知形态不得推测下载地址。
+	SkipPositionSelection        bool     `json:"skip_position_selection"`
+	DirectPositionSelection      bool     `json:"direct_position_selection"`
+	SelectFirstPositionResult    bool     `json:"select_first_position_result"`
+	NeedsDetail                  bool     `json:"needs_detail"`
+	StitchDetailScreenshots      bool     `json:"stitch_detail_screenshots"`
+	DetailScreenshotMaxParts     int      `json:"detail_screenshot_max_parts"`     // 平台详情截图分段上限；零保持20段，不能把达到上限当作完整。
+	DetailScreenshotViewportOnly bool     `json:"detail_screenshot_viewport_only"` // 截取可见视口交集，避免元素截图隐式滚动或展开整个长元素。
+	DetailCloseEscapeFirst       bool     `json:"detail_close_escape_first"`       // 先按 Escape 并确认详情消失，未关闭时才点击备用关闭按钮。
+	AutoReplySendEnterFirst      bool     `json:"auto_reply_send_enter_first"`     // 自动回复优先用焦点已核验的回车发送。
+	AutoReplySingleLineMessages  bool     `json:"auto_reply_single_line_messages"` // 出站正文先把CRLF/LF换成普通空格，避免单行平台发送时直接连词。
+	MessageSendEnterFallback     bool     `json:"message_send_enter_fallback"`     // 发送按钮明确尚未点击时，允许聚焦输入框后按回车兜底。
+	MessageSendVerifyEmpty       bool     `json:"message_send_verify_empty"`       // 发送后确认输入框清空，避免把按键成功当成消息发送成功。
 
 	CandidateViewportFallbackFirst bool `json:"candidate_viewport_fallback_first"` // 没有完整可见卡片时回到当前页首行作为备用起点，读取失败不兜底。
 

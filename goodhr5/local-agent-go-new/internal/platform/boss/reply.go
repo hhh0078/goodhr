@@ -36,7 +36,7 @@ func (r *Runtime) InitializeAutoReplyPage(ctx context.Context, browser model.Bro
 
 // ScanUnreadConversations 返回全部联系人，服务器按持久水位发现真实变化，不依赖已消费的未读红点。
 func (r *Runtime) ScanUnreadConversations(ctx context.Context, browser model.Browser, cfg model.Config) ([]model.Conversation, error) {
-	if err := ensureBossConversationDrawer(ctx, browser, cfg); err != nil {
+	if err := ensureBossConversationDrawer(ctx, browser, cfg, true); err != nil {
 		return nil, err
 	}
 	return r.readBossContacts(ctx, browser, cfg)

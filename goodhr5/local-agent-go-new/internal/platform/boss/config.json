@@ -39,6 +39,8 @@
   "_comment_candidate_read_timeout_ms": "仅正式候选人整批字段读取及补读共用约两分钟；点击、发送、滚动和探测预算保持原规则。",
   "_comment_max_items": "单次最多读取的候选人或会话数量。",
   "behavior": {
+    "auto_reply_inbox_sources": ["https://www.zhipin.com/", "https://www.zhipin.com/web/chat/index"],
+    "_comment_auto_reply_inbox_sources": "停在首页或独立消息页时，自动回复可回到已核对的推荐页右侧收件箱。",
     "candidate_start_from_viewport": true,
     "_comment_candidate_start_from_viewport": "仅无限滚动推荐页从当前屏幕首张完整卡片开始，不查旧断点；手动搜索页保留原分页与断点方式。",
     "candidate_viewport_top_inset": 100,

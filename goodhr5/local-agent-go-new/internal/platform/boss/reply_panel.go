@@ -13,7 +13,7 @@ import (
 
 // initializeBossAutoReplyPage 正常轮询复用原列表和聊天，只按Esc优先收起已核实的附件遮层。
 func initializeBossAutoReplyPage(ctx context.Context, browser model.Browser, cfg model.Config, target *model.AutoReplyConversationSnapshot) error {
-	page, err := bossAutoReplyPageURL(ctx, browser, cfg)
+	page, err := bossInboxPageURL(ctx, browser, cfg, target == nil)
 	if err != nil {
 		return err
 	}
