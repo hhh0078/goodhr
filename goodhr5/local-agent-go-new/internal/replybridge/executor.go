@@ -140,6 +140,9 @@ func (e *Executor) execute(ctx context.Context, action string, request Request) 
 		}
 	case "scan":
 		response.Conversations, err = e.Runtime.ScanUnreadConversations(ctx, e.Browser, e.Config)
+		if counter, ok := e.Runtime.(model.AutoReplyUnreadCounter); ok && err == nil {
+			response.InboxUnread = counter.AutoReplyInboxUnread()
+		}
 	case "inspect":
 		inspector, ok := e.Runtime.(model.AutoReplyContactInspector)
 		if !ok {
@@ -239,10 +242,26 @@ func (e *Executor) sendWithReceipt(ctx context.Context, r model.AutoReplyRuntime
 	if err = r.SendAutoReplyMessage(ctx, e.Browser, e.Config, snapshot, request.Message); err != nil {
 		return model.ConversationMessage{}, err
 	}
-	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	return e.readSendReceipt(ctx, r, snapshot, request.Message)
+}
+
+// readSendReceipt 仅核对原来信之后的新己方气泡。平台如需跨时间组核对，可提供专用只读能力。
+func (e *Executor) readSendReceipt(ctx context.Context, r model.AutoReplyRuntime, snapshot model.AutoReplyConversationSnapshot, message string) (model.ConversationMessage, error) {
+	timeout := 3 * time.Second
+	read := func(ctx context.Context) ([]model.ConversationMessage, bool, error) {
+		return r.ReadAutoReplyMessages(ctx, e.Browser, e.Config, snapshot, nil, 8)
+	}
+	if reader, ok := r.(model.AutoReplyReceiptReader); ok {
+		// BOSS 跨时间组时可能需要两次真实滚轮来核实顶部，外层命令的期限始终优先。
+		timeout = 15 * time.Second
+		read = func(ctx context.Context) ([]model.ConversationMessage, bool, error) {
+			return reader.ReadAutoReplyReceiptWindow(ctx, e.Browser, e.Config, snapshot)
+		}
+	}
+	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		rows, _, readErr := r.ReadAutoReplyMessages(readCtx, e.Browser, e.Config, snapshot, nil, 8)
+		rows, _, readErr := read(readCtx)
 		if readErr != nil {
 			return model.ConversationMessage{}, readErr
 		}
@@ -256,7 +275,7 @@ func (e *Executor) sendWithReceipt(ctx context.Context, r model.AutoReplyRuntime
 				seen = true
 				continue
 			}
-			if seen && key != "" && row.Direction == "self" && strings.TrimSpace(row.TextContent) == strings.TrimSpace(request.Message) {
+			if seen && key != "" && row.Direction == "self" && strings.TrimSpace(row.TextContent) == strings.TrimSpace(message) {
 				return row, nil
 			}
 		}

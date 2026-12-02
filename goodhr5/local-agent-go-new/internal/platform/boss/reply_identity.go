@@ -118,11 +118,11 @@ func (r *Runtime) VerifyAutoReplyConversationIdentity(ctx context.Context, brows
 	if !found {
 		return model.ErrAutoReplyConversationNotOpen
 	}
-	return verifyBossIdentityFields(ctx, browser, cfg, snapshot, name)
+	return verifyBossIdentityFields(ctx, browser, cfg, snapshot, name, false)
 }
 
 // verifyBossIdentityFields 复用本轮已读取的姓名，避免同一个身份核验再次读取相同节点。
-func verifyBossIdentityFields(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot, name string) error {
+func verifyBossIdentityFields(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot, name string, receiptOnly bool) error {
 	if snapshot.CandidateName == "" || snapshot.PlatformCandidateID == "" || snapshot.PlatformThreadID == "" {
 		return fmt.Errorf("指定BOSS会话的姓名或稳定编号不完整，暂不操作")
 	}
@@ -151,6 +151,10 @@ func verifyBossIdentityFields(ctx context.Context, browser model.Browser, cfg mo
 		if (!found || threadID == "") && strings.HasPrefix(snapshot.PlatformThreadID, "local:") {
 			return nil // 无key置顶行已由唯一可见联系人与三个原生按钮编号核实，路由键明确标为本地键。
 		}
+		// 发送后列表会重排。只读回执允许活动行暂时卸载，页面、岗位和三个聊天按钮仍必须对应发送前的原生编号。
+		if !found && receiptOnly && snapshot.DeliveryPageURL != "" && snapshot.ExpectedSendMessageKey != "" && snapshot.CommunicationPosition != "" && bossCandidateIDFromThread(snapshot.PlatformThreadID) == candidateID {
+			return nil
+		}
 		if !found || threadID == "" || threadID != snapshot.PlatformThreadID {
 			return fmt.Errorf("当前BOSS会话编号与指定会话不符，暂不操作")
 		}
@@ -159,7 +163,7 @@ func verifyBossIdentityFields(ctx context.Context, browser model.Browser, cfg mo
 }
 
 // bossAutoReplyConversationMatches 只核对当前聊天，不会为发送后的回执恢复或切换会话。
-func bossAutoReplyConversationMatches(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) (bool, error) {
+func bossAutoReplyConversationMatches(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot, receiptOnly bool) (bool, error) {
 	if _, err := common.RequiredSelector(cfg, "message.current_name"); err != nil {
 		return false, err
 	}
@@ -170,7 +174,7 @@ func bossAutoReplyConversationMatches(ctx context.Context, browser model.Browser
 	if strings.TrimSpace(name) != strings.TrimSpace(snapshot.CandidateName) {
 		return false, fmt.Errorf("BOSS聊天已切换到其他候选人，暂不继续")
 	}
-	if err = verifyBossIdentityFields(ctx, browser, cfg, snapshot, name); err != nil {
+	if err = verifyBossIdentityFields(ctx, browser, cfg, snapshot, name, receiptOnly); err != nil {
 		return false, err
 	}
 	if snapshot.CommunicationPosition != "" {
@@ -187,7 +191,7 @@ func bossAutoReplyConversationMatches(ctx context.Context, browser model.Browser
 
 // ensureBossAutoReplyConversation 仅在原聊天明确关闭时恢复；发送后的页面与回执检查始终留在原页。
 func ensureBossAutoReplyConversation(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) error {
-	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot)
+	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot, false)
 	if err != nil || matched {
 		return err
 	}

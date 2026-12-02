@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -375,5 +377,33 @@ func TestResumeOfferProcessDownloadsWithoutPendingQuestion(t *testing.T) {
 	current, _, readErr := f.Cloud.AutoReplyAnswerConversation(ctx, credentials(p), conv.ID)
 	if readErr != nil || current.ResumeRetry == nil || current.ResumeRetry.SourceMessageID != "new-pdf" || current.ResumeRetry.Attempts != 1 {
 		t.Fatal("下载重试来源或次数错误", current.ResumeRetry, readErr)
+	}
+}
+
+// TestUnmatchedResumeOfferCompletesPendingBatch 验证未开启岗位的邀请和文字一起转人工，重启后不再打开同一会话。
+func TestUnmatchedResumeOfferCompletesPendingBatch(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"email_sent":true,"queued":true}`))
+	}))
+	defer server.Close()
+	f, p := newReliabilityFlow(t, server.URL)
+	p.Platform.Behavior.AutoReplyNativeInfoRequests = true
+	msg := model.ConversationMessage{Key: "question", Direction: "candidate", MessageType: "text", TextContent: "地点可以接受"}
+	offer := model.ConversationMessage{Key: "offer", Direction: "candidate", MessageType: "card", CardContent: json.RawMessage(`{"info_type":"resume","info_status":"offered"}`)}
+	item := model.Conversation{Key: "thread", PlatformThreadID: "thread", Name: "候选人"}
+	rt := &captureRecoveryRuntime{autoReplyRuntimeStub: autoReplyRuntimeStub{opened: model.AutoReplyConversationSnapshot{
+		CandidateName: item.Name, PlatformThreadID: item.Key, CommunicationPosition: "其他门店", Messages: []model.ConversationMessage{msg, offer}, HistoryComplete: true,
+	}, latestBefore: offer}}
+	jobs := []cloud.AutoReplyPositionSnapshot{{Position: cloud.AutoReplyPosition{ID: "p1", Name: "已启用岗位"}}}
+	stats := &shared.Stats{}
+	policy := &shared.ConsecutiveErrorPolicy{}
+	n, _, err := f.processCheckpoint(ctx, p, captureUnreadScanner{[]model.Conversation{item}}, rt, jobs, 1, stats, policy, nil)
+	if err != nil || n != 1 || policy.HasErrors() || stats.Skipped != 1 || stats.Failed != 0 || rt.sent || rt.resumeRequests != 0 {
+		t.Fatalf("未开启岗位的邀约没有安全结束: n=%d stats=%+v policy=%v err=%v", n, stats, policy.HasErrors(), err)
+	}
+	n, _, err = f.processCheckpoint(ctx, p, captureUnreadScanner{}, rt, jobs, 1, stats, &shared.ConsecutiveErrorPolicy{}, nil)
+	if err != nil || n != 0 || rt.opens != 1 {
+		t.Fatalf("恢复检查重复处理已转人工的会话: n=%d opens=%d err=%v", n, rt.opens, err)
 	}
 }

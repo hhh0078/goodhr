@@ -209,6 +209,15 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 		return err
 	}
 	pageSnapshot.ResumeOfferMessageID = visibleResumeOffer(pageSnapshot)
+	if pageSnapshot.ResumeOfferMessageID != "" && positionErr != nil {
+		// 未启用岗位的简历邀请沿用人工处理水位；列表清掉红点后，恢复队列也不能反复打开同一会话。
+		key := ""
+		if len(pending) > 0 {
+			last := pending[len(pending)-1]
+			key = firstNonEmpty(last.PlatformMessageID, last.Fingerprint)
+		}
+		return f.skipUnmatchedPosition(ctx, prepared, position, cloudConversation, pageSnapshot, key, positionErr, stats)
+	}
 	if (pageSnapshot.ResumeOfferMessageID != "" || pageSnapshot.ResumeCardAvailable) && state.Candidate == nil {
 		candidate, candidateErr := f.Cloud.EnsureLocalAutoReplyCandidate(ctx, credentials(prepared), cloudConversation)
 		if candidateErr != nil {
@@ -217,9 +226,6 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 		state.Candidate, cloudConversation.CandidateID = &candidate, candidate.ID
 	}
 	if pageSnapshot.ResumeOfferMessageID != "" {
-		if positionErr != nil {
-			return fmt.Errorf("简历邀请的岗位还没核实，本轮没有点击或发送回复")
-		}
 		if err = f.acceptResumeOffer(ctx, prepared, runtime, position, &cloudConversation, &pageSnapshot); err != nil {
 			return err
 		}
@@ -257,11 +263,7 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 		latestCandidateKey = firstNonEmpty(pending[len(pending)-1].PlatformMessageID, pending[len(pending)-1].Fingerprint)
 	}
 	if positionErr != nil {
-		stats.Skipped++
-		if err = f.notifyUnresolved(ctx, prepared, position, cloudConversation, pageSnapshot, positionErr.Error(), "position_unresolved", latestCandidateKey); err != nil {
-			return err
-		}
-		return f.Cloud.CompleteAutoReplyMessage(ctx, credentials(prepared), cloudConversation.ID, latestCandidateKey, "manual")
+		return f.skipUnmatchedPosition(ctx, prepared, position, cloudConversation, pageSnapshot, latestCandidateKey, positionErr, stats)
 	}
 	if position.Config.PhrasesVersion != "" || position.Config.Prompts != (cloud.AutoReplyPrompts{}) {
 		fresh, fetchErr := f.Cloud.AutoReplySnapshot(ctx, credentials(prepared), position.Position.ID)
@@ -820,6 +822,18 @@ func preservedAutoReplyConversationStatus(value string) string {
 	default:
 		return ""
 	}
+}
+
+// skipUnmatchedPosition 记录岗位匹配原因并完成已有入站批次；已处理的旧邀请不会再次发送通知或操作平台。
+func (f *Flow) skipUnmatchedPosition(ctx context.Context, prepared shared.PreparedTask, position cloud.AutoReplyPositionSnapshot, conversation cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, key string, reason error, stats *shared.Stats) error {
+	stats.Skipped++
+	if key == "" {
+		return nil
+	}
+	if err := f.notifyUnresolved(ctx, prepared, position, conversation, snapshot, reason.Error(), "position_unresolved", key); err != nil {
+		return err
+	}
+	return f.Cloud.CompleteAutoReplyMessage(ctx, credentials(prepared), conversation.ID, key, "manual")
 }
 
 // convertMessages 校验平台消息方向并生成云端幂等指纹和最新候选人消息键。
