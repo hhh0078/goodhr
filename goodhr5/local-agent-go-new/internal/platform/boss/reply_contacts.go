@@ -3,6 +3,8 @@ package boss
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -134,6 +136,14 @@ func readBossContactSnapshot(ctx context.Context, browser model.Browser, request
 			return []contract.FindAllItem{}, nil
 		}
 		if err != nil {
+			var failure *contract.WorkerError
+			var detail struct {
+				Reason string `json:"reason"`
+			}
+			if attempt == 0 && errors.As(err, &failure) && failure.Body.Code == "ACTION_TIMEOUT" &&
+				failure.Body.Step == "read_list_item" && json.Unmarshal(failure.Body.Details, &detail) == nil && detail.Reason == "list_item_disappeared" {
+				continue
+			}
 			return rows, err
 		}
 		if len(rows) == 0 {

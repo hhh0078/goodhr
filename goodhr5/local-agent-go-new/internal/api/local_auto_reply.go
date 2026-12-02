@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"goodhr5/local-agent-go-new/internal/browser/contract"
 	"goodhr5/local-agent-go-new/internal/flow/lifecycle"
 	"goodhr5/local-agent-go-new/internal/flow/shared"
 	cloudintegration "goodhr5/local-agent-go-new/internal/integration/cloud"
@@ -242,13 +244,33 @@ func (s *Server) handleLocalAutoReplyRetryReports(w http.ResponseWriter, r *http
 
 // currentAutoReplyPlatformID 根据当前浏览器页面地址识别自动回复平台。
 func (s *Server) currentAutoReplyPlatformID(ctx context.Context) (string, error) {
+	openPage := errors.New("请先在 GoodHR 招聘浏览器打开招聘平台页面，再开始自动回复。")
 	status, err := s.browser.BrowserStatus(ctx)
 	if err != nil {
+		var workerErr *contract.WorkerError
+		var connection *net.OpError
+		// 未打开过招聘浏览器时，本机 Worker 端口还未监听。识别拨号阶段，兼容 Windows 与 macOS。
+		if (errors.As(err, &connection) && connection.Op == "dial" && !connection.Timeout() && ctx.Err() == nil) || (errors.As(err, &workerErr) &&
+			(workerErr.Body.Code == "BROWSER_NOT_RUNNING" || workerErr.Body.Code == "PAGE_CLOSED" || workerErr.Body.Code == "PAGE_NOT_AVAILABLE")) {
+			return "", openPage
+		}
 		return "", fmt.Errorf("读取当前浏览器页面失败：%w", err)
 	}
 	currentURL := strings.TrimSpace(status.CurrentURL)
-	if currentURL == "" {
-		return "", fmt.Errorf("当前浏览器还没有打开招聘平台页面")
+	if status.Running && currentURL == "" {
+		pages, err := s.browser.ListPages(ctx)
+		if err != nil {
+			return "", fmt.Errorf("读取招聘标签页失败：%w", err)
+		}
+		if len(pages.Pages) > 1 {
+			return "", fmt.Errorf("有多个标签页，请先切到要接收消息的招聘平台，再开始自动回复。")
+		}
+		if len(pages.Pages) == 1 {
+			currentURL = strings.TrimSpace(pages.Pages[0].URL)
+		}
+	}
+	if currentURL == "" || strings.HasPrefix(currentURL, "about:") {
+		return "", openPage
 	}
 	matched := make([]string, 0, 1)
 	for _, platformID := range []string{"liepin", "zhaopin", "boss", "hliepin"} {

@@ -173,3 +173,97 @@ func TestBossContactsLeanScanFailsClosed(t *testing.T) {
 }
 
 var _ model.Browser = (*changingBossContactsBrowser)(nil)
+
+// restoredInboxBrowser 模拟窗口恢复后指针缺失，以及联系人刷新时旧行在读取中消失。
+type restoredInboxBrowser struct {
+	*bossReplyTestBrowser
+	pages    []contract.PageInfo
+	selected int
+	reads    int
+	failures int
+}
+
+// ListPages 返回当前标签快照，供扫描与严格身份校验使用。
+func (b *restoredInboxBrowser) ListPages(context.Context) (contract.PageListResult, error) {
+	return contract.PageListResult{Pages: b.pages, Count: len(b.pages)}, nil
+}
+
+// UsePage 只标记实际选中的标签页，记录是否误切。
+func (b *restoredInboxBrowser) UsePage(_ context.Context, request contract.PageUseRequest) (contract.PageInfo, error) {
+	b.selected++
+	var selected contract.PageInfo
+	for i := range b.pages {
+		b.pages[i].Current = b.pages[i].PageID == request.PageID
+		if b.pages[i].Current {
+			selected = b.pages[i]
+		}
+	}
+	if selected.PageID == "" {
+		return selected, fmt.Errorf("标签已经变化")
+	}
+	return selected, nil
+}
+
+// OpenPage 验证只新增推荐页，并保留原来的独立消息页。
+func (b *restoredInboxBrowser) OpenPage(_ context.Context, req contract.PageOpenRequest) (contract.PageInfo, error) {
+	if req.NewTab == nil || !*req.NewTab || len(b.pages) != 1 {
+		return contract.PageInfo{}, fmt.Errorf("未保留原页")
+	}
+	b.pages[0].Current = false
+	page := contract.PageInfo{PageID: "1", URL: req.URL, Current: true}
+	b.pages = append(b.pages, page)
+	return page, nil
+}
+
+// FindAll 模拟动态列表的旧行消失，其余读取转给已有联系人替身。
+func (b *restoredInboxBrowser) FindAll(ctx context.Context, req contract.ElementFindAllRequest) ([]contract.FindAllItem, error) {
+	if req.Selector.Description == "contacts" {
+		b.reads++
+		if b.reads <= b.failures {
+			return nil, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ACTION_TIMEOUT", Step: "read_list_item", Details: []byte(`{"reason":"list_item_disappeared"}`)}}
+		}
+	}
+	return b.bossReplyTestBrowser.FindAll(ctx, req)
+}
+
+// TestBossRestoredInboxAndChangingRows 验证恢复窗口、重排重读与严格核身，防止把漏读报告成零未读。
+func TestBossRestoredInboxAndChangingRows(t *testing.T) {
+	r, base, cfg := bossContactFixture(1)
+	cfg.MessagesURL = "https://example.test/chat"
+	cfg.Behavior.AutoReplyInboxSources = []string{"https://example.test/", "https://example.test/messages"}
+	cfg.Selectors["message.drawer"] = bossReplySelector("drawer")
+	base.messages = []contract.FindAllItem{{Text: "消息"}}
+	base.contacts[0].Fields["unread_count"] = "1"
+	b := &restoredInboxBrowser{bossReplyTestBrowser: base, pages: []contract.PageInfo{{PageID: "0", URL: cfg.MessagesURL}}, failures: 1}
+	ctx := context.Background()
+	if _, err := bossAutoReplyPageURL(ctx, b, cfg); err == nil || b.selected != 0 {
+		t.Fatal("核身时误选了页面")
+	}
+	rows, err := r.ScanUnreadConversations(ctx, b, cfg)
+	if err != nil || b.selected != 1 || len(rows) == 0 || !rows[0].Unread {
+		t.Fatal("恢复和重扫后未读丢失", b.selected, len(rows), err)
+	}
+	b.reads, b.failures = 0, 3
+	if _, err = r.readBossContacts(ctx, b, cfg); err == nil || b.reads != 2 {
+		t.Fatal("连续重排应返回原错误", b.reads, err)
+	}
+	b.pages = []contract.PageInfo{{PageID: "0", URL: cfg.MessagesURL}, {PageID: "1", URL: cfg.MessagesURL}}
+	if _, err = bossInboxPageURL(ctx, b, cfg, true); err == nil || b.selected != 1 {
+		t.Fatal("多个页面时误选了标签")
+	}
+	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://example.test/", Current: true}, {PageID: "1", URL: cfg.MessagesURL}}
+	if page, err := bossInboxPageURL(ctx, b, cfg, true); err != nil || page != cfg.MessagesURL || b.selected != 2 {
+		t.Fatal("首页遮住唯一推荐页后未恢复", page, err)
+	}
+	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://example.test/messages", Current: true}}
+	if page, err := bossInboxPageURL(ctx, b, cfg, true); err != nil || page != cfg.MessagesURL || len(b.pages) != 2 {
+		t.Fatal("从独立消息页未进入推荐页", page, err)
+	}
+	if _, err := bossInboxPageURL(ctx, b, cfg, true); err != nil || len(b.pages) != 2 {
+		t.Fatal("第二轮重复打开推荐页", err)
+	}
+	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://other.test/", Current: true}, {PageID: "1", URL: cfg.MessagesURL}}
+	if _, err = bossInboxPageURL(ctx, b, cfg, true); err == nil || b.selected != 2 {
+		t.Fatal("错误切走了其他网站的活动页")
+	}
+}
