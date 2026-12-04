@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"sync/atomic"
@@ -16,6 +17,57 @@ import (
 
 	"goodhr5/local-agent-go-new/internal/storage"
 )
+
+// TestAutoReplySupplementNoticeWire 验证通知待办只把题号交给新后端，且普通客户端不带服务凭证。
+func TestAutoReplySupplementNoticeWire(t *testing.T) {
+	const service = "synthetic-supplement-runtime-proof"
+	t.Setenv("GOODHR_AUTO_REPLY_SERVICE_TOKEN", service)
+	store, err := storage.OpenAutoReplyScratch(&onlineHeaderAuthority{data: map[string]storage.AutoReplyStateChange{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	received := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != autoReplyAgentBasePath+"/notifications" {
+			t.Error("待补问题改变了原通知路径")
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if _, exists := body["question_ids"]; exists {
+			t.Error("旧后端会拒绝新增正文参数")
+		}
+		received <- url.Values{"secret": {r.Header.Get("X-GoodHR-Runtime-Service")}, "question_id": r.URL.Query()["question_id"]}.Encode()
+		fmt.Fprint(w, `{"ok":true,"email_sent":true}`)
+	}))
+	defer server.Close()
+	client := New(server.URL)
+	serverClient := New(server.URL)
+	serverClient.EnableLocalAutoReply(store, t.TempDir())
+	cred := AgentCredentials{Token: "synthetic-session", MachineID: "synthetic-machine"}
+	input := AutoReplyNotification{PositionID: "position", ConversationID: "thread", BasedOnMessageKey: "key", ReasonKey: "missing_recruitment_info", Reason: "需要补充", QuestionIDs: []string{"one", "two"}}
+	if _, err = client.NotifyAutoReplyManualHandoff(context.Background(), cred, input); err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range [][]string{input.QuestionIDs, nil} {
+		input.QuestionIDs = ids
+		raw, marshalErr := json.Marshal(input)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if err = serverClient.sendAutoReplyOutbox(context.Background(), cred, autoReplyOutboxItem{ID: autoReplyNoticeID(input), Kind: "notice", Payload: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, expect := range []string{"question_id=one&question_id=two&secret=", "question_id=one&question_id=two&secret=" + service, "secret="} {
+		if got := <-received; got != expect {
+			t.Fatalf("通知的题号或服务凭证范围错误：%s", got)
+		}
+	}
+}
 
 // TestAutoReplyLegacyWireRetry 用临时旧待办重现真实的未知字段错误，验证升级后立即按相同编号重放。
 func TestAutoReplyLegacyWireRetry(t *testing.T) {

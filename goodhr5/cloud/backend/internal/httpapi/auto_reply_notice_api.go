@@ -4,11 +4,13 @@ package httpapi
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"html"
 	"net/http"
+	"os"
 	"strings"
 )
 
@@ -44,6 +46,15 @@ func (s *AutoReplyService) agentSendNotification(w http.ResponseWriter, r *http.
 		writeAutoReplyError(w, http.StatusBadRequest, "NOTICE_INVALID", err.Error())
 		return
 	}
+	questionIDs := r.URL.Query()["question_id"]
+	if len(questionIDs) > 0 && !authorizedAutoReplyRuntime(r) {
+		writeAutoReplyError(w, http.StatusForbidden, "RUNTIME_AUTH_REQUIRED", "补充提醒需要服务器流程凭证")
+		return
+	}
+	if len(questionIDs) > 8 {
+		writeAutoReplyError(w, http.StatusBadRequest, "NOTICE_INVALID", "一封提醒最多带八个待确认问题")
+		return
+	}
 	if isWechatAccount(requestContext.Session.Email) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "email_sent": false, "warning": "微信账号暂不发送邮件，请到自动回复工作台查看待确认问题。"})
 		return
@@ -65,7 +76,13 @@ func (s *AutoReplyService) agentSendNotification(w http.ResponseWriter, r *http.
 	plain := strings.Join([]string{"我小声提醒一下，这位候选人需要你接手。", "岗位：" + position.Name, "候选人：" + item.CandidateName, "原因：" + item.Reason, "可以在岗位待确认问题或简历详情里查看沟通记录。"}, "\n")
 	status := "failed"
 	if s.mailer != nil {
-		err = s.mailer.SendCustomHTML(requestContext.Session.Email, "GoodHR 自动回复需要接手："+position.Name, "<p>"+strings.ReplaceAll(html.EscapeString(plain), "\n", "<br>")+"</p>", plain)
+		supplementSent := false
+		if len(questionIDs) > 0 {
+			supplementSent, err = s.sendQuestionSupplementEmail(r.Context(), id, position.Name, item.CandidateName, requestContext.Session.Email, questionIDs)
+		}
+		if err == nil && !supplementSent {
+			err = s.mailer.SendCustomHTML(requestContext.Session.Email, "GoodHR 自动回复需要接手："+position.Name, "<p>"+strings.ReplaceAll(html.EscapeString(plain), "\n", "<br>")+"</p>", plain)
+		}
 		if err == nil {
 			status = "sent"
 		}
@@ -80,6 +97,12 @@ func (s *AutoReplyService) agentSendNotification(w http.ResponseWriter, r *http.
 		warning = "接手提醒邮件暂时没发出去，已保留待重试；你也可以先查看本地运行记录。"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "email_sent": status == "sent", "warning": warning, "notification": map[string]any{"id": id, "status": status}})
+}
+
+// authorizedAutoReplyRuntime 核对服务端流程凭证，旧客户端无法签发免登录补充邮件。
+func authorizedAutoReplyRuntime(r *http.Request) bool {
+	secret := os.Getenv("GOODHR_AUTO_REPLY_SERVICE_TOKEN")
+	return secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(r.Header.Get("X-GoodHR-Runtime-Service"))) == 1
 }
 
 // claimAutoReplyNotice 原子领取新提醒、失败提醒或过期发送；未领取时返回真实状态，不能把pending当已发送。

@@ -535,17 +535,22 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 		if strings.TrimSpace(decision.ManualReason) != "" {
 			outcome = "manual"
 			reasonKey := firstNonEmpty(decision.ReasonKey, "ai_manual_handoff")
+			var questionIDs []string
 			if reasonKey == "missing_recruitment_info" && position.Config.PhrasesVersion != "" {
 				if len(decision.HandoffQuestions) == 0 {
 					return fmt.Errorf("本轮缺少可核实的原话，已保留待处理消息")
 				}
 				for _, q := range decision.HandoffQuestions {
-					if _, err = f.Cloud.RecordAutoReplyQuestion(ctx, credentials(prepared), position.Position.ID, q.ExistingQuestionID, q.Question, cloudConversation.ID, q.sourceKey); err != nil {
-						return fmt.Errorf("登记待确认问题失败：%w", err)
+					recorded, recordErr := f.Cloud.RecordAutoReplyQuestion(ctx, credentials(prepared), position.Position.ID, q.ExistingQuestionID, q.Question, cloudConversation.ID, q.sourceKey)
+					if recordErr != nil {
+						return fmt.Errorf("登记待确认问题失败：%w", recordErr)
+					}
+					if recorded.ID != "" {
+						questionIDs = append(questionIDs, recorded.ID)
 					}
 				}
 			}
-			if err = f.notifyUnresolved(ctx, prepared, position, cloudConversation, pageSnapshot, decision.ManualReason, reasonKey, latestCandidateKey); err != nil {
+			if err = f.notifyUnresolved(ctx, prepared, position, cloudConversation, pageSnapshot, decision.ManualReason, reasonKey, latestCandidateKey, questionIDs...); err != nil {
 				return err
 			}
 			if reasonKey == "missing_recruitment_info" {

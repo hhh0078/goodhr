@@ -1,0 +1,48 @@
+<!-- 本文件渲染免登录补充网页和真正保存后的结果，页面不加载外部资源。 -->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · GoodHR</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: clamp(14px, 4vw, 48px); color: #20332a; background: #f3f6f3; font: 16px/1.55 system-ui, sans-serif; }
+    main { max-width: 560px; margin: 0 auto; padding: clamp(18px, 5vw, 32px); border: 1px solid #dce6df; border-radius: 8px; background: #fff; overflow-wrap: anywhere; }
+    .brand { margin: 0 0 8px; color: #285b45; font-weight: 700; }
+    h1 { margin: 0 0 10px; font-size: clamp(24px, 5vw, 32px); line-height: 1.25; }
+    .position { margin: 0 0 18px; color: #42584a; }
+    .question { margin: 0 0 18px; padding: 12px 14px; border-left: 3px solid #559074; background: #f1f6f2; white-space: pre-wrap; }
+    label { display: block; margin-bottom: 4px; font-weight: 600; }
+    .hint { margin: 0 0 8px; font-size: 14px; color: #43594a; }
+    textarea { display: block; width: 100%; min-height: 118px; padding: 10px 12px; border: 1px solid #82998c; border-radius: 6px; color: inherit; font: inherit; resize: vertical; }
+    button { min-height: 44px; margin-top: 14px; padding: 8px 20px; border: 0; border-radius: 24px; background: #216246; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+    button:hover { background: #174c35; }
+    :focus-visible { outline: 3px solid #32745b; outline-offset: 3px; }
+    .error { margin: 8px 0 0; color: #9b3029; }
+    .message { margin: 0; }
+    a { color: #216246; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">GoodHR</p>
+    <h1>{{.Title}}</h1>
+    {{if .Position}}<p class="position">{{.Position}}</p>{{end}}
+    {{if .Question}}
+      <p class="question">{{.Question}}</p>
+      <form method="post" action="/api/public/auto-reply-supplement">
+        <input type="hidden" name="credential" value="{{.Token}}">
+        <label for="answer">补充答复</label>
+        <p class="hint" id="answer-hint">请填写可以公开的岗位或公司信息。</p>
+        <textarea id="answer" name="answer" rows="4" maxlength="2000" required aria-describedby="answer-hint{{if .Message}} answer-error{{end}}">{{.Answer}}</textarea>
+        {{if .Message}}<p id="answer-error" class="error" role="alert">{{.Message}}</p>{{end}}
+        <button type="submit">提交补充</button>
+      </form>
+    {{else}}
+      <p class="message">{{.Message}}</p>
+      {{if .ShowWorkspace}}<p><a href="/admin/positions">打开 GoodHR 工作台</a></p>{{end}}
+    {{end}}
+  </main>
+</body>
+</html>

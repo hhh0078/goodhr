@@ -3,12 +3,10 @@ package httpapi
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -116,8 +114,7 @@ func (s *PostgresAutoReplyStore) readQuestions(ctx context.Context, tenant, pos 
 
 // agentRecordQuestion 只允许服务端流程引用对应账号与岗位的一条真实候选人来信。
 func (s *AutoReplyService) agentRecordQuestion(w http.ResponseWriter, r *http.Request) {
-	secret := os.Getenv("GOODHR_AUTO_REPLY_SERVICE_TOKEN")
-	if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(r.Header.Get("X-GoodHR-Runtime-Service"))) != 1 {
+	if !authorizedAutoReplyRuntime(r) {
 		writeAutoReplyError(w, 403, "RUNTIME_AUTH_REQUIRED", "这个入口需要服务器流程凭证")
 		return
 	}
@@ -229,29 +226,7 @@ func (s *AutoReplyService) replyQuestion(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if claimed {
-		var material replyFactContext
-		material, err = s.store.questionFactContext(r.Context(), ac.Tenant.ID, pos.ID)
-		var target, fact string
-		if err == nil {
-			target, fact, err = s.classifyQuestionFact(r.Context(), ac.Session.Email, pos.Name, q, material)
-		}
-		failure := ""
-		if err != nil {
-			failure = "归档未完成，请检查AI配置或把答复写完整后重试"
-		}
-		// 浏览器断开也释放服务端领取状态；旧版写入通过 version 判定自动作废。
-		done, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-		defer cancel()
-		claimedID, claimedVersion := q.ID, q.Version
-		q, err = s.store.finishQuestionAnswer(done, ac.Tenant.ID, pos.ID, claimedID, claimedVersion, material.Company.ID, target, fact, failure, material)
-		if errors.Is(err, errReplyStateConflict) {
-			// 人工编辑胜过旧模型快照；保留本次答复，允许在新资料上重新归档。
-			q, err = s.store.finishQuestionAnswer(done, ac.Tenant.ID, pos.ID, claimedID, claimedVersion, "", "", "", "岗位或公司资料刚有更新，请重试归档")
-		}
-		var validation *autoReplyValidationError
-		if errors.As(err, &validation) {
-			q, err = s.store.finishQuestionAnswer(done, ac.Tenant.ID, pos.ID, claimedID, claimedVersion, "", "", "", validation.message)
-		}
+		q, err = s.archiveQuestionAnswer(r.Context(), ac.Tenant.ID, ac.Session.Email, pos.Name, q)
 		if err != nil {
 			writeAutoReplyStoreError(w, err, "答复版本已有变化，请刷新后重试")
 			return
@@ -260,25 +235,59 @@ func (s *AutoReplyService) replyQuestion(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, 200, map[string]any{"ok": true, "question": q})
 }
 
+// archiveQuestionAnswer 让工作台与邮件共用事实归档、资料版本校验和重试处理。
+func (s *AutoReplyService) archiveQuestionAnswer(ctx context.Context, tenant, email, positionName string, q replyQuestion) (replyQuestion, error) {
+	material, err := s.store.questionFactContext(ctx, tenant, q.PositionID)
+	var target, fact string
+	if err == nil {
+		target, fact, err = s.classifyQuestionFact(ctx, email, positionName, q, material)
+	}
+	failure := ""
+	if err != nil {
+		failure = "归档未完成，请检查AI配置或把答复写完整后重试"
+	}
+	// 浏览器断开也释放服务端领取状态；旧版写入通过 version 判定自动作废。
+	done, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	result, err := s.store.finishQuestionAnswer(done, tenant, q.PositionID, q.ID, q.Version, material.Company.ID, target, fact, failure, material)
+	if errors.Is(err, errReplyStateConflict) {
+		// 人工编辑胜过旧模型快照；保留本次答复，允许在新资料上重新归档。
+		return s.store.finishQuestionAnswer(done, tenant, q.PositionID, q.ID, q.Version, "", "", "", "岗位或公司资料刚有更新，请重试归档")
+	}
+	var validation *autoReplyValidationError
+	if errors.As(err, &validation) {
+		return s.store.finishQuestionAnswer(done, tenant, q.PositionID, q.ID, q.Version, "", "", "", validation.message)
+	}
+	return result, err
+}
+
 // beginQuestionAnswer 在数据库行锁下验证页面版本，失败或中断的任务可以安全重试。
 func (s *PostgresAutoReplyStore) beginQuestionAnswer(ctx context.Context, tenant, pos, id, answer string, version int) (replyQuestion, bool, error) {
-	var q replyQuestion
-	answer = strings.TrimSpace(answer)
-	if answer == "" || utf8.RuneCountInString(answer) > 2000 {
-		return q, false, newAutoReplyValidationError("答复请填写 1 到 2000 字")
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return replyQuestion{}, false, err
+	}
+	defer tx.Rollback()
+	q, claimed, err := claimQuestionAnswer(ctx, tx, tenant, pos, id, answer, version)
 	if err != nil {
 		return q, false, err
 	}
-	defer tx.Rollback()
-	q, err = scanReplyQuestion(tx.QueryRowContext(ctx, "SELECT "+questionCols+" FROM auto_reply_cloud_questions WHERE tenant_id=$1 AND position_id=$2 AND id::text=$3 AND question<>'' FOR UPDATE", tenant, pos, id))
+	return q, claimed, tx.Commit()
+}
+
+// claimQuestionAnswer 校验并领取题目版本，邮件入口可以在同一事务更新凭证。
+func claimQuestionAnswer(ctx context.Context, tx *sql.Tx, tenant, pos, id, answer string, version int) (replyQuestion, bool, error) {
+	answer = strings.TrimSpace(answer)
+	if answer == "" || utf8.RuneCountInString(answer) > 2000 {
+		return replyQuestion{}, false, newAutoReplyValidationError("答复请填写 1 到 2000 字")
+	}
+	q, err := scanReplyQuestion(tx.QueryRowContext(ctx, "SELECT "+questionCols+" FROM auto_reply_cloud_questions WHERE tenant_id=$1 AND position_id=$2 AND id::text=$3 AND question<>'' FOR UPDATE", tenant, pos, id))
 	if err != nil {
 		return q, false, err
 	}
 	if q.Status == "resolved" {
 		if q.Answer == answer {
-			return q, false, tx.Commit()
+			return q, false, nil
 		}
 		// 工作台已处理的条目不能被旧页面重新改写；后续修改在真实公司或岗位正文完成。
 		return q, false, errReplyStateConflict
@@ -290,7 +299,7 @@ func (s *PostgresAutoReplyStore) beginQuestionAnswer(ctx context.Context, tenant
 	if err != nil {
 		return q, false, err
 	}
-	return q, true, tx.Commit()
+	return q, true, nil
 }
 
 // finishQuestionAnswer 复核领取版本和岗位当前所属公司，避免共享档案被归档到错误公司。

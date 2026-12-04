@@ -306,7 +306,7 @@ func (c *Client) sendAutoReplyOutbox(ctx context.Context, credentials AgentCrede
 			return err
 		}
 		var result AutoReplyNotificationResult
-		if err = c.doBody(ctx, http.MethodPost, autoReplyAgentBasePath+"/notifications", credentials.Token, credentials.MachineID, "application/json", bytes.NewReader(raw), &result); err != nil {
+		if err = c.doBody(ctx, http.MethodPost, autoReplyNoticePath(input.QuestionIDs), credentials.Token, credentials.MachineID, "application/json", bytes.NewReader(raw), &result); err != nil {
 			return err
 		}
 		if !result.EmailSent {
