@@ -276,6 +276,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/auto-reply/recommendations/", s.autoReply.Recommendation)
 	mux.HandleFunc("/api/public/recommendations/", s.autoReply.PublicRecommendation)
 	mux.HandleFunc(questionMailPath, s.autoReply.publicQuestionSupplement)
+	mux.HandleFunc(questionMailSubmitPath, s.autoReply.publicQuestionSupplement)
 	mux.HandleFunc("GET "+questionMailSuccessPath, s.autoReply.publicQuestionSupplement)
 
 	// 注册健康检查接口，用于部署和本地开发确认服务在线。

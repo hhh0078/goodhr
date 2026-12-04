@@ -12,11 +12,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
-	questionMailPath        = "/api/public/auto-reply-supplement"
-	questionMailSuccessPath = questionMailPath + "/success"
+	questionMailPath          = "/api/public/auto-reply-supplement"
+	questionMailSubmitPath    = questionMailPath + "/submit"
+	questionMailSuccessPath   = questionMailPath + "/success"
+	questionMailMaxEmailRunes = 500
 )
 
 //go:embed auto_reply_question_mail_email.html auto_reply_question_mail_page.html
@@ -35,17 +38,22 @@ func (s *AutoReplyService) sendQuestionSupplementEmail(ctx context.Context, noti
 	if err != nil || len(fields) == 0 {
 		return false, err
 	}
+	publicBaseURL := deploymentPublicBaseURL()
 	data := struct {
 		Action, Position, Candidate string
 		Fields                      []questionMailField
-	}{Action: deploymentPublicBaseURL() + questionMailPath, Position: position, Candidate: candidate, Fields: fields}
+		MaxAnswerLength             int
+	}{
+		Action: publicBaseURL + questionMailSubmitPath, Position: position, Candidate: candidate,
+		Fields: fields, MaxAnswerLength: questionMailMaxEmailRunes,
+	}
 	lines := []string{"有几个招聘问题想请你帮忙补一下。", "岗位：" + position}
 	if candidate != "" {
 		lines = append(lines, "候选人："+candidate)
 	}
 	for i := range data.Fields {
 		field := &data.Fields[i]
-		field.URL = data.Action + "?key=" + url.QueryEscape(field.Token)
+		field.URL = publicBaseURL + questionMailPath + "?key=" + url.QueryEscape(field.Token)
 		lines = append(lines, "", field.Question, "打开网页补充："+field.URL)
 	}
 	lines = append(lines, "", "链接发出后 72 小时内有效，打开即可填写。")
@@ -57,7 +65,7 @@ func (s *AutoReplyService) sendQuestionSupplementEmail(ctx context.Context, noti
 	return err == nil, err
 }
 
-// publicQuestionSupplement 只在表单 POST 时尝试归档，归档完成后跳转到可刷新的成功页。
+// publicQuestionSupplement 处理邮件 GET 提交及网页 POST 提交，归档完成后跳转到可刷新的成功页。
 func (s *AutoReplyService) publicQuestionSupplement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -69,24 +77,56 @@ func (s *AutoReplyService) publicQuestionSupplement(w http.ResponseWriter, r *ht
 		renderQuestionMailPage(w, http.StatusOK, successPage)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, HEAD, POST")
+	emailSubmit := r.URL.Path == questionMailSubmitPath
+	if (emailSubmit && r.Method != http.MethodGet) || (!emailSubmit && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost) {
+		if emailSubmit {
+			w.Header().Set("Allow", "GET")
+		} else {
+			w.Header().Set("Allow", "GET, HEAD, POST")
+		}
 		renderQuestionMailPage(w, http.StatusMethodNotAllowed, questionMailPage{Title: "这个入口只用于补充答复", Message: "可以回到邮件重新打开填写链接。"})
 		return
+	}
+	if emailSubmit {
+		purpose := strings.ToLower(r.Header.Get("Sec-Purpose") + " " + r.Header.Get("Purpose"))
+		if strings.Contains(purpose, "prefetch") || strings.Contains(purpose, "preview") || strings.Contains(purpose, "prerender") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 	}
 	if s.store == nil {
 		renderQuestionMailPage(w, http.StatusServiceUnavailable, questionMailPage{Title: "暂时没打开补充页面", Message: "稍后再试一次就好。"})
 		return
 	}
 
-	token, answer := r.URL.Query().Get("key"), ""
-	if r.Method == http.MethodPost {
+	submitting := emailSubmit || r.Method == http.MethodPost
+	var token, answer string
+	switch {
+	case emailSubmit:
+		// 短答限制使 UTF-8 百分号编码后的请求仍能通过常见代理的请求行大小限制。
+		if len(r.URL.RawQuery) > 6400 {
+			renderQuestionMailPage(w, http.StatusRequestURITooLong, questionMailPage{Title: "这段答复有点长", Message: "请从原邮件打开「在网页免登录填写」再提交。"})
+			return
+		}
+		values, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(values["credential"]) != 1 || len(values["answer"]) != 1 || strings.TrimSpace(values.Get("answer")) == "" {
+			renderQuestionMailPage(w, http.StatusBadRequest, questionMailPage{Title: "还没收到完整答复", Message: "可以回邮件重新填写，或打开「在网页免登录填写」。"})
+			return
+		}
+		token, answer = values.Get("credential"), values.Get("answer")
+		if !utf8.ValidString(answer) || utf8.RuneCountInString(answer) > questionMailMaxEmailRunes {
+			renderQuestionMailPage(w, http.StatusBadRequest, questionMailPage{Title: "这段答复没能从邮件提交", Message: "请从原邮件打开「在网页免登录填写」再提交。"})
+			return
+		}
+	case submitting:
 		r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
 		if err := r.ParseForm(); err != nil {
 			renderQuestionMailPage(w, http.StatusBadRequest, questionMailPage{Title: "这次表单没读明白", Message: "从邮件打开网页填写，再试一次。"})
 			return
 		}
 		token, answer = r.PostForm.Get("credential"), r.PostForm.Get("answer")
+	default:
+		token = r.URL.Query().Get("key")
 	}
 	if !strings.HasPrefix(token, "gh5_") || len(token) != 68 {
 		renderUnavailableQuestionMail(w)
@@ -101,7 +141,7 @@ func (s *AutoReplyService) publicQuestionSupplement(w http.ResponseWriter, r *ht
 	var grant questionMailGrant
 	var claimed bool
 	var err error
-	if r.Method == http.MethodPost {
+	if submitting {
 		grant, claimed, err = s.store.beginMailQuestionAnswer(ctx, hash, answer)
 	} else {
 		grant, err = scanQuestionMailGrant(s.store.db.QueryRowContext(ctx, questionMailGrantQuery, hash))
@@ -139,7 +179,7 @@ func (s *AutoReplyService) publicQuestionSupplement(w http.ResponseWriter, r *ht
 		}
 	}
 	if q.Status == "resolved" {
-		if r.Method == http.MethodPost {
+		if submitting {
 			http.Redirect(w, r, questionMailSuccessPath, http.StatusSeeOther)
 			return
 		}

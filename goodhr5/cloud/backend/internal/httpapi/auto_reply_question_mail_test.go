@@ -81,8 +81,9 @@ func TestQuestionMailSupplement(t *testing.T) {
 			t.Fatal("通知发送失败", w.Code, w.Body.String())
 		}
 	}
-	const action = "https://goodhr.example.test" + questionMailPath
-	if mailer.calls != 1 || mailer.email != email || strings.Count(mailer.html, `method="post" action="`+action+`"`) != 2 ||
+	const pageURL = "https://goodhr.example.test" + questionMailPath
+	const action = "https://goodhr.example.test" + questionMailSubmitPath
+	if mailer.calls != 1 || mailer.email != email || strings.Count(mailer.html, `method="get" action="`+action+`"`) != 2 ||
 		!strings.Contains(mailer.html, "是否可以&lt;远程&gt;办公") || !strings.Contains(mailer.html, "合成候选人") ||
 		strings.Contains(mailer.html, "不把聊天内容放进邮件") {
 		t.Fatal("分组通知没有按范围生成两道题的提交表单")
@@ -93,7 +94,7 @@ func TestQuestionMailSupplement(t *testing.T) {
 	}
 	firstToken, secondToken := matches[0][1], matches[1][1]
 	for _, token := range []string{firstToken, secondToken} {
-		link := action + "?key=" + token
+		link := pageURL + "?key=" + token
 		if !strings.Contains(mailer.html, link) || !strings.Contains(mailer.plain, link) {
 			t.Fatal("邮件缺少网页填写入口")
 		}
@@ -133,6 +134,39 @@ func TestQuestionMailSupplement(t *testing.T) {
 		!strings.Contains(w.Body.String(), "&lt;待查&gt;") || !strings.Contains(w.Body.String(), "归档未完成") || w.Header().Get("Location") != "" {
 		t.Fatal("失败未保留答复，或被误当成功", w.Code, w.Body.String())
 	}
+	mailSubmit := func(method string, values url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		return web(method, questionMailSubmitPath+"?"+values.Encode(), nil)
+	}
+	beforePreview, err := scanQuestionMailGrant(f.db.QueryRow(questionMailGrantQuery, replyImportHash(firstToken)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := mailSubmit(http.MethodHead, form); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET" {
+		t.Fatal("HEAD 不应提交邮件答复", w.Code)
+	}
+	request := httptest.NewRequest(http.MethodGet, questionMailSubmitPath+"?"+form.Encode(), nil)
+	request.Header.Set("Sec-Purpose", "prefetch;prerender")
+	preview := httptest.NewRecorder()
+	s.publicQuestionSupplement(preview, request)
+	if preview.Code != http.StatusNoContent {
+		t.Fatal("预取时不应保存", preview.Code)
+	}
+	for _, bad := range [][]string{nil, {" "}, {"一", "二"}, {strings.Repeat("长", questionMailMaxEmailRunes+1)}} {
+		if w := mailSubmit(http.MethodGet, url.Values{"credential": {firstToken}, "answer": bad}); w.Code != http.StatusBadRequest {
+			t.Fatal("无效的邮件提交参数未被拦截", w.Code)
+		}
+	}
+	if w := mailSubmit(http.MethodGet, url.Values{"credential": {firstToken}, "answer": {strings.Repeat("长", 800)}}); w.Code != http.StatusRequestURITooLong {
+		t.Fatal("邮件提交链接过长时未提示使用网页", w.Code)
+	}
+	if w := web(http.MethodGet, firstURL+"&answer=这里只是打开网页", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `method="post"`) {
+		t.Fatal("网页填写链接不应将查询参数当答复保存", w.Code)
+	}
+	afterPreview, err := scanQuestionMailGrant(f.db.QueryRow(questionMailGrantQuery, replyImportHash(firstToken)))
+	if err != nil || afterPreview.Question.Version != beforePreview.Question.Version {
+		t.Fatal("打开或预览邮件链接改变了问题版本", err)
+	}
 
 	aiCalls := 0
 	const fact = "公司办公地点在成都 A 座。"
@@ -150,8 +184,8 @@ func TestQuestionMailSupplement(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw)), Header: make(http.Header)}, nil
 	})
 	form.Set("answer", fact)
-	if w := web(http.MethodPost, questionMailPath, form); w.Code != http.StatusSeeOther || w.Header().Get("Location") != questionMailSuccessPath {
-		t.Fatal("归档完成后没有跳转，或失败也跳转", w.Code, w.Body.String())
+	if w := mailSubmit(http.MethodGet, form); w.Code != http.StatusSeeOther || w.Header().Get("Location") != questionMailSuccessPath {
+		t.Fatal("邮件 GET 保存完成后没有跳转到成功页", w.Code, w.Body.String())
 	}
 	if w := web(http.MethodGet, questionMailSuccessPath, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "补充成功") || strings.Contains(w.Body.String(), firstToken) {
 		t.Fatal("跳到成功页仍然依赖原凭证", w.Code)
@@ -160,8 +194,11 @@ func TestQuestionMailSupplement(t *testing.T) {
 		t.Fatal("保存后没看到成功页", w.Code)
 	}
 	form.Set("answer", "旧邮件尝试覆盖")
+	if w := mailSubmit(http.MethodGet, form); w.Code != http.StatusSeeOther || aiCalls != 1 {
+		t.Fatal("重复 GET 提交未幂等", w.Code, aiCalls)
+	}
 	if w := web(http.MethodPost, questionMailPath, form); w.Code != http.StatusSeeOther || aiCalls != 1 {
-		t.Fatal("重复提交未幂等", w.Code, aiCalls)
+		t.Fatal("同一凭证通过旧邮件和网页 POST 仍需保持幂等", w.Code, aiCalls)
 	}
 	company, err := f.store.GetCompanyProfile(ctx, f.tenant, f.company)
 	if err != nil || strings.Count(company.ExtraInfo, fact) != 1 || strings.Contains(company.ExtraInfo, "旧邮件尝试覆盖") {
@@ -174,6 +211,9 @@ func TestQuestionMailSupplement(t *testing.T) {
 	form.Set("credential", secondToken)
 	if w := web(http.MethodPost, questionMailPath, form); w.Code != http.StatusGone || aiCalls != 1 {
 		t.Fatal("到期凭证仍可保存", w.Code)
+	}
+	if w := mailSubmit(http.MethodGet, form); w.Code != http.StatusGone || aiCalls != 1 {
+		t.Fatal("邮件 GET 可绕过凭证到期校验", w.Code)
 	}
 	f.entity(t, "messages", "m3", map[string]string{"conversation_id": "thread", "direction": "candidate", "text_content": "办公地址在哪里？", "platform_message_id": "k3"})
 	if q, err := f.store.recordQuestion(ctx, f.tenant, f.user, f.pos, f.question.ID, f.question.Question, "thread", "k3"); err != nil || q.Status != "pending" {

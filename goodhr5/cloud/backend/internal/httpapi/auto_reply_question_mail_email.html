@@ -12,13 +12,13 @@
     {{range $i, $field := .Fields}}
     <div style="padding:16px 0;border-top:1px solid #dce6df;">
       <p style="margin:0 0 10px;overflow-wrap:anywhere;"><strong>{{$field.Question}}</strong></p>
-      <form method="post" action="{{$.Action}}" target="_blank">
+      <form method="get" action="{{$.Action}}" target="_blank">
         <input type="hidden" name="credential" value="{{$field.Token}}">
         <label for="answer-{{$i}}" style="display:block;margin-bottom:4px;">补充答复</label>
-        <textarea id="answer-{{$i}}" name="answer" rows="3" maxlength="2000" required style="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #8ba298;border-radius:6px;font:inherit;"></textarea>
+        <textarea id="answer-{{$i}}" name="answer" rows="3" maxlength="{{$.MaxAnswerLength}}" required style="display:block;box-sizing:border-box;width:100%;padding:10px;border:1px solid #8ba298;border-radius:6px;font:inherit;"></textarea>
         <button type="submit" style="margin:10px 0 0;padding:10px 18px;border:0;border-radius:22px;background:#216246;color:#ffffff;font:inherit;font-weight:600;">提交补充</button>
       </form>
-      <p style="margin:10px 0 0;">邮件里填不了？<a href="{{$field.URL}}" rel="noreferrer" style="color:#216246;">在网页免登录填写</a></p>
+      <p style="margin:10px 0 0;">邮件里填不了或答复较长？<a href="{{$field.URL}}" rel="noreferrer" style="color:#216246;">在网页免登录填写</a></p>
     </div>
     {{end}}
   </div>
