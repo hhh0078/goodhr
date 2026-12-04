@@ -161,8 +161,7 @@ def main():
     if args.action == "prepare":
         prepare(backend, args.key_file, args.public_url, args.enabled)
     else:
-        env = dict(row.split("=", 1) for row in backend["Config"]["Env"])
-        database = dsn_database(env.get("GOODHR_PG_DSN", ""))
+        database = dsn_database(backend["Config"]["Env"])
         postgres = json.loads(run(["docker", "inspect", "postgres"]))[0]
         pg_env = dict(row.split("=", 1) for row in postgres["Config"]["Env"])
         if args.action == "account":
