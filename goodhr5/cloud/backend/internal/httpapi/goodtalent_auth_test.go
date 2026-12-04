@@ -146,3 +146,28 @@ func TestGoodTalentPostgresScopeLock(t *testing.T) {
 		t.Fatal("原团队仍能读取已离开团队的岗位")
 	}
 }
+
+// TestGoodTalentPostgresMigrationRetry 验证DDL成功但账本写入前发生中断时，重复迁移不会覆盖已写入的业务和账本。
+func TestGoodTalentPostgresMigrationRetry(t *testing.T) {
+	s, email := gtTestService(t)
+	var tenant, customer string
+	if err := s.db.QueryRow(`SELECT tenant_id::text FROM users WHERE email=$1`, email).Scan(&tenant); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`INSERT INTO headhunter_customers(id,tenant_id,name,owner_email,payload) VALUES(gen_random_uuid()::text,$1,'重复迁移保护客户',$2,'{"scale":"原始规模"}') RETURNING id`, tenant, email).Scan(&customer); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile("../../db/migrations/0132_goodtalent_migration.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err = s.db.Exec(string(raw)); err != nil {
+			t.Fatalf("迁移重试 %d: %v", attempt, err)
+		}
+	}
+	var scale string
+	if err = s.db.QueryRow(`SELECT payload->>'scale' FROM headhunter_customers WHERE id=$1`, customer).Scan(&scale); err != nil || scale != "原始规模" {
+		t.Fatal("重复迁移改变了既有资料")
+	}
+}

@@ -123,7 +123,7 @@ COMMENT ON COLUMN canonical_input.email IS '当前目标管理员邮箱';
 COMMENT ON COLUMN canonical_input.target_tenant IS '已核对的独立测试团队';
 DO $$ BEGIN
  IF (SELECT count(*) FROM canonical_input)<>1 THEN RAISE EXCEPTION 'approved frozen customer not found'; END IF;
- IF EXISTS(SELECT 1 FROM canonical_input WHERE coalesce(jsonb_array_length(payload->'materials'),0)>0) THEN RAISE EXCEPTION 'materials require separate approval'; END IF;
+ IF EXISTS(SELECT 1 FROM canonical_input WHERE CASE WHEN jsonb_typeof(payload->'materials')='array' THEN jsonb_array_length(payload->'materials')>0 ELSE payload->'materials' IS NOT NULL AND payload->'materials'<>'null'::jsonb END) THEN RAISE EXCEPTION 'materials require separate approval'; END IF;
 END $$;
 WITH input AS(SELECT gen_random_uuid()::text AS target_id,* FROM canonical_input),
 created AS(INSERT INTO headhunter_customers(id,tenant_id,name,code,owner_email,status,payload)

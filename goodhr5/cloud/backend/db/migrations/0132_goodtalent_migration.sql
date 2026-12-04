@@ -11,7 +11,7 @@ COMMENT ON COLUMN candidate_recommendation_events.source_order IS '来源推荐�
 COMMENT ON COLUMN candidate_recommendations.source_stage_label IS '导入时的原推进节点名称；常规阶段为空';
 COMMENT ON COLUMN candidate_recommendation_events.source_stage_label IS '历史事件的原推进节点名称快照';
 
-CREATE TABLE goodtalent_batches (
+CREATE TABLE IF NOT EXISTS goodtalent_batches (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), integration_id TEXT NOT NULL, source_instance TEXT NOT NULL,
  source_tenant TEXT NOT NULL, source_actor TEXT NOT NULL, target_tenant UUID NOT NULL REFERENCES tenants(id),
  target_user UUID NOT NULL REFERENCES users(id), target_email TEXT NOT NULL, snapshot_id TEXT NOT NULL,
@@ -43,18 +43,18 @@ COMMENT ON COLUMN goodtalent_batches.error_message IS '不含简历原文的失�
 COMMENT ON COLUMN goodtalent_batches.created_at IS '本批首次创建时间';
 COMMENT ON COLUMN goodtalent_batches.updated_at IS '最后进度更新时间';
 
-CREATE TABLE goodtalent_nonces (integration_id TEXT NOT NULL, nonce TEXT NOT NULL, used_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(integration_id,nonce));
+CREATE TABLE IF NOT EXISTS goodtalent_nonces (integration_id TEXT NOT NULL, nonce TEXT NOT NULL, used_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(integration_id,nonce));
 COMMENT ON TABLE goodtalent_nonces IS '集成请求防重放记录，仅保留有效时间窗口';
 COMMENT ON COLUMN goodtalent_nonces.integration_id IS '集成凭证编号';
 COMMENT ON COLUMN goodtalent_nonces.nonce IS '每次请求独立的随机数';
 COMMENT ON COLUMN goodtalent_nonces.used_at IS '服务器首次接受时间';
-CREATE TABLE goodtalent_email_proofs (integration_id TEXT NOT NULL, verification_id TEXT NOT NULL, batch_id UUID NOT NULL REFERENCES goodtalent_batches(id), PRIMARY KEY(integration_id,verification_id));
+CREATE TABLE IF NOT EXISTS goodtalent_email_proofs (integration_id TEXT NOT NULL, verification_id TEXT NOT NULL, batch_id UUID NOT NULL REFERENCES goodtalent_batches(id), PRIMARY KEY(integration_id,verification_id));
 COMMENT ON TABLE goodtalent_email_proofs IS '同邮箱快捷授权的一次性源端验证码消费证明';
 COMMENT ON COLUMN goodtalent_email_proofs.integration_id IS '集成凭证编号';
 COMMENT ON COLUMN goodtalent_email_proofs.verification_id IS '源端当前迁移用途的唯一验证编号';
 COMMENT ON COLUMN goodtalent_email_proofs.batch_id IS '证明唯一绑定的接收批次';
 
-CREATE TABLE goodtalent_chunks (batch_id UUID NOT NULL REFERENCES goodtalent_batches(id), seq INTEGER NOT NULL CHECK(seq>0), digest TEXT NOT NULL, record_count INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(batch_id,seq));
+CREATE TABLE IF NOT EXISTS goodtalent_chunks (batch_id UUID NOT NULL REFERENCES goodtalent_batches(id), seq INTEGER NOT NULL CHECK(seq>0), digest TEXT NOT NULL, record_count INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(batch_id,seq));
 COMMENT ON TABLE goodtalent_chunks IS '已校验并持久接收的不可变上传分片';
 COMMENT ON COLUMN goodtalent_chunks.batch_id IS '所属批次';
 COMMENT ON COLUMN goodtalent_chunks.seq IS '从1开始的稳定分片序号';
@@ -62,7 +62,7 @@ COMMENT ON COLUMN goodtalent_chunks.digest IS '原始records数组的SHA256';
 COMMENT ON COLUMN goodtalent_chunks.record_count IS '本分片记录数量';
 COMMENT ON COLUMN goodtalent_chunks.created_at IS '首次接受时间';
 
-CREATE TABLE goodtalent_items (
+CREATE TABLE IF NOT EXISTS goodtalent_items (
  batch_id UUID NOT NULL REFERENCES goodtalent_batches(id), entity_type TEXT NOT NULL, source_id TEXT NOT NULL,
  seq INTEGER NOT NULL, source_revision TEXT NOT NULL, digest TEXT NOT NULL, payload JSONB NOT NULL,
  state TEXT NOT NULL DEFAULT 'staged', target_table TEXT NOT NULL DEFAULT '', target_id TEXT NOT NULL DEFAULT '',
@@ -88,9 +88,9 @@ COMMENT ON COLUMN goodtalent_items.resolution_id IS '接收管理员明确确认
 COMMENT ON COLUMN goodtalent_items.conflict_targets IS '仅当前目标团队内可供明确复用的重复目标编号';
 COMMENT ON COLUMN goodtalent_items.error_code IS '可定位到本来源记录的错误码';
 COMMENT ON COLUMN goodtalent_items.error_message IS '不含完整简历的错误说明';
-CREATE INDEX goodtalent_items_target ON goodtalent_items(target_table,target_id);
+CREATE INDEX IF NOT EXISTS goodtalent_items_target ON goodtalent_items(target_table,target_id);
 
-CREATE TABLE goodtalent_mappings (
+CREATE TABLE IF NOT EXISTS goodtalent_mappings (
  integration_id TEXT NOT NULL, source_instance TEXT NOT NULL, source_tenant TEXT NOT NULL, target_tenant UUID NOT NULL REFERENCES tenants(id),
  entity_type TEXT NOT NULL, source_id TEXT NOT NULL, target_table TEXT NOT NULL, target_id TEXT NOT NULL,
  digest TEXT NOT NULL, created_batch UUID NOT NULL REFERENCES goodtalent_batches(id), active BOOLEAN NOT NULL DEFAULT true,
@@ -109,7 +109,7 @@ COMMENT ON COLUMN goodtalent_mappings.digest IS '已确认来源内容摘要，�
 COMMENT ON COLUMN goodtalent_mappings.created_batch IS '首次建立当前映射的批次';
 COMMENT ON COLUMN goodtalent_mappings.active IS '目标仍存在，完整撤回后失效但保留审计';
 
-CREATE TABLE goodtalent_files (batch_id UUID NOT NULL REFERENCES goodtalent_batches(id), source_id TEXT NOT NULL, digest TEXT NOT NULL, size_bytes BIGINT NOT NULL CHECK(size_bytes>0), file_name TEXT NOT NULL DEFAULT '', content_type TEXT NOT NULL DEFAULT 'application/octet-stream', verified BOOLEAN NOT NULL DEFAULT false, removed BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY(batch_id,source_id));
+CREATE TABLE IF NOT EXISTS goodtalent_files (batch_id UUID NOT NULL REFERENCES goodtalent_batches(id), source_id TEXT NOT NULL, digest TEXT NOT NULL, size_bytes BIGINT NOT NULL CHECK(size_bytes>0), file_name TEXT NOT NULL DEFAULT '', content_type TEXT NOT NULL DEFAULT 'application/octet-stream', verified BOOLEAN NOT NULL DEFAULT false, removed BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY(batch_id,source_id));
 COMMENT ON TABLE goodtalent_files IS '私有迁移附件，存储路径仅由批次和摘要生成，不接收任意磁盘路径';
 COMMENT ON COLUMN goodtalent_files.batch_id IS '授权批次';
 COMMENT ON COLUMN goodtalent_files.source_id IS '来源文件编号';
@@ -120,7 +120,7 @@ COMMENT ON COLUMN goodtalent_files.content_type IS '用于安全下载的文件�
 COMMENT ON COLUMN goodtalent_files.verified IS '实际文件已完整写入并核实摘要';
 COMMENT ON COLUMN goodtalent_files.removed IS '本批完整撤回且已无业务引用';
 
-CREATE TABLE headhunter_projects (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), owner_email TEXT NOT NULL, payload JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS headhunter_projects (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), owner_email TEXT NOT NULL, payload JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 COMMENT ON TABLE headhunter_projects IS '独立项目资料库，不强加不存在的客户或岗位关系';
 COMMENT ON COLUMN headhunter_projects.id IS '独立项目编号';
 COMMENT ON COLUMN headhunter_projects.tenant_id IS '所属团队';
@@ -129,7 +129,7 @@ COMMENT ON COLUMN headhunter_projects.payload IS '名称、概述、联系方式
 COMMENT ON COLUMN headhunter_projects.created_at IS '目标创建时间';
 COMMENT ON COLUMN headhunter_projects.updated_at IS '最后编辑时间';
 
-CREATE TABLE goodtalent_business_notes (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, content TEXT NOT NULL, author_name TEXT NOT NULL DEFAULT '', author_email TEXT NOT NULL DEFAULT '', occurred_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS goodtalent_business_notes (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, content TEXT NOT NULL, author_name TEXT NOT NULL DEFAULT '', author_email TEXT NOT NULL DEFAULT '', occurred_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 COMMENT ON TABLE goodtalent_business_notes IS '客户、岗位及独立项目的导入历史备注，候选人仍复用candidate_notes';
 COMMENT ON COLUMN goodtalent_business_notes.id IS '备注编号';
 COMMENT ON COLUMN goodtalent_business_notes.tenant_id IS '所属团队';
@@ -141,7 +141,7 @@ COMMENT ON COLUMN goodtalent_business_notes.author_email IS '原作者邮箱快�
 COMMENT ON COLUMN goodtalent_business_notes.occurred_at IS '实际发生时间';
 COMMENT ON COLUMN goodtalent_business_notes.created_at IS '目标入库时间';
 
-CREATE TABLE goodtalent_documents (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), recommendation_id UUID NOT NULL REFERENCES candidate_recommendations(id), batch_id UUID NOT NULL, file_source_id TEXT NOT NULL, payload JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), FOREIGN KEY(batch_id,file_source_id) REFERENCES goodtalent_files(batch_id,source_id));
+CREATE TABLE IF NOT EXISTS goodtalent_documents (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), recommendation_id UUID NOT NULL REFERENCES candidate_recommendations(id), batch_id UUID NOT NULL, file_source_id TEXT NOT NULL, payload JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), FOREIGN KEY(batch_id,file_source_id) REFERENCES goodtalent_files(batch_id,source_id));
 COMMENT ON TABLE goodtalent_documents IS '与现有推荐记录关联的推荐稿成品及生成快照，不复制在线编辑器凭证';
 COMMENT ON COLUMN goodtalent_documents.id IS '目标推荐稿编号';
 COMMENT ON COLUMN goodtalent_documents.tenant_id IS '目标团队';
@@ -151,7 +151,7 @@ COMMENT ON COLUMN goodtalent_documents.file_source_id IS '已验证的来源文�
 COMMENT ON COLUMN goodtalent_documents.payload IS '原名称、版本、状态、模板来源和生成快照';
 COMMENT ON COLUMN goodtalent_documents.created_at IS '目标创建时间';
 
-CREATE TABLE goodtalent_file_links (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), batch_id UUID NOT NULL, file_source_id TEXT, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, usage TEXT NOT NULL DEFAULT '', payload JSONB NOT NULL DEFAULT '{}', FOREIGN KEY(batch_id,file_source_id) REFERENCES goodtalent_files(batch_id,source_id));
+CREATE TABLE IF NOT EXISTS goodtalent_file_links (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL REFERENCES tenants(id), batch_id UUID NOT NULL, file_source_id TEXT, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, usage TEXT NOT NULL DEFAULT '', payload JSONB NOT NULL DEFAULT '{}', FOREIGN KEY(batch_id,file_source_id) REFERENCES goodtalent_files(batch_id,source_id));
 COMMENT ON TABLE goodtalent_file_links IS '经目标业务权限核对的私有文件引用；共享文件按真实引用保护';
 COMMENT ON COLUMN goodtalent_file_links.id IS '文件引用编号';
 COMMENT ON COLUMN goodtalent_file_links.tenant_id IS '目标团队';
@@ -163,7 +163,7 @@ COMMENT ON COLUMN goodtalent_file_links.usage IS '简历、头像、材料或推
 COMMENT ON COLUMN goodtalent_file_links.payload IS '原文件引用信息及明确的外链说明';
 
 -- 防止新增、编辑或更换岗位负责人时引用其他团队客户。
-CREATE FUNCTION goodtalent_check_position_customer() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION goodtalent_check_position_customer() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NOT NEW.automation_configured AND NEW.status='running' THEN RAISE EXCEPTION '业务岗位尚未配置招聘平台和账号'; END IF;
  IF NEW.customer_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM headhunter_customers c JOIN users u ON u.id=NEW.user_id WHERE c.id=NEW.customer_id AND c.tenant_id=u.tenant_id) THEN
@@ -172,10 +172,10 @@ BEGIN
  RETURN NEW;
 END;
 $$;
-CREATE TRIGGER goodtalent_position_customer_guard BEFORE INSERT OR UPDATE OF customer_id,user_id,automation_configured,status ON positions FOR EACH ROW EXECUTE FUNCTION goodtalent_check_position_customer();
+DO $gt_trigger$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='goodtalent_position_customer_guard' AND tgrelid='positions'::regclass) THEN CREATE TRIGGER goodtalent_position_customer_guard BEFORE INSERT OR UPDATE OF customer_id,user_id,automation_configured,status ON positions FOR EACH ROW EXECUTE FUNCTION goodtalent_check_position_customer(); END IF; END; $gt_trigger$;
 COMMENT ON FUNCTION goodtalent_check_position_customer() IS '新增或换负责人时校验岗位和客户的团队一致';
 -- 成员转团队前须先处理名下已关联客户的岗位，禁止无声带走原团队业务资料。
-CREATE FUNCTION goodtalent_check_owner_team() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION goodtalent_check_owner_team() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id AND EXISTS(SELECT 1 FROM positions p JOIN headhunter_customers c ON c.id=p.customer_id WHERE p.user_id=NEW.id AND c.tenant_id IS DISTINCT FROM NEW.tenant_id) THEN
   RAISE EXCEPTION '成员转团队前请先处理其关联客户岗位';
@@ -183,16 +183,16 @@ BEGIN
  RETURN NEW;
 END;
 $$;
-CREATE TRIGGER goodtalent_owner_team_guard BEFORE UPDATE OF tenant_id ON users FOR EACH ROW EXECUTE FUNCTION goodtalent_check_owner_team();
+DO $gt_trigger$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname='goodtalent_owner_team_guard' AND tgrelid='users'::regclass) THEN CREATE TRIGGER goodtalent_owner_team_guard BEFORE UPDATE OF tenant_id ON users FOR EACH ROW EXECUTE FUNCTION goodtalent_check_owner_team(); END IF; END; $gt_trigger$;
 COMMENT ON FUNCTION goodtalent_check_owner_team() IS '保护成员转团队时名下岗位的既有客户关系';
 
 -- 团队标签保留原颜色和显示顺序，不变为任何成员的个人收藏。
-ALTER TABLE candidate_tags ADD COLUMN color TEXT NOT NULL DEFAULT '', ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidate_tags ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0;
 COMMENT ON COLUMN candidate_tags.color IS '迁入团队标签的原颜色，仅用于标签展示';
 COMMENT ON COLUMN candidate_tags.sort_order IS '标签的原始显示顺序，旧标签默认为零';
 
 -- 依实体读取迁入材料、备注和跨批次来源时使用明确索引，避免扫描全量账本。
-CREATE INDEX goodtalent_mappings_target ON goodtalent_mappings(target_tenant,entity_type,target_id) WHERE active;
-CREATE INDEX goodtalent_file_links_entity ON goodtalent_file_links(tenant_id,entity_type,entity_id);
-CREATE INDEX goodtalent_business_notes_entity ON goodtalent_business_notes(tenant_id,entity_type,entity_id);
-CREATE INDEX headhunter_projects_list ON headhunter_projects(tenant_id,updated_at DESC,id);
+CREATE INDEX IF NOT EXISTS goodtalent_mappings_target ON goodtalent_mappings(target_tenant,entity_type,target_id) WHERE active;
+CREATE INDEX IF NOT EXISTS goodtalent_file_links_entity ON goodtalent_file_links(tenant_id,entity_type,entity_id);
+CREATE INDEX IF NOT EXISTS goodtalent_business_notes_entity ON goodtalent_business_notes(tenant_id,entity_type,entity_id);
+CREATE INDEX IF NOT EXISTS headhunter_projects_list ON headhunter_projects(tenant_id,updated_at DESC,id);
