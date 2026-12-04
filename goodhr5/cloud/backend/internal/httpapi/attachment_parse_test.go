@@ -526,7 +526,7 @@ func TestAttachmentBuiltinBillingOnce(t *testing.T) {
 	if code, _, _ := attachmentRequestForTest(t, server.attachmentParses, "POST", attachmentParsePath, "attachment-billing", input); code != http.StatusOK {
 		t.Fatalf("回执恢复状态=%d", code)
 	}
-	records, _, err := server.aiWallet.wallet.ListRecords(owner, 100, 0)
+	records, _, err := server.aiWallet.wallet.ListRecords(owner, 100, 0, AIWalletRecordFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

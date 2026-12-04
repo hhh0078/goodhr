@@ -7,7 +7,6 @@ import {
   Flex,
   Form,
   Input,
-  InputNumber,
   Select,
   Table,
   Tabs,
@@ -37,7 +36,8 @@ import { AUTO_REPLY_ROLLOUT_CLOSED, AUTO_REPLY_ROLLOUT_MESSAGE } from "@/lib/aut
 import AdminDialog from "@/components/admin/AdminDialog";
 import AIRechargeFlow from "@/components/payment/AIRechargeFlow";
 import AIWalletChange from "@/components/payment/AIWalletChange";
-import { AI_RECHARGE_POLICY, AI_RECHARGE_REFUND_POLICY, MAX_AI_RECHARGE_CENTS, MIN_AI_RECHARGE_CENTS, defaultAIRechargeAmount, rechargeAmountCents } from "@/lib/ai-recharge";
+import PaymentRefundDialog from "@/components/payment/PaymentRefundDialog";
+import { AI_RECHARGE_REFUND_POLICY } from "@/lib/ai-recharge";
 import {
   WechatPayDialog,
   wechatPaymentFromResponse,
@@ -50,27 +50,10 @@ import {
   type SubscriptionUpgradeQuote,
 } from "@/lib/subscription";
 const aiRecordPageSize = 10;
-type PendingPayment =
-  | {
-      type: "membership";
-      planID: string;
-    }
-  | {
-      type: "ai_balance";
-    };
-type RefundType = "membership" | "ai_balance";
-type RefundQuote = Record<
-  RefundType,
-  {
-    available: boolean;
-    max_amount_cents: number;
-    max_amount: string;
-    message?: string;
-  }
->;
+type PendingPayment = { type: "membership"; planID: string };
 /** SubscriptionPage 展示会员状态、AI 余额和账务记录。 */
 export default function SubscriptionPage() {
-  const { agentBase, notify, subscription, refreshSession, confirm } = useAdmin();
+  const { agentBase, notify, subscription, refreshSession } = useAdmin();
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
   const [wallet, setWallet] = useState<any>({});
@@ -83,22 +66,14 @@ export default function SubscriptionPage() {
   const [code, setCode] = useState("");
   const [activationDialogOpen, setActivationDialogOpen] = useState(false);
   const [redeeming, setRedeeming] = useState(false);
-  const [rechargeAmountDraft, setRechargeAmount] = useState<string | null>(null);
-  const rechargeAmount = rechargeAmountDraft ?? defaultAIRechargeAmount(wallet.recharge_promotions);
   const [selectedModel, setSelectedModel] = useState("");
   const [loading, setLoading] = useState(false);
   const [aiLoading, setAILoading] = useState(false);
-  const [recharging, setRecharging] = useState(false);
   const [savingModel, setSavingModel] = useState(false);
   const [payingPlanID, setPayingPlanID] = useState("");
   const [rechargeDialogOpen, setRechargeDialogOpen] = useState(false);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
   const [refundDialogOpen, setRefundDialogOpen] = useState(false);
-  const [refundType, setRefundType] = useState<RefundType>("membership");
-  const [refundAmount, setRefundAmount] = useState("");
-  const [refundQuote, setRefundQuote] = useState<RefundQuote | null>(null);
-  const [refundLoading, setRefundLoading] = useState(false);
-  const [refunding, setRefunding] = useState(false);
   const [pendingPayment, setPendingPayment] = useState<PendingPayment | null>(
     null,
   );
@@ -245,60 +220,11 @@ export default function SubscriptionPage() {
     }
     setPendingPayment({ type: "membership", planID });
   }
-  /** rechargeAI 创建 AI 余额充值订单。 */
-  async function rechargeAI() {
-    const amountCents = rechargeAmountCents(rechargeAmount);
-    if (amountCents === null || amountCents < MIN_AI_RECHARGE_CENTS || amountCents > MAX_AI_RECHARGE_CENTS) {
-      notify("充值金额需在 1–1000 元之间，最多保留两位小数。", "warning");
-      return;
-    }
-    setRecharging(true);
-    try {
-      await requirePaymentLocalAgent(agentBase);
-      const data = await cloudRequest("/api/payment/ai-balance", {
-        method: "POST",
-        body: { amount_yuan: rechargeAmount || "10" },
-      });
-      setWechatPayment(wechatPaymentFromResponse(data, "AI 余额充值"));
-      setRechargeDialogOpen(false);
-      notify("微信支付二维码准备好了，扫一下就行。", "success");
-      await loadSummary();
-    } catch (error) {
-      notify(
-        error instanceof Error
-          ? error.message
-          : "充值订单没创建成功，我们再试一次。",
-        "error",
-      );
-    } finally {
-      setRecharging(false);
-    }
-  }
-  /** requestAIRecharge 校验充值金额并在创建 AI 余额订单前打开确认框。 */
-  async function requestAIRecharge() {
-    const amountCents = rechargeAmountCents(rechargeAmount);
-    if (amountCents === null || amountCents < MIN_AI_RECHARGE_CENTS || amountCents > MAX_AI_RECHARGE_CENTS) {
-      notify("充值金额需在 1–1000 元之间，最多保留两位小数。", "warning");
-      return;
-    }
-    try {
-      await requirePaymentLocalAgent(agentBase);
-    } catch (error) {
-      notify((error as Error).message, "error");
-      return;
-    }
-    setRechargeDialogOpen(false);
-    setPendingPayment({ type: "ai_balance" });
-  }
   /** confirmPendingPayment 在用户明确理解费用区别后执行原支付流程。 */
   async function confirmPendingPayment() {
     const payment = pendingPayment;
     if (!payment) return;
-    if (payment.type === "membership") {
-      await pay(payment.planID);
-    } else {
-      await rechargeAI();
-    }
+    await pay(payment.planID);
     setPendingPayment(null);
   }
   /** openModelDialog 打开 AI 模型选择弹框。 */
@@ -345,65 +271,6 @@ export default function SubscriptionPage() {
       setSavingModel(false);
     }
   }
-  /** openRefundDialog 打开退款弹框并从服务器读取实时可退额度。 */
-  async function openRefundDialog() {
-    setRefundDialogOpen(true);
-    setRefundLoading(true);
-    try {
-      const data = await cloudRequest("/api/payment/refund");
-      const quote = data as RefundQuote;
-      setRefundQuote(quote);
-      const preferred: RefundType = quote.membership?.available
-        ? "membership"
-        : "ai_balance";
-      setRefundType(preferred);
-      setRefundAmount(quote[preferred]?.max_amount || "");
-    } catch (error) {
-      notify(
-        error instanceof Error ? error.message : "可退金额暂时没查清楚。",
-        "error",
-      );
-    } finally {
-      setRefundLoading(false);
-    }
-  }
-  /** changeRefundType 切换退款类型并自动填入该类型最高可退金额。 */
-  function changeRefundType(value: RefundType) {
-    setRefundType(value);
-    setRefundAmount(refundQuote?.[value]?.max_amount || "");
-  }
-  /** submitRefund 确认后交给服务器重新校验并自动原路退款。 */
-  async function submitRefund() {
-    const amount = Number(refundAmount || 0);
-    const maximum =
-      Number(refundQuote?.[refundType]?.max_amount_cents || 0) / 100;
-    if (!Number.isFinite(amount) || amount <= 0 || amount > maximum) {
-      notify(
-        `退款金额需在 0.01 元到 ${maximum.toFixed(2)} 元之间。`,
-        "warning",
-      );
-      return;
-    }
-    setRefunding(true);
-    try {
-      const data = await cloudRequest("/api/payment/refund", {
-        method: "POST",
-        body: { refund_type: refundType, amount_yuan: refundAmount },
-      });
-      setRefundDialogOpen(false);
-      notify(data.message || "退款已提交，请留意微信到账通知。", "success");
-      await refreshAll();
-    } catch (error) {
-      notify(
-        error instanceof Error
-          ? error.message
-          : "退款没处理成功，我们再来一次。",
-        "error",
-      );
-    } finally {
-      setRefunding(false);
-    }
-  }
   return (
     <>
       <PageHeader
@@ -415,7 +282,7 @@ export default function SubscriptionPage() {
               使用激活码
             </Button>
             <Button
-              onClick={() => void openRefundDialog()}
+              onClick={() => setRefundDialogOpen(true)}
               type={"text"}
               className={styles.s118}
             >
@@ -480,12 +347,10 @@ export default function SubscriptionPage() {
             <Flex className={styles.s126}>
               <Button
                 size="small"
-                loading={recharging}
-                disabled={recharging}
                 onClick={() => setRechargeDialogOpen(true)}
                 type={"primary"}
               >
-                {recharging ? "下单中" : "充值"}
+                充值
               </Button>
               <Button
                 size="small"
@@ -623,108 +488,18 @@ export default function SubscriptionPage() {
         </Form.Item>
       </AdminDialog>
 
-      <AIRechargeFlow open={rechargeDialogOpen} wallet={wallet} agentBase={agentBase} onClose={() => setRechargeDialogOpen(false)} onPaid={refreshAll} confirm={confirm} notify={notify} onModelSaved={config => { setAIConfig(config); setCurrentAIModel(String(config.model || "")); }} />
+      <AIRechargeFlow open={rechargeDialogOpen} wallet={wallet} agentBase={agentBase} onClose={() => setRechargeDialogOpen(false)} onPaid={refreshAll} notify={notify} onModelSaved={config => { setAIConfig(config); setCurrentAIModel(String(config.model || "")); }} />
 
       <PaymentUnderstandingDialog
         open={pendingPayment !== null}
-        paymentType={pendingPayment?.type || "membership"}
         plan={pendingPlan}
         quote={pendingQuote}
-        loading={
-          pendingPayment?.type === "membership"
-            ? payingPlanID === pendingPayment.planID
-            : recharging
-        }
+        loading={payingPlanID === pendingPayment?.planID}
         onClose={() => setPendingPayment(null)}
         onConfirm={() => void confirmPendingPayment()}
       />
-      <Modal
-        open={refundDialogOpen}
-        onCancel={refunding ? undefined : () => setRefundDialogOpen(false)}
-        width={440}
-        destroyOnHidden
-        closable={!refunding}
-        mask={{ closable: !refunding }}
-        keyboard={!refunding}
-        title={<> 申请退款 </>}
-        footer={
-          <Flex justify="flex-end" gap={8} wrap>
-            <Button
-              disabled={refunding}
-              onClick={() => setRefundDialogOpen(false)}
-              type={"text"}
-            >
-              先不退
-            </Button>
-            <Button
-              disabled={
-                refundLoading ||
-                refunding ||
-                !refundQuote?.[refundType]?.available
-              }
-              onClick={() => void submitRefund()}
-              type={"primary"}
-            >
-              {refunding ? "退款处理中" : "确认退款"}
-            </Button>
-          </Flex>
-        }
-      >
-        <Form.Item
-          layout="vertical"
-          htmlFor="subscription-field-4"
-          label={"退款类型"}
-          className={styles.s146}
-          style={{ marginBottom: 0 }}
-        >
-          <Select
-            value={refundType}
-            onChange={(value) =>
-              changeRefundType(String(value ?? "") as RefundType)
-            }
-            disabled={refundLoading || refunding}
-            id="subscription-field-4"
-            className={styles.s147}
-            options={[
-              { value: "membership", label: "会员退款" },
-              { value: "ai_balance", label: "AI 余额退款" },
-            ]}
-          />
-        </Form.Item>
-        <Form.Item
-          layout="vertical"
-          htmlFor="subscription-field-5"
-          label={"退款金额（元）"}
-          className={styles.s148}
-          style={{ marginBottom: 0 }}
-        >
-          <InputNumber
-            id="subscription-field-5"
-            value={refundAmount ? Number(refundAmount) : null}
-            onChange={(value) =>
-              setRefundAmount(value === null ? "" : String(value))
-            }
-            min={0.01}
-            max={Number(refundQuote?.[refundType]?.max_amount || 0)}
-            precision={2}
-            prefix="￥"
-            disabled={refundLoading || refunding}
-            style={{ width: "100%" }}
-          />
-        </Form.Item>
-        <Typography.Paragraph className={`${styles.text} ${styles.s150}`}>
-          {refundLoading
-            ? "我正在核对成功支付订单和剩余权益。"
-            : refundQuote?.[refundType]?.available
-              ? `当前最多可退 ￥${refundQuote[refundType].max_amount}。确认后会自动原路退回，并同步扣减对应权益。`
-              : refundQuote?.[refundType]?.message || "当前没有可退金额。"}
-        </Typography.Paragraph>
-        {refundType === "ai_balance" ? (
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            赠送的余额不可退款。{AI_RECHARGE_REFUND_POLICY}
-          </Typography.Paragraph>
-        ) : null}
-      </Modal>
+      {refundDialogOpen ? <PaymentRefundDialog onClose={() => setRefundDialogOpen(false)}
+        onRefunded={refreshAll} notify={notify} /> : null}
       <WechatPayDialog
         payment={wechatPayment}
         onClose={() => setWechatPayment(null)}
@@ -740,7 +515,6 @@ export default function SubscriptionPage() {
 /** PaymentUnderstandingDialog 在创建订单前说明会员费、AI 余额和现有退款政策。 */
 function PaymentUnderstandingDialog({
   open,
-  paymentType,
   plan,
   quote,
   loading,
@@ -748,7 +522,6 @@ function PaymentUnderstandingDialog({
   onConfirm,
 }: {
   open: boolean;
-  paymentType: PendingPayment["type"];
   plan: SubscriptionPlan | null;
   quote: SubscriptionUpgradeQuote | null;
   loading: boolean;
@@ -777,17 +550,10 @@ function PaymentUnderstandingDialog({
       }
     >
       <Typography.Paragraph className={`${styles.text} ${styles.s151}`}>
-        {paymentType === "membership"
-          ? "你即将购买会员套餐。继续前，请确认已经理解下面的费用区别和退款政策。"
-          : "你即将充值 AI 余额。继续前，请确认已经理解下面的费用区别和退款政策。"}
+        你即将购买会员套餐。继续前，请确认已经理解下面的费用区别和退款政策。
       </Typography.Paragraph>
-      {paymentType === "ai_balance" ? (
-        <Typography.Paragraph type="secondary">
-          {AI_RECHARGE_POLICY}{AI_RECHARGE_REFUND_POLICY}
-        </Typography.Paragraph>
-      ) : null}
       <Flex className={styles.s152}>
-        {paymentType === "membership" && plan && quote ? (
+        {plan && quote ? (
           <Card
             styles={{
               body: {
@@ -817,7 +583,7 @@ function PaymentUnderstandingDialog({
             会员费
           </Typography.Paragraph>
           <Typography.Paragraph className={`${styles.text} ${styles.s158}`}>
-            {paymentType === "membership" && quote?.replacement
+            {quote?.replacement
               ? "本次属于套餐切换。支付成功后，新套餐从付款时间重新计算，原套餐剩余时间不顺延。"
               : "购买的是会员使用期限，用于解锁会员功能。会员未到期时再次购买同一套餐，新天数会从当前到期时间继续增加。"}
           </Typography.Paragraph>

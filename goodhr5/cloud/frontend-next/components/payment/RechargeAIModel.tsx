@@ -54,9 +54,9 @@ export default function RechargeAIModel({ onBusyChange, onSaved }: {
   }
   const official = config && isOfficialAIURL(String(config.base_url || ""));
   return <div style={{ marginTop: 12 }}>
-    <BuiltinAIModelSelect models={models} value={String(config?.model || "")} loading={loading} disabled={!official || saving} onChange={value => void saveModel(value)} />
+    <BuiltinAIModelSelect models={models} value={String(config?.model || "")} loading={loading} disabled={!official || saving} showDetails={false} onChange={value => void saveModel(value)} />
     {error ? <Alert type="warning" showIcon title={error} action={<Button disabled={saving || loading} onClick={() => setRetry(value => value + 1)}>重新读取模型</Button>} /> : null}
     {!loading && config && !official ? <Typography.Paragraph type="secondary">当前是自定义接口，请先到<a href="/admin/personal-config">个人配置</a>切换内置 AI。</Typography.Paragraph> : null}
-    {official ? <Typography.Text type="secondary">{saving ? "正在保存模型……" : "选好即保存，下次 AI 调用使用新模型；充值金额不与模型绑定。"}</Typography.Text> : null}
+    {saving ? <Typography.Text type="secondary" role="status">正在保存模型……</Typography.Text> : null}
   </div>;
 }

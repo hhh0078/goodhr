@@ -7,7 +7,7 @@ const activities = [
   { amount_cents: 10000, bonus_cents: 2000 },
   { amount_cents: 20000, bonus_cents: 5000 },
 ];
-const policy = "充值后可随时退款，赠送的余额不可退款，赠送的金额将在最后使用。";
+const policy = "充值后随时可退。";
 type MockState = {
   appConfig: Record<string, unknown>;
   calls: { path: string; method: string; body: any }[];
@@ -27,6 +27,10 @@ async function mockRecharge(page: Page, options: { noActivities?: boolean; refun
       ai_recharge_promotions: options.noActivities ? [] : activities },
     calls: [], errors: [],
   };
+  const install = page.getByRole("dialog", { name: "请先安装本地程序", exact: true });
+  await page.addLocatorHandler(install, async () => {
+    await install.getByRole("button", { name: "关闭", exact: true }).click();
+  });
   page.on("pageerror", (error) => state.errors.push(error.message));
   await page.route("**/*", async (route) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
@@ -40,12 +44,12 @@ async function mockRecharge(page: Page, options: { noActivities?: boolean; refun
     if (path === "/api/auth/me") data = { user: { id: "recharge-test", email: "recharge@example.invalid", role: "super_admin", has_openid: true } };
     else if (path === "/api/subscription/status") data = { subscription: { active: true, member_type: "max", remaining_days: 30, allow_ai: true, allow_auto_reply: true } };
     else if (path === "/api/ai-wallet") data = { balance: "30.0000", balance_units: 300000, bonus_balance: "20.0000", bonus_balance_units: 200000,
-      refundable_balance: "10.0000", default_model: "qwen-test", models: [{ id: "qwen-test", name: "测试模型" }],
+      refundable_balance: "10.0000", default_model: "qwen-test", models: [{ id: "qwen-test", name: "测试模型", description: "千问旗下顶级模型", input_price_per_1m_cents: 50, output_price_per_1m_cents: 70 }],
       recharge_promotions: options.noActivities ? [] : activities };
     else if (path === "/api/wechat-official/status") data = { enabled: false, configured: false, bound: true, followed: true, gift_granted: true };
     else if (path === "/api/config/notification-profile") data = { profile: { completed: true } };
     else if (path === "/api/tenants/invitations/pending") data = { invitations: [] };
-    else if (path === "/api/config/user-ai") data = { config: { model: "qwen-test", enabled: true } };
+    else if (path === "/api/config/user-ai") data = { config: { base_url: "https://goodhr.58it.cn/api/ai-compatible/v1/chat/completions", model: "qwen-test", enabled: true } };
     else if (path === "/api/user-flow") data = { flow: { version: 2, state: "completed", stage: "completed", stage_name: "流程完成", steps: {} } };
     else if (path === "/api/user-flow/state") data = { state: "completed", steps: {} };
     else if (path === "/api/subscription/plans") data = { plans: [] };
@@ -56,6 +60,13 @@ async function mockRecharge(page: Page, options: { noActivities?: boolean; refun
     else if (path === "/health") data = { ok: true, version: "6.2.10.1" };
     else if (path === "/api/payment/orders" || path === "/api/admin/payment/orders") data = { orders: [{ order_no: "test-paid", order_type: "ai_balance", plan_name: "AI 余额充值", amount_cents: 10000, bonus_amount_cents: 2000, status: "paid" }] };
     else if (path.startsWith("/api/payment/orders/")) data = { order: { status: "pending" } };
+    else if (path === "/api/payment/time-plans") data = { plans: [
+      { id: "test-month", name: "合成月套餐", duration_days: 30, price_cents: 2900, balance_cents: 100000 },
+    ] };
+    else if (path === "/api/payment/time-plan") data = {
+      order: { order_no: "test-time", plan_name: "合成月套餐", amount: "29.00", amount_cents: 2900 },
+      payment: { code_url: "weixin://wxpay/test-time" },
+    };
     else if (path === "/api/payment/ai-balance") data = { order: { order_no: "test-pending", plan_name: "AI 余额充值", amount: body.amount_yuan, amount_cents: Number(body.amount_yuan) * 100,
       bonus_amount: "20.00", bonus_amount_cents: 2000 }, payment: { code_url: "weixin://wxpay/test-only" } };
     else if (path === "/api/ai-wallet/records") data = { records: [options.historicalRefund
@@ -84,7 +95,7 @@ for (const [name, path] of [["会员页", "/admin/subscription"]]) {
     const state = await mockRecharge(page);
     await page.goto(`${previewOrigin}${path}`, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: /^充\s*值$/ }).click();
-    const dialog = page.getByRole("dialog", { name: "充值 AI 余额", exact: true });
+    const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
     await expect(dialog.getByText(policy, { exact: true })).toBeVisible();
     await dialog.getByRole("radio", { name: /充值 100 元/ }).check();
     await expect(dialog.getByLabel("充值金额（元）", { exact: true })).toHaveValue("100.00");
@@ -95,13 +106,19 @@ for (const [name, path] of [["会员页", "/admin/subscription"]]) {
     await expect(dialog.getByTestId("ai-recharge-estimate")).toContainText("赠送 ￥20.00");
     await expect(dialog.getByTestId("ai-recharge-estimate")).toContainText("预计到账 ￥170.00");
     await page.screenshot({ path: testInfo.outputPath(`${name}-recharge.png`), animations: "disabled" });
-    await dialog.getByRole("button", { name: "先不充", exact: true }).click();
+    await dialog.getByRole("button", { name: "先等等", exact: true }).click();
     await page.getByRole("button", { name: /^充\s*值$/ }).click();
     await expect(dialog.getByLabel("充值金额（元）", { exact: true })).toHaveValue(/150(?:\.00)?/);
     await dialog.getByRole("button", { name: "去支付", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "支付前请确认", exact: true });
     await expect(confirmation).toBeVisible();
-    await confirmation.getByRole("button", { name: name === "会员页" ? "我已理解，继续支付" : "确认", exact: true }).click();
+    const agreement = confirmation.getByRole("checkbox", { name: "我已阅读并同意《支付协议》" });
+    const continuePayment = confirmation.getByRole("button", { name: "继续支付", exact: true });
+    await expect(agreement).not.toBeChecked();
+    await expect(continuePayment).toBeDisabled();
+    expect(state.calls.some(call => call.path === "/api/payment/ai-balance")).toBe(false);
+    await agreement.check();
+    await continuePayment.click();
     const payment = page.getByRole("dialog", { name: "微信扫码支付", exact: true });
     await expect(payment).toBeVisible();
     await expect(payment.getByText("支付成功后另赠 ￥20.00，赠送余额不可退款。", { exact: true })).toBeVisible();
@@ -115,17 +132,104 @@ test("无活动时保留 10 元默认金额和自定义充值，手机弹框完�
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${previewOrigin}/admin/subscription`, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /^充\s*值$/ }).click();
-  const dialog = page.getByRole("dialog", { name: "充值 AI 余额", exact: true });
-  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
+  await expect(dialog.getByRole("radio", { name: /充值.*元/ })).toHaveCount(0);
   await expect(dialog.getByLabel("充值金额（元）", { exact: true })).toHaveValue(/10(?:\.00)?/);
   await dialog.getByLabel("充值金额（元）", { exact: true }).fill("");
   await expect(dialog.getByRole("button", { name: "去支付", exact: true })).toBeDisabled();
   await dialog.getByLabel("充值金额（元）", { exact: true }).fill("12.34");
   await expect(dialog.getByRole("button", { name: "去支付", exact: true })).toBeEnabled();
-  await expect(dialog.getByText("退款会收回该笔充值剩余的赠送余额。", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(policy, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/退款会收回该笔充值剩余的赠送余额|选好即保存|每百万 Token/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("recharge-mobile.png"), animations: "disabled" });
   expect(state.errors).toEqual([]);
 });
+
+test("时间套餐也要勾选协议，取消重开后重新确认", async ({ page }) => {
+  const state = await mockRecharge(page);
+  await page.goto("/admin/subscription");
+  await page.getByRole("button", { name: "AI余额充值", exact: true }).click();
+  const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
+  await recharge.getByText("时间套餐", { exact: true }).click();
+  const start = recharge.getByRole("button", { name: "去支付", exact: true });
+  await start.click();
+  const confirmation = page.getByRole("dialog", { name: "支付前请确认", exact: true });
+  const agreement = confirmation.getByRole("checkbox", { name: "我已阅读并同意《支付协议》" });
+  const submit = confirmation.getByRole("button", { name: "继续支付", exact: true });
+  await expect(confirmation).toContainText("合成月套餐，实付 ￥29.00");
+  await expect(submit).toBeDisabled();
+  await agreement.check();
+  await confirmation.getByRole("button", { name: "我再想想" }).click();
+  await expect(recharge.getByRole("radio", { name: "时间套餐", exact: true })).toBeChecked();
+  await start.click();
+  await expect(agreement).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  expect(state.calls.some(call => call.path === "/api/payment/time-plan")).toBe(false);
+  await agreement.check();
+  await submit.click();
+  await expect(page.getByRole("dialog", { name: "微信扫码支付", exact: true })).toBeVisible();
+  expect(state.calls.filter(call => call.path === "/api/payment/time-plan").map(call => call.body)).toEqual([{ plan_id: "test-month" }]);
+});
+
+for (const width of [1366, 390]) {
+  test(`充值弹框的退款和消费记录入口可以使用 ${width}px`, async ({ page }, testInfo) => {
+    const state = await mockRecharge(page);
+    const requests: URLSearchParams[] = [];
+    await page.route("**/api/ai-wallet/records?*", async route => {
+      const params = new URL(route.request().url()).searchParams;
+      requests.push(params);
+      const hasFilter = params.get("category") === "ai_usage" && params.get("model") === "qwen" &&
+        params.get("start_date") === "2026-12-02" && params.get("end_date") === "2026-12-03";
+      return route.fulfill({ json: {
+        records: [{
+          id: "mock-usage", category: "ai_usage", reason: hasFilter ? "命中的消费记录" : "合成消费记录",
+          model_id: "qwen-test", total_tokens: 1024, change: "-0.0123", balance_after: "19.9877",
+          created_at: "2026-12-02T04:00:00Z",
+        }],
+        total: hasFilter ? 1 : 25,
+      } });
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/admin/subscription");
+    await page.getByRole("button", { name: "AI余额充值", exact: true }).click();
+    const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
+    await expect(recharge.getByText("测试模型 (qwen-test)", { exact: true })).toBeVisible();
+    await expect(recharge.getByText("千问旗下顶级模型", { exact: true })).toHaveCount(0);
+    const amount = recharge.getByLabel("充值金额（元）", { exact: true });
+    await amount.fill("66");
+    await amount.press("Tab");
+    await page.screenshot({ path: testInfo.outputPath(`充值-${width}.png`), animations: "disabled" });
+    await recharge.getByRole("button", { name: "退款", exact: true }).click();
+    const refund = page.getByRole("dialog", { name: "申请退款", exact: true });
+    await expect(refund.getByText("AI 余额退款", { exact: true })).toBeVisible();
+    await expect(refund.getByLabel("退款金额（元）", { exact: true })).toHaveValue("10.00");
+    await refund.getByRole("button", { name: "先不退", exact: true }).click();
+    await expect(amount).toHaveValue(/66(?:\.00)?/);
+    await recharge.getByRole("button", { name: "消费记录", exact: true }).click();
+    const records = page.getByRole("dialog", { name: "消费记录", exact: true });
+    await expect(records.getByText("合成消费记录", { exact: true }).filter({ visible: true })).toBeVisible();
+    await records.locator(".ant-pagination-item-2").click();
+    await expect.poll(() => requests.some(params => params.get("page") === "2")).toBe(true);
+    await records.getByRole("combobox", { name: "流水类型" }).click();
+    await page.locator(".ant-select-item-option").filter({ hasText: "AI调用" }).click();
+    await records.getByRole("textbox", { name: "模型", exact: true }).fill("qwen");
+    const start = records.getByRole("textbox", { name: "开始日期" });
+    await start.fill("2026-12-02");
+    await start.press("Enter");
+    const end = records.getByRole("textbox", { name: "结束日期" });
+    await end.fill("2026-12-03");
+    await end.press("Enter");
+    await expect(records.getByText("命中的消费记录", { exact: true }).filter({ visible: true })).toBeVisible();
+    expect(requests.at(-1)?.get("page")).toBe("1");
+    expect(requests.at(-1)?.has("email")).toBe(false);
+    const box = await records.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= width).toBeTruthy();
+    await page.screenshot({ path: testInfo.outputPath(`账单-${width}.png`), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(amount).toHaveValue(/66(?:\.00)?/);
+    expect(state.calls.filter(call => call.method === "POST" && call.path.startsWith("/api/payment/"))).toEqual([]);
+  });
+}
 
 test("其他配置中新增和删除充值活动，保存保留全部其他系统字段", async ({ page }, testInfo) => {
   const state = await mockRecharge(page, { noActivities: true });

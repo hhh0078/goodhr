@@ -197,7 +197,7 @@ func TestAIWalletLedgerRefundUnknownFailureAndTerminal(t *testing.T) {
 		t.Fatalf("success reverted=%+v err=%v", item, err)
 	}
 	f.assertFunds(t, 0, 0)
-	records, _, _ := f.wallet.ListRecords(f.email, 100, 0)
+	records, _, _ := f.wallet.ListRecords(f.email, 100, 0, AIWalletRecordFilter{})
 	var releases int
 	for _, item := range records {
 		if item.Category == "refund_release" {

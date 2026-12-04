@@ -559,7 +559,7 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
     checks.push("模型选择正确提交");
     await page.getByRole("button", { name: /^充\s*值$/ }).click();
     const recharge = page.getByRole("dialog", {
-      name: "充值 AI 余额",
+      name: "购买套餐 / 充值",
       exact: true,
     });
     await expectVisible(recharge, "充值弹框打开");
@@ -581,8 +581,9 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
     });
     await expectVisible(understanding, "付款前理解弹框打开");
     paymentDelay = 900;
+    await understanding.getByRole("checkbox", { name: "我已阅读并同意《支付协议》" }).check();
     await understanding
-      .getByRole("button", { name: "我已理解，继续支付", exact: true })
+      .getByRole("button", { name: "继续支付", exact: true })
       .click();
     await page.keyboard.press("Escape");
     await expectVisible(understanding, "创建支付订单时禁止误关");

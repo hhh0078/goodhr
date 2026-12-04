@@ -301,7 +301,7 @@ func TestAITimeChatExpiresDuringUpstream(t *testing.T) {
 	if a.BalanceUnits != 0 {
 		t.Fatal("过期额度未归零")
 	}
-	records, _, _ := wallet.ListRecords(f.email, 100, 0)
+	records, _, _ := wallet.ListRecords(f.email, 100, 0, AIWalletRecordFilter{})
 	found := false
 	for _, r := range records {
 		if r.Category == "ai_usage" && r.RelatedOrderNo == "chat-expiry" && r.ChangeUnits == -*result.Billing.CostUnits && r.BonusChangeUnits == r.ChangeUnits {

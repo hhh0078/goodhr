@@ -1,25 +1,37 @@
 /** 本文件复用充值、支付前确认和微信二维码流程，供顶部余额胶囊与控制台共同使用。 */
 "use client";
+import { Checkbox, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
+import AdminDialog from "@/components/admin/AdminDialog";
 import AIRechargeDialog from "./AIRechargeDialog";
+import AIWalletRecords from "./AIWalletRecords";
+import PaymentRefundDialog from "./PaymentRefundDialog";
 import { WechatPayDialog, wechatPaymentFromResponse, type WechatPaymentState } from "./WechatPayDialog";
 import { cloudRequest, getToken, requirePaymentLocalAgent } from "@/lib/admin-api";
 import { AI_RECHARGE_POLICY, AI_RECHARGE_REFUND_POLICY, defaultAIRechargeAmount, rechargeAmountCents, MIN_AI_RECHARGE_CENTS, MAX_AI_RECHARGE_CENTS } from "@/lib/ai-recharge";
 
+type PendingRecharge = {
+  owner: string;
+  agreement: string;
+  title: string;
+} & ({ mode: "time"; planID: string } | { mode: "balance"; amount: string });
+
 /** AIRechargeFlow 保留现有支付校验和退款说明，重复点击不会创建多笔订单。 */
-export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPaid, confirm, notify, onModelSaved }: {
+export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPaid, notify, onModelSaved }: {
   open: boolean;
   wallet: { recharge_promotions?: unknown; time_package?: { active?: boolean } };
   agentBase: string;
   onClose: () => void;
   onPaid: () => Promise<void>;
-  confirm: (title: string, message: string) => Promise<boolean>;
   notify: (message: string, severity?: "success" | "error" | "warning" | "info") => void;
   onModelSaved?: (config: Record<string, unknown>) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [payment, setPayment] = useState<WechatPaymentState | null>(null);
+  const [pending, setPending] = useState<PendingRecharge | null>(null);
+  const [agreed, setAgreed] = useState(false);
+  const [auxiliary, setAuxiliary] = useState<"refund" | "records" | null>(null);
   const [mode, setMode] = useState<"balance" | "time">("balance");
   const [plans, setPlans] = useState<Array<{ id: string; name: string; duration_days: number; price_cents: number; balance_cents: number }>>([]);
   const [selectedPlan, setSelectedPlan] = useState("");
@@ -41,8 +53,8 @@ export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPai
   }, [open]);
   const busy = useRef(false);
   const amount = draft ?? defaultAIRechargeAmount(wallet.recharge_promotions);
-  /** recharge 核对金额、连接和支付确认，再复用既有AI充值接口创建一笔订单。 */
-  async function recharge() {
+  /** requestPayment 核对充值选项和连接，打开本次订单独立的支付协议。 */
+  async function requestPayment() {
     if (busy.current) return;
     const ownerToken = getToken();
     const cents = rechargeAmountCents(amount);
@@ -50,22 +62,67 @@ export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPai
     const plan = plans.find(item => item.id === selectedPlan);
     if (mode === "time" && !plan) return notify("请先选择一个可购买的套餐。", "warning");
     busy.current = true;
+    setLoading(true);
     try {
       await requirePaymentLocalAgent(agentBase);
-      const accepted = await confirm("支付前请确认", mode === "time" ? `${plan?.name}，实付￥${((plan?.price_cents || 0) / 100).toFixed(2)}，有效${plan?.duration_days}天。套餐额度无限，AI调用照常记账；可用额度不足时需联系作者补充后继续使用。续费延长有效期。套餐到期额度清零，按量充值余额保留。套餐退款和发票请联系作者处理。` : `AI 余额仅用于 GoodHR 内置 AI 调用。${AI_RECHARGE_POLICY}${AI_RECHARGE_REFUND_POLICY}需要开发票请联系作者处理，发票开出后该笔订单不支持退费。`);
-      if (!accepted) return;
-      setLoading(true);
-      await requirePaymentLocalAgent(agentBase);
       if (!ownerToken || ownerToken !== getToken()) throw new Error("账号已变化，请重新打开充值弹框。");
-      const data = await cloudRequest(mode === "time" ? "/api/payment/time-plan" : "/api/payment/ai-balance", { method: "POST", body: mode === "time" ? { plan_id: selectedPlan } : { amount_yuan: amount } });
-      setPayment(wechatPaymentFromResponse(data, "AI 余额充值"));
+      setAgreed(false);
+      if (mode === "time" && plan) {
+        setPending({
+          mode, owner: ownerToken, title: plan.name, planID: plan.id,
+          agreement: `${plan.name}，实付 ￥${(plan.price_cents / 100).toFixed(2)}，有效 ${plan.duration_days} 天。套餐额度无限，AI 调用照常记账。可用额度不足时需联系作者补充后继续使用。续费延长有效期。套餐到期额度清零，按量充值余额保留。套餐退款和发票请联系作者处理。`,
+        });
+      } else {
+        setPending({
+          mode: "balance", owner: ownerToken, title: "AI 余额充值", amount,
+          agreement: `本次实付 ￥${((cents ?? 0) / 100).toFixed(2)}。AI 余额仅用于 GoodHR 内置 AI 调用。${AI_RECHARGE_POLICY}${AI_RECHARGE_REFUND_POLICY}需要开发票请联系作者处理，发票开出后该笔订单不支持退费。`,
+        });
+      }
+    } catch (cause) { notify(cause instanceof Error ? cause.message : "支付准备失败，我们再试一次。", "error"); }
+    finally { busy.current = false; setLoading(false); }
+  }
+
+  /** submitPayment 仅在本次协议已勾选时向服务器创建订单。 */
+  async function submitPayment() {
+    if (!pending || !agreed || busy.current) return;
+    busy.current = true;
+    setLoading(true);
+    try {
+      await requirePaymentLocalAgent(agentBase);
+      if (pending.owner !== getToken()) throw new Error("账号已变化，请重新打开充值弹框。");
+      const timePlan = pending.mode === "time";
+      const data = await cloudRequest(timePlan ? "/api/payment/time-plan" : "/api/payment/ai-balance", {
+        method: "POST", body: timePlan ? { plan_id: pending.planID } : { amount_yuan: pending.amount },
+      });
+      setPayment(wechatPaymentFromResponse(data, pending.title));
+      setPending(null);
       onClose();
       notify("微信支付二维码准备好了，扫一下就行。", "success");
     } catch (cause) { notify(cause instanceof Error ? cause.message : "充值订单没创建成功，我们再试一次。", "error"); }
     finally { busy.current = false; setLoading(false); }
   }
   return <>
-    <AIRechargeDialog mode={mode} onModeChange={setMode} timePlans={plans} selectedPlan={selectedPlan} onPlanChange={setSelectedPlan} plansError={plansError} plansLoading={plansLoading} activePackage={Boolean(wallet.time_package?.active)} open={open} amount={amount} promotions={wallet.recharge_promotions} loading={loading} onAmountChange={setDraft} onClose={onClose} onConfirm={() => void recharge()} onModelSaved={onModelSaved} />
+    <AIRechargeDialog mode={mode} onModeChange={setMode} timePlans={plans} selectedPlan={selectedPlan}
+      onPlanChange={setSelectedPlan} plansError={plansError} plansLoading={plansLoading}
+      activePackage={Boolean(wallet.time_package?.active)} open={open && !pending && !auxiliary}
+      amount={amount} promotions={wallet.recharge_promotions} loading={loading} onAmountChange={setDraft}
+      onClose={onClose} onConfirm={() => void requestPayment()} onModelSaved={onModelSaved}
+      onRefund={() => setAuxiliary("refund")} onRecords={() => setAuxiliary("records")} />
+    <AdminDialog open={open && pending !== null} title="支付前请确认" maxWidth="xs"
+      cancelText="我再想想" confirmText="继续支付" confirmDisabled={!agreed} loading={loading}
+      loadingText="正在创建订单" onClose={() => setPending(null)} onConfirm={() => void submitPayment()}>
+      <Typography.Paragraph><Typography.Text strong>支付协议</Typography.Text></Typography.Paragraph>
+      <Typography.Paragraph>{pending?.agreement}</Typography.Paragraph>
+      <Checkbox checked={agreed} disabled={loading} onChange={(event) => setAgreed(event.target.checked)}>
+        我已阅读并同意《支付协议》
+      </Checkbox>
+    </AdminDialog>
+    {open && auxiliary === "refund" ? <PaymentRefundDialog initialType="ai_balance"
+      onClose={() => setAuxiliary(null)} onRefunded={onPaid} notify={notify} /> : null}
+    {open && auxiliary === "records" ? <AdminDialog open title="消费记录" maxWidth="md" showCancel={false}
+      onClose={() => setAuxiliary(null)}>
+      <AIWalletRecords />
+    </AdminDialog> : null}
     <WechatPayDialog payment={payment} onClose={() => setPayment(null)} onPaid={async () => { setPayment(null); notify("支付成功，额度和有效期已更新。", "success"); await onPaid(); }} />
   </>;
 }

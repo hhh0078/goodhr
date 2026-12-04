@@ -24,7 +24,7 @@ for (const width of [1366, 390]) {
     await expect(balance).toBeVisible();
     await expect(balance).toHaveText("AI余额 ￥12");
     await balance.click();
-    const dialog = page.getByRole("dialog", { name: "充值 AI 余额", exact: true });
+    const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText("合成低价模型 (synthetic-a)", { exact: true })).toBeVisible();
     await dialog.getByLabel("模型名称", { exact: true }).click();
@@ -36,7 +36,7 @@ for (const width of [1366, 390]) {
     await page.screenshot({ path: info.outputPath(`recharge-model-${width}.png`), fullPage: true, animations: "disabled" });
     const box = await dialog.boundingBox();
     expect(box && box.x >= 0 && box.x + box.width <= width).toBeTruthy();
-    await dialog.getByRole("button", { name: "先不充", exact: true }).click();
+    await dialog.getByRole("button", { name: "先等等", exact: true }).click();
     expect(state.calls.some(call => call.path === "/api/payment/ai-balance")).toBe(false);
     expect(state.errors).toEqual([]);
   });
@@ -111,13 +111,13 @@ for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"])
   await expect(page.getByRole("dialog", { name: "确认当前招聘账号", exact: true })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath(`start-balance-${entry}-${width}.png`), animations: "disabled" });
   await insufficient.getByRole("button", { name: "充值", exact: true }).click();
-  const recharge = page.getByRole("dialog", { name: "充值 AI 余额", exact: true });
+  const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
   await expect(recharge).toBeVisible();
   await expect(recharge.getByRole("button", { name: "去支付", exact: true })).toBeVisible();
   expect(state.calls.slice(before).filter(call => /\/(?:run|start|page\/open)$/.test(call.path))).toEqual([]);
   expect(state.calls.some(call => call.path === "/api/payment/ai-balance")).toBe(false);
   expect(state.errors).toEqual([]);
-  await recharge.getByRole("button", { name: "先不充", exact: true }).click();
+  await recharge.getByRole("button", { name: "先等等", exact: true }).click();
   balance = "0.1000";
   if (entry === "岗位") {
     await page.getByRole("button", { name: "开始", exact: true }).first().click();

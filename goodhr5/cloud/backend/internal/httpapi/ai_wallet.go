@@ -15,6 +15,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +56,14 @@ type AIWalletRecord struct {
 	CreatedAt              time.Time
 }
 
+// AIWalletRecordFilter 定义流水类型、模型关键词和左闭右开的时间筛选。
+type AIWalletRecordFilter struct {
+	Category  string
+	Model     string
+	StartAt   time.Time
+	EndBefore time.Time
+}
+
 // AIWalletStore 定义内置 AI 钱包持久化能力。
 type AIWalletStore interface {
 	// BalanceUnits 读取指定用户的 AI 余额，单位为 0.0001 元。
@@ -72,7 +81,7 @@ type AIWalletStore interface {
 	// ResolveRefund 原子更新退款状态，明确失败时仅返还一次已占用的本金与赠送。
 	ResolveRefund(refundNo string, status string, providerRefundID string, responseData string, orders PaymentStore) (PaymentRefund, error)
 	// ListRecords 读取指定用户的 AI 余额流水。
-	ListRecords(email string, limit int, offset int) ([]AIWalletRecord, int, error)
+	ListRecords(email string, limit int, offset int, filter AIWalletRecordFilter) ([]AIWalletRecord, int, error)
 	// UsageUnitsBetween 汇总时间区间内全部用户的 AI 调用扣费，单位为 0.0001 元，左闭右开。
 	UsageUnitsBetween(start time.Time, end time.Time) (int64, error)
 	// UserEmailByAIKey 通过用户专属 AI Key 找到账号邮箱。
@@ -188,7 +197,8 @@ func (s *AIWalletService) Records(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := session.Email
-	requestedEmail := strings.TrimSpace(r.URL.Query().Get("email"))
+	query := r.URL.Query()
+	requestedEmail := strings.TrimSpace(query.Get("email"))
 	if requestedEmail != "" {
 		if !s.auth.IsSuperAdmin(session.Email) {
 			writeError(w, http.StatusForbidden, "super admin access required")
@@ -201,9 +211,14 @@ func (s *AIWalletService) Records(w http.ResponseWriter, r *http.Request) {
 		}
 		email = normalized
 	}
+	filter, err := parseAIWalletRecordFilter(query)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	limit := boundedQueryInt(r, "page_size", 20, 1, 100)
 	page := boundedQueryInt(r, "page", 1, 1, 100000)
-	records, total, err := s.wallet.ListRecords(email, limit, (page-1)*limit)
+	records, total, err := s.wallet.ListRecords(email, limit, (page-1)*limit, filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed load ai records")
 		return
@@ -220,6 +235,36 @@ func (s *AIWalletService) Records(w http.ResponseWriter, r *http.Request) {
 		"page":     page,
 		"pageSize": limit,
 	})
+}
+
+// parseAIWalletRecordFilter 按北京时间解释筛选日期，结束日期包含当天所有流水。
+func parseAIWalletRecordFilter(query url.Values) (AIWalletRecordFilter, error) {
+	filter := AIWalletRecordFilter{
+		Category: strings.TrimSpace(query.Get("category")),
+		Model:    strings.TrimSpace(query.Get("model")),
+	}
+	if len(filter.Category) > 100 || len(filter.Model) > 400 || strings.ContainsRune(filter.Category+filter.Model, 0) {
+		return filter, errors.New("流水类型或模型筛选值无效。")
+	}
+	location := chinaLocation()
+	if value := strings.TrimSpace(query.Get("start_date")); value != "" {
+		start, err := time.ParseInLocation(time.DateOnly, value, location)
+		if err != nil {
+			return filter, errors.New("开始日期格式有误。")
+		}
+		filter.StartAt = start
+	}
+	if value := strings.TrimSpace(query.Get("end_date")); value != "" {
+		end, err := time.ParseInLocation(time.DateOnly, value, location)
+		if err != nil {
+			return filter, errors.New("结束日期格式有误。")
+		}
+		if !filter.StartAt.IsZero() && end.Before(filter.StartAt) {
+			return filter, errors.New("结束日期要在开始日期当天或之后。")
+		}
+		filter.EndBefore = end.AddDate(0, 0, 1)
+	}
+	return filter, nil
 }
 
 // UseBuiltin 将当前用户的 AI 配置切换为系统内置 AI。
@@ -787,14 +832,19 @@ func (s *MemoryAIWalletStore) AdjustBalance(record AIWalletRecord) (int64, error
 	return s.adjustLedgerBalance(record)
 }
 
-// ListRecords 读取内存中的 AI 余额流水。
-func (s *MemoryAIWalletStore) ListRecords(email string, limit int, offset int) ([]AIWalletRecord, int, error) {
+// ListRecords 按筛选条件读取并分页内存中的 AI 余额流水。
+func (s *MemoryAIWalletStore) ListRecords(email string, limit int, offset int, filter AIWalletRecordFilter) ([]AIWalletRecord, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	filtered := make([]AIWalletRecord, 0, len(s.records))
+	model := strings.ToLower(filter.Model)
 	for i := len(s.records) - 1; i >= 0; i-- {
 		record := s.records[i]
-		if record.UserEmail == email {
+		if record.UserEmail == email &&
+			(filter.Category == "" || record.Category == filter.Category) &&
+			(model == "" || strings.Contains(strings.ToLower(record.ModelID), model)) &&
+			(filter.StartAt.IsZero() || !record.CreatedAt.Before(filter.StartAt)) &&
+			(filter.EndBefore.IsZero() || record.CreatedAt.Before(filter.EndBefore)) {
 			filtered = append(filtered, record)
 		}
 	}
@@ -904,25 +954,33 @@ func (s *PostgresAIWalletStore) AdjustBalance(record AIWalletRecord) (int64, err
 	return s.adjustLedgerBalance(record)
 }
 
-// ListRecords 读取 PostgreSQL 中的 AI 余额流水。
-func (s *PostgresAIWalletStore) ListRecords(email string, limit int, offset int) ([]AIWalletRecord, int, error) {
+// ListRecords 按相同条件查询 PostgreSQL 流水总数和当前页。
+func (s *PostgresAIWalletStore) ListRecords(email string, limit int, offset int, filter AIWalletRecordFilter) ([]AIWalletRecord, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := ensureUserID(ctx, s.db, email); err != nil {
+	userID, err := ensureUserID(ctx, s.db, email)
+	if err != nil {
 		return nil, 0, err
 	}
+	const where = ` WHERE user_id=$1 AND user_email=$2
+		AND ($3='' OR category=$3)
+		AND ($4='' OR strpos(lower(model_id), lower($4))>0)
+		AND ($5::timestamptz IS NULL OR created_at >= $5)
+		AND ($6::timestamptz IS NULL OR created_at < $6)`
+	args := []any{userID, email, filter.Category, filter.Model,
+		sql.NullTime{Time: filter.StartAt, Valid: !filter.StartAt.IsZero()},
+		sql.NullTime{Time: filter.EndBefore, Valid: !filter.EndBefore.IsZero()}}
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_balance_records WHERE user_email=$1`, email).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_balance_records`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
 	SELECT id::text, user_email, change_units, balance_after_units, bonus_change_units, bonus_balance_after_units, wallet_ledger_version, category, reason,
 		       related_order_no, model_id, prompt_tokens, completion_tokens, created_at
-		FROM ai_balance_records
-		WHERE user_email=$1
-		ORDER BY created_at DESC
-		LIMIT $2 OFFSET $3
-	`, email, limit, offset)
+		FROM ai_balance_records`+where+`
+		ORDER BY created_at DESC, id DESC
+		LIMIT $7 OFFSET $8
+	`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

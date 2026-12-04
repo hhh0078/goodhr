@@ -54,7 +54,7 @@ func TestMemoryAIWalletRecordsUseNewLedgerVersion(t *testing.T) {
 	if _, err = f.wallet.ResolveRefund(refund.RefundNo, "closed", "", `{}`, f.orders); err != nil {
 		t.Fatal(err)
 	}
-	records, total, err := f.wallet.ListRecords(f.email, 100, 0)
+	records, total, err := f.wallet.ListRecords(f.email, 100, 0, AIWalletRecordFilter{})
 	if err != nil || total != 6 || len(records) != 6 {
 		t.Fatalf("new memory records=%d total=%d err=%v", len(records), total, err)
 	}

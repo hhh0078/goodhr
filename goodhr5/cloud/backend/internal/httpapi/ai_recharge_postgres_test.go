@@ -174,7 +174,7 @@ func TestAIRechargePostgresHistoricalMigration(t *testing.T) {
 			if units, err := wallet.RefundableUnits(tc.email, tc.email); err != nil || units != 100000 {
 				t.Fatalf("historical refundable=%d err=%v", units, err)
 			}
-			records, _, err := wallet.ListRecords(tc.email, 100, 0)
+			records, _, err := wallet.ListRecords(tc.email, 100, 0, AIWalletRecordFilter{})
 			if err != nil || len(records) == 0 {
 				t.Fatalf("historical list records=%d err=%v", len(records), err)
 			}
@@ -208,7 +208,7 @@ func TestAIRechargePostgresWalletRecordVersions(t *testing.T) {
 	if _, err = wallet.ResolveRefund(refund.RefundNo, "closed", "", `{}`, orders); err != nil {
 		t.Fatal(err)
 	}
-	records, total, err := wallet.ListRecords(email, 100, 0)
+	records, total, err := wallet.ListRecords(email, 100, 0, AIWalletRecordFilter{})
 	if err != nil || total != 3 || len(records) != 3 {
 		t.Fatalf("new record list=%+v total=%d err=%v", records, total, err)
 	}

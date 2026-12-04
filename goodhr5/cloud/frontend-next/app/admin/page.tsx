@@ -40,7 +40,6 @@ export default function DashboardPage() {
     subscription,
     refreshSession,
     notify,
-    confirm,
   } = useAdmin();
   const [positions, setPositions] = useState<any[]>([]);
   const [resumeCount, setResumeCount] = useState(0);
@@ -359,7 +358,7 @@ export default function DashboardPage() {
         </Form.Item>
       </Modal>
       <AIRechargeFlow open={rechargeDialogOpen} wallet={wallet} agentBase={agentBase} onClose={() => setRechargeDialogOpen(false)}
-        onPaid={async () => { await Promise.all([load(), refreshSession()]); }} confirm={confirm} notify={notify}
+        onPaid={async () => { await Promise.all([load(), refreshSession()]); }} notify={notify}
         onModelSaved={config => { setAIConfig(config); setCurrentAIModel(String(config.model || "")); }} />
     </>
   );

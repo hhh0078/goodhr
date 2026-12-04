@@ -913,7 +913,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
               {children}
             </Card>
           </Layout.Content>
-          <AIRechargeFlow key={`recharge:${user?.id || user?.email || ""}`} open={rechargeOpen} wallet={aiWallet} agentBase={agentBase} onClose={() => setRechargeOpen(false)} onPaid={refreshSession} confirm={confirm} notify={notify} />
+          <AIRechargeFlow key={`recharge:${user?.id || user?.email || ""}`} open={rechargeOpen} wallet={aiWallet} agentBase={agentBase} onClose={() => setRechargeOpen(false)} onPaid={refreshSession} notify={notify} />
           <AdminDialog open={insufficientBalanceOpen} title="余额不足" maxWidth="xs" cancelText="取消" confirmText={aiWallet.time_package?.active ? "查看套餐" : "充值"} onClose={() => setInsufficientBalanceOpen(false)}
             onConfirm={() => { setInsufficientBalanceOpen(false); setRechargeOpen(true); }}>
             <Typography.Paragraph style={{ marginBottom: 0 }}>{aiWallet.time_package?.active ? "套餐可用额度不足，请联系作者补充额度，或续费后再试。" : INSUFFICIENT_START_BALANCE_MESSAGE}</Typography.Paragraph>

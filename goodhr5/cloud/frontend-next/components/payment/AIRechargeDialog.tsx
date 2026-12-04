@@ -1,14 +1,12 @@
 /** 本文件提供控制台和会员页共用的 AI 余额充值及活动选择弹框。 */
 "use client";
-import { Alert, Form, InputNumber, Segmented, Typography } from "antd";
+import { Alert, Button, Flex, Form, InputNumber, Segmented, Typography } from "antd";
 import { useId, useState } from "react";
 import RechargeAIModel from "./RechargeAIModel";
 import AdminDialog from "@/components/admin/AdminDialog";
 import ChoiceCards from "@/components/admin/ChoiceCards";
 import { timePlanPricing } from "@/lib/ai-time-plan-pricing";
 import {
-  AI_RECHARGE_POLICY,
-  AI_RECHARGE_REFUND_POLICY,
   MIN_AI_RECHARGE_CENTS,
   MAX_AI_RECHARGE_CENTS,
   normalizeAIRechargePromotions,
@@ -19,7 +17,7 @@ import {
 
 /** AIRechargeDialog 保留自定义充值金额，并展示最高达标活动及退款规则。 */
 export default function AIRechargeDialog({
-  open, amount, promotions, loading, onAmountChange, onClose, onConfirm, onModelSaved,
+  open, amount, promotions, loading, onAmountChange, onClose, onConfirm, onModelSaved, onRefund, onRecords,
   mode = "balance", onModeChange, timePlans = [], selectedPlan = "", onPlanChange, plansError = "", plansLoading = false, activePackage = false,
 }: {
   mode?: "balance" | "time";
@@ -37,6 +35,8 @@ export default function AIRechargeDialog({
   onAmountChange: (amount: string) => void;
   onClose: () => void;
   onConfirm: () => void;
+  onRefund: () => void;
+  onRecords: () => void;
   onModelSaved?: (config: Record<string, unknown>) => void;
 }) {
   const amountID = useId();
@@ -115,14 +115,13 @@ export default function AIRechargeDialog({
       ) : null}
       </>}
       {open ? <RechargeAIModel onBusyChange={setModelSaving} onSaved={onModelSaved} /> : null}
-      {mode === "balance" ? <>
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 4, marginTop: 12 }}>
-        {AI_RECHARGE_POLICY}
-      </Typography.Paragraph>
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-        {AI_RECHARGE_REFUND_POLICY}
-      </Typography.Paragraph>
-      </> : null}
+      <Flex align="center" justify="space-between" wrap gap={8} style={{ marginTop: 8 }}>
+        {mode === "balance" ? <Typography.Text type="secondary">充值后随时可退。</Typography.Text> : null}
+        <Flex gap={12} style={{ marginInlineStart: "auto" }}>
+          <Button type="link" style={{ paddingInline: 0 }} disabled={loading || modelSaving} onClick={onRefund}>退款</Button>
+          <Button type="link" style={{ paddingInline: 0 }} disabled={loading || modelSaving} onClick={onRecords}>消费记录</Button>
+        </Flex>
+      </Flex>
     </AdminDialog>
   );
 }
