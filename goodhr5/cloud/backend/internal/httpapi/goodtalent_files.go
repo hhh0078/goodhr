@@ -109,15 +109,15 @@ func (s *GoodTalentService) recordAccess(r *http.Request, tx *sql.Tx, kind, id s
 	var owner string
 	switch kind {
 	case "candidates":
-		err = tx.QueryRowContext(r.Context(), `SELECT u.email FROM candidate_profiles t JOIN users u ON u.id=t.created_by_user_id WHERE t.id::text=$1 AND t.tenant_id=$2`, id, tenant).Scan(&owner)
+		err = tx.QueryRowContext(r.Context(), `SELECT u.email FROM candidate_profiles t JOIN users u ON u.id=t.created_by_user_id WHERE t.id::text=$1 AND t.tenant_id=$2 FOR SHARE OF t,u`, id, tenant).Scan(&owner)
 	case "jobs":
-		err = tx.QueryRowContext(r.Context(), `SELECT u.email FROM positions t JOIN users u ON u.id=t.user_id WHERE t.id::text=$1 AND u.tenant_id=$2`, id, tenant).Scan(&owner)
+		err = tx.QueryRowContext(r.Context(), `SELECT u.email FROM positions t JOIN users u ON u.id=t.user_id WHERE t.id::text=$1 AND u.tenant_id=$2 FOR SHARE OF t,u`, id, tenant).Scan(&owner)
 	case "customers":
-		err = tx.QueryRowContext(r.Context(), `SELECT owner_email FROM headhunter_customers WHERE id=$1 AND tenant_id=$2`, id, tenant).Scan(&owner)
+		err = tx.QueryRowContext(r.Context(), `SELECT owner_email FROM headhunter_customers WHERE id=$1 AND tenant_id=$2 FOR SHARE`, id, tenant).Scan(&owner)
 	case "projects":
-		err = tx.QueryRowContext(r.Context(), `SELECT owner_email FROM headhunter_projects WHERE id::text=$1 AND tenant_id=$2`, id, tenant).Scan(&owner)
+		err = tx.QueryRowContext(r.Context(), `SELECT owner_email FROM headhunter_projects WHERE id::text=$1 AND tenant_id=$2 FOR SHARE`, id, tenant).Scan(&owner)
 	case "recommendations":
-		err = tx.QueryRowContext(r.Context(), `SELECT u.email FROM candidate_recommendations t JOIN candidate_profiles c ON c.id=t.candidate_id JOIN users u ON u.id=c.created_by_user_id WHERE t.id::text=$1 AND t.tenant_id=$2`, id, tenant).Scan(&owner)
+		err = tx.QueryRowContext(r.Context(), `SELECT u.email FROM candidate_recommendations t JOIN candidate_profiles c ON c.id=t.candidate_id JOIN users u ON u.id=c.created_by_user_id WHERE t.id::text=$1 AND t.tenant_id=$2 FOR SHARE OF t,u`, id, tenant).Scan(&owner)
 	default:
 		return "", gtFail(404, "NOT_FOUND", "这类资料暂时没有独立入口")
 	}

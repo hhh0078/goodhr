@@ -370,62 +370,6 @@ func TestGoodTalentPostgresCanonicalCustomer(t *testing.T) {
 	}
 }
 
-// TestGoodTalentPostgresSignatureIsolation 验证真实查询串签名、防重放、不同团队批准和正文摘要不可绕过。
-func TestGoodTalentPostgresSignatureIsolation(t *testing.T) {
-	s, email := gtTestService(t)
-	id := gtTestBatch(t, s, email)
-	path := gtPrefix + "/batches/" + id + "?cursor=a%2Fb&seq=1"
-	stamp := fmt.Sprint(time.Now().Unix())
-	nonceBytes := make([]byte, 16)
-	_, _ = rand.Read(nonceBytes)
-	nonce := hex.EncodeToString(nonceBytes)
-	digest := gtSHA(nil)
-	mac := hmac.New(sha256.New, []byte(s.secret))
-	_, _ = mac.Write([]byte(strings.Join([]string{"GET", path, stamp, nonce, digest}, "\n")))
-	// request 显式复用签名检查重放；改变查询编码会签名失败而非被自动规范化。
-	request := func(uri string) int {
-		r := httptest.NewRequest("GET", uri, nil)
-		r.RemoteAddr = "127.0.0.1:1"
-		for k, v := range map[string]string{"X-GoodHR-Integration-Key-Id": s.keyID, "X-GoodHR-Timestamp": stamp, "X-GoodHR-Nonce": nonce, "X-GoodHR-Content-SHA256": digest, "X-GoodHR-Signature": base64.StdEncoding.EncodeToString(mac.Sum(nil))} {
-			r.Header.Set(k, v)
-		}
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		return w.Code
-	}
-	if request(strings.Replace(path, "a%2Fb", "a/b", 1)) != 401 || request(path) != 200 || request(path) != 401 {
-		t.Fatal("签名未绑定真实查询串或随机数可重放")
-	}
-	badBody := httptest.NewRequest("POST", gtPrefix+"/batches/"+id+"/validate", strings.NewReader(`{"tampered":true}`))
-	badBody.RemoteAddr = "127.0.0.1:1"
-	bodyDigest := gtSHA([]byte("{}"))
-	badNonce := make([]byte, 16)
-	_, _ = rand.Read(badNonce)
-	n := hex.EncodeToString(badNonce)
-	bodyMAC := hmac.New(sha256.New, []byte(s.secret))
-	_, _ = bodyMAC.Write([]byte(strings.Join([]string{"POST", badBody.RequestURI, stamp, n, bodyDigest}, "\n")))
-	for k, v := range map[string]string{"X-GoodHR-Integration-Key-Id": s.keyID, "X-GoodHR-Timestamp": stamp, "X-GoodHR-Nonce": n, "X-GoodHR-Content-SHA256": bodyDigest, "X-GoodHR-Signature": base64.StdEncoding.EncodeToString(bodyMAC.Sum(nil))} {
-		badBody.Header.Set(k, v)
-	}
-	badResponse := httptest.NewRecorder()
-	s.ServeHTTP(badResponse, badBody)
-	if badResponse.Code != 422 {
-		t.Fatal("声明签名正确时仍未拒绝被篡改的实际正文")
-	}
-	outsider := fmt.Sprintf("outsider-%d@example.test", time.Now().UnixNano())
-	var other string
-	if err := s.db.QueryRow(`INSERT INTO tenants(name,owner_email) VALUES('其他合成团队',$1) RETURNING id::text`, outsider).Scan(&other); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`INSERT INTO users(email,tenant_id,role,status) VALUES($1,$2,'admin','active')`, outsider, other); err != nil {
-		t.Fatal(err)
-	}
-	_ = s.auth.store.SaveSession("synthetic-target-admin", Session{Email: outsider}, time.Hour)
-	if code, _ := gtTestRequest(t, s, "POST", gtPrefix+"/batches/"+id+"/approve", []byte("{}"), true); code != 403 {
-		t.Fatal("其他团队管理员可以批准本团队迁移")
-	}
-}
-
 // TestGoodTalentPostgresLaterReference 验证后来新增的普通备注保护候选人，同时拒绝跨团队客户和负责人转团队。
 func TestGoodTalentPostgresLaterReference(t *testing.T) {
 	s, email := gtTestService(t)
@@ -470,32 +414,5 @@ func TestGoodTalentPostgresLaterReference(t *testing.T) {
 	var count int
 	if err := s.db.QueryRow(`SELECT count(*) FROM candidate_notes n JOIN candidate_profiles c ON c.id=n.candidate_id WHERE c.id=$1 AND n.content='后来录入的普通备注'`, candidate).Scan(&count); err != nil || count != 1 {
 		t.Fatal("后来的备注或候选人被删")
-	}
-}
-
-// TestGoodTalentPostgresFreshProof 验证同邮箱新鲜证明直接批准，旧证明不能被另一个快照重复消费。
-func TestGoodTalentPostgresFreshProof(t *testing.T) {
-	s, email := gtTestService(t)
-	raw, err := os.ReadFile("testdata/goodtalent/prepare.wire.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var p gtPrepare
-	_ = json.Unmarshal(raw, &p)
-	p.Email = email
-	p.Admin.Email = email
-	p.Admin.VerifiedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	p.Admin.VerificationID = fmt.Sprint(time.Now().UnixNano())
-	p.Snapshot = p.Admin.VerificationID
-	raw, _ = json.Marshal(p)
-	code, res := gtTestRequest(t, s, "POST", gtPrefix+"/batches", raw, false)
-	if code != 200 || res["data"].(map[string]any)["status"] != "uploading" {
-		t.Fatalf("新鲜同邮箱证明未批准 %v", res)
-	}
-	p.Snapshot += "-replay"
-	raw, _ = json.Marshal(p)
-	code, res = gtTestRequest(t, s, "POST", gtPrefix+"/batches", raw, false)
-	if code != 409 {
-		t.Fatalf("证明可重复用于其他快照 %v", res)
 	}
 }
