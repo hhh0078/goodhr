@@ -12,8 +12,8 @@ import (
 	"goodhr5/local-agent-go-new/internal/platform/model"
 )
 
-// notifyUnresolved 发送包含岗位、候选人、性别、平台和原因的幂等人工接管通知。
-func (f *Flow) notifyUnresolved(ctx context.Context, prepared shared.PreparedTask, position cloud.AutoReplyPositionSnapshot, conversation cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, reason string, reasonKey string, basedOnMessageKey string) error {
+// notifyUnresolved 发送幂等人工接管通知，补充类提醒携带已登记的待确认问题编号。
+func (f *Flow) notifyUnresolved(ctx context.Context, prepared shared.PreparedTask, position cloud.AutoReplyPositionSnapshot, conversation cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, reason string, reasonKey string, basedOnMessageKey string, questionIDs ...string) error {
 	latestMessage := ""
 	for index := len(snapshot.Messages) - 1; index >= 0; index-- {
 		if strings.EqualFold(strings.TrimSpace(snapshot.Messages[index].Direction), "candidate") {
@@ -25,7 +25,7 @@ func (f *Flow) notifyUnresolved(ctx context.Context, prepared shared.PreparedTas
 		ConversationID: conversation.ID, PositionID: position.Position.ID,
 		BasedOnMessageKey: basedOnMessageKey, ReasonKey: reasonKey,
 		CandidateName: snapshot.CandidateName, Gender: snapshot.Gender,
-		PlatformID: prepared.Platform.ID, Reason: reason, LatestMessage: latestMessage,
+		PlatformID: prepared.Platform.ID, Reason: reason, LatestMessage: latestMessage, QuestionIDs: questionIDs,
 	})
 	if err != nil {
 		stage := "notify_manual_handoff"

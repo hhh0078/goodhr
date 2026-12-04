@@ -322,7 +322,7 @@ func (c *Client) NotifyAutoReplyManualHandoff(ctx context.Context, credentials A
 		id = autoReplyNoticeID(notification)
 	}
 	var result AutoReplyNotificationResult
-	if err := c.doWithMachineID(ctx, http.MethodPost, autoReplyAgentBasePath+"/notifications", credentials.Token, credentials.MachineID, noticeCloudRequest(id, notification), &result); err != nil {
+	if err := c.doWithMachineID(ctx, http.MethodPost, autoReplyNoticePath(notification.QuestionIDs), credentials.Token, credentials.MachineID, noticeCloudRequest(id, notification), &result); err != nil {
 		return AutoReplyNotificationResult{}, err
 	}
 	return result, nil

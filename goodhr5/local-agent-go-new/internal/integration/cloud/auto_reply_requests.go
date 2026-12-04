@@ -1,6 +1,8 @@
 // Package cloud 本文件明确自动回复结构化简历和接管提醒可发送到云端的字段。
 package cloud
 
+import "net/url"
+
 // autoReplyCandidateRequest 只包含授权的结构化资料，来源消息、头像地址、原始简历和沟通记录留在本机。
 type autoReplyCandidateRequest struct {
 	OnlineProfileCandidateID string                       `json:"online_profile_candidate_id,omitempty"`
@@ -70,4 +72,13 @@ func noticeCloudRequest(id string, in AutoReplyNotification) autoReplyNoticeRequ
 		ID: id, PositionID: in.PositionID, BasedOnMessageKey: autoReplyDigest(in.BasedOnMessageKey), ReasonKey: autoReplyDigest(in.ReasonKey),
 		CandidateName: in.CandidateName, Gender: in.Gender, PlatformID: in.PlatformID, Reason: "需要人工协助，请在本地运行记录查看详情。",
 	}
+}
+
+// autoReplyNoticePath 将已登记问题编号作为可选参数传给云端，旧后端仍可解析原通知正文。
+func autoReplyNoticePath(questionIDs []string) string {
+	path := autoReplyAgentBasePath + "/notifications"
+	if len(questionIDs) == 0 {
+		return path
+	}
+	return path + "?" + url.Values{"question_id": questionIDs}.Encode()
 }

@@ -381,6 +381,7 @@ type AutoReplyConfigSuggestion struct {
 // AutoReplyNotification 表示一封需要 HR 人工接管的幂等通知。
 type AutoReplyNotification struct {
 	ID                string     `json:"id"`
+	QuestionIDs       []string   `json:"question_ids,omitempty"`
 	ConversationID    string     `json:"conversation_id"`
 	PositionID        string     `json:"position_id"`
 	BasedOnMessageKey string     `json:"based_on_message_key"`
