@@ -82,15 +82,16 @@ func TestQuestionMailSupplement(t *testing.T) {
 		}
 	}
 	const pageURL = "https://goodhr.example.test" + questionMailPath
-	const action = "https://goodhr.example.test" + questionMailSubmitPath
-	if mailer.calls != 1 || mailer.email != email || strings.Count(mailer.html, `method="get" action="`+action+`"`) != 2 ||
+	if mailer.calls != 1 || mailer.email != email ||
 		!strings.Contains(mailer.html, "是否可以&lt;远程&gt;办公") || !strings.Contains(mailer.html, "合成候选人") ||
-		strings.Contains(mailer.html, "不把聊天内容放进邮件") {
-		t.Fatal("分组通知没有按范围生成两道题的提交表单")
+		strings.Contains(mailer.html, "不把聊天内容放进邮件") || strings.Contains(mailer.html, "<form") ||
+		strings.Contains(mailer.html, "<input") || strings.Contains(mailer.html, "<textarea") {
+		t.Fatal("分组邮件未正确显示问题详情，或仍然包含输入表单")
 	}
-	matches := regexp.MustCompile(`name="credential" value="(gh5_[0-9a-f]{64})"`).FindAllStringSubmatch(mailer.html, -1)
+	button := regexp.MustCompile(`<a href="` + regexp.QuoteMeta(pageURL+"?key=") + `(gh5_[0-9a-f]{64})"[^>]*>补充信息</a>`)
+	matches := button.FindAllStringSubmatch(mailer.html, -1)
 	if len(matches) != 2 || matches[0][1] == matches[1][1] {
-		t.Fatal("各题没有独立凭证")
+		t.Fatal("各题没有带独立凭证的补充信息链接按钮")
 	}
 	firstToken, secondToken := matches[0][1], matches[1][1]
 	for _, token := range []string{firstToken, secondToken} {
@@ -184,8 +185,8 @@ func TestQuestionMailSupplement(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw)), Header: make(http.Header)}, nil
 	})
 	form.Set("answer", fact)
-	if w := mailSubmit(http.MethodGet, form); w.Code != http.StatusSeeOther || w.Header().Get("Location") != questionMailSuccessPath {
-		t.Fatal("邮件 GET 保存完成后没有跳转到成功页", w.Code, w.Body.String())
+	if w := web(http.MethodPost, questionMailPath, form); w.Code != http.StatusSeeOther || w.Header().Get("Location") != questionMailSuccessPath {
+		t.Fatal("从免登录网页保存答复后没有跳转到成功页", w.Code, w.Body.String())
 	}
 	if w := web(http.MethodGet, questionMailSuccessPath, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "补充成功") || strings.Contains(w.Body.String(), firstToken) {
 		t.Fatal("跳到成功页仍然依赖原凭证", w.Code)

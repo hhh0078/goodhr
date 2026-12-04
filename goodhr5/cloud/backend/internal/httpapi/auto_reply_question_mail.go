@@ -1,4 +1,4 @@
-// 本文件生成可直接填写的待补充邮件，并提供同一凭证的免登录网页补充入口。
+// 本文件生成待补充邮件，并提供由邮件凭证授权的免登录网页填写入口。
 package httpapi
 
 import (
@@ -32,7 +32,7 @@ type questionMailPage struct {
 	ShowWorkspace                                     bool
 }
 
-// sendQuestionSupplementEmail 通过既有投递器发送原生表单及各问题的免登录网页入口。
+// sendQuestionSupplementEmail 邮寄各问题的详情及免登录填写链接。
 func (s *AutoReplyService) sendQuestionSupplementEmail(ctx context.Context, noticeID, position, candidate, email string, ids []string) (bool, error) {
 	fields, err := s.store.createQuestionMailGrants(ctx, noticeID, ids)
 	if err != nil || len(fields) == 0 {
@@ -40,13 +40,9 @@ func (s *AutoReplyService) sendQuestionSupplementEmail(ctx context.Context, noti
 	}
 	publicBaseURL := deploymentPublicBaseURL()
 	data := struct {
-		Action, Position, Candidate string
-		Fields                      []questionMailField
-		MaxAnswerLength             int
-	}{
-		Action: publicBaseURL + questionMailSubmitPath, Position: position, Candidate: candidate,
-		Fields: fields, MaxAnswerLength: questionMailMaxEmailRunes,
-	}
+		Position, Candidate string
+		Fields              []questionMailField
+	}{Position: position, Candidate: candidate, Fields: fields}
 	lines := []string{"有几个招聘问题想请你帮忙补一下。", "岗位：" + position}
 	if candidate != "" {
 		lines = append(lines, "候选人："+candidate)
@@ -54,7 +50,7 @@ func (s *AutoReplyService) sendQuestionSupplementEmail(ctx context.Context, noti
 	for i := range data.Fields {
 		field := &data.Fields[i]
 		field.URL = publicBaseURL + questionMailPath + "?key=" + url.QueryEscape(field.Token)
-		lines = append(lines, "", field.Question, "打开网页补充："+field.URL)
+		lines = append(lines, "", field.Question, "补充信息："+field.URL)
 	}
 	lines = append(lines, "", "链接发出后 72 小时内有效，打开即可填写。")
 	var body bytes.Buffer
@@ -65,7 +61,7 @@ func (s *AutoReplyService) sendQuestionSupplementEmail(ctx context.Context, noti
 	return err == nil, err
 }
 
-// publicQuestionSupplement 处理邮件 GET 提交及网页 POST 提交，归档完成后跳转到可刷新的成功页。
+// publicQuestionSupplement 处理网页填写和保存，并兼容已发邮件的 GET 提交。
 func (s *AutoReplyService) publicQuestionSupplement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
