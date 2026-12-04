@@ -136,7 +136,7 @@ const menuGroups: MenuGroup[] = [
   { label: "HR", items: [["/admin/recruitment", "企业招聘", WorkRoundedIcon]] },
   { label: "猎头", items: [
     ["/admin/headhunter/customers", "客户管理", PersonRoundedIcon],
-    ["/admin/headhunter/jobs", "客户岗位管理", WorkRoundedIcon],
+    ["/admin/headhunter/projects", "项目资料", WorkRoundedIcon],
     ["/admin/recommendations", "猎头推荐", GroupRoundedIcon],
   ] },
   {

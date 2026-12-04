@@ -14,6 +14,9 @@ var ErrPositionAlreadyRunning = errors.New("position already running")
 // Position 表示一个用户可复用的岗位筛选配置。
 type Position struct {
 	ID              string
+	CustomerID      string
+	BusinessConfig  map[string]any
+	BusinessOnly    bool
 	UserEmail       string
 	PlatformID      string
 	Name            string

@@ -20,6 +20,8 @@ var (
 type CandidateFolder struct {
 	ID             string    `json:"id"`
 	TenantID       string    `json:"-"`
+	Color          string    `json:"color,omitempty"`
+	SortOrder      int       `json:"sort_order"`
 	Name           string    `json:"name"`
 	Scope          string    `json:"scope"`
 	CreatedByEmail string    `json:"created_by_email"`

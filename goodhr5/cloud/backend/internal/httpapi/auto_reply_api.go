@@ -332,6 +332,10 @@ func (s *AutoReplyService) positionRequestContext(w http.ResponseWriter, r *http
 		writeAutoReplyInternalError(w, "POSITION_LOAD_FAILED", "岗位信息暂时没读出来", err)
 		return autoReplyRequestContext{}, Position{}, false
 	}
+	if requireAutoReply && position.BusinessOnly {
+		writeAutoReplyError(w, 409, "PLATFORM_CONFIGURATION_REQUIRED", "先给岗位配置招聘平台和账号，我再开工")
+		return autoReplyRequestContext{}, Position{}, false
+	}
 	return requestContext, position, true
 }
 

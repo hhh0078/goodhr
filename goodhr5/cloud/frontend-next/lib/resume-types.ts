@@ -32,11 +32,11 @@ export type PositionOption = { id: string; name: string };
 export type DuplicateMatch = { candidate: Resume; match_type?: string; reasons?: string[]; reason?: string };
 export type DuplicateResult = { exact: DuplicateMatch[]; possible: DuplicateMatch[]; hidden_match?: boolean };
 export type RecommendationEvent = {
-  id: string; from_stage?: string; to_stage?: string; content?: string; note?: string;
+  source_order?:number|null; source_stage_label?:string; id: string; from_stage?: string; to_stage?: string; content?: string; note?: string;
   author_email?: string; author_name?: string; occurred_at?: string; created_at?: string;
 };
 export type Recommendation = {
-  id: string; candidate_id?: string; position_id: string; position_name?: string; stage: string;
+  source_stage_label?:string; id: string; candidate_id?: string; position_id: string; position_name?: string; stage: string;
   note?: string; recommended_at?: string; created_at?: string; updated_at?: string;
   author_email?: string; author_name?: string; events?: RecommendationEvent[];
 };
@@ -52,7 +52,8 @@ export function latestRecommendationEvent(events?: RecommendationEvent[]): Recom
     const eventTime = Date.parse(event.occurred_at || event.created_at || "") || 0;
     const latestCreated = Date.parse(latest.created_at || "") || 0;
     const eventCreated = Date.parse(event.created_at || "") || 0;
-    return eventTime > latestTime || (eventTime === latestTime && eventCreated >= latestCreated) ? event : latest;
+    const laterSourceOrder=event.source_order!=null&&latest.source_order!=null&&event.source_order>latest.source_order;
+    return eventTime > latestTime || (eventTime === latestTime && (eventCreated>latestCreated || (eventCreated===latestCreated && (laterSourceOrder || (event.source_order==null&&latest.source_order==null))))) ? event : latest;
   }, undefined);
 }
 export const recommendationStages = [
@@ -61,6 +62,7 @@ export const recommendationStages = [
   { value: "offer", label: "Offer" }, { value: "hired", label: "已入职" }, { value: "paused", label: "暂不推进" },
 ];
 export const sourceOptions = [
+ {value:"goodtalent",label:"GoodTalent迁入"},
   { value: "manual", label: "手动添加" }, { value: "ai_import", label: "AI 解析" },
   { value: "browser_extension:boss", label: "Boss插件" }, { value: "browser_extension:liepin", label: "猎聘插件" },
   { value: "browser_extension:zhaopin", label: "智联插件" }, { value: "browser_extension:51job", label: "无忧插件" },
@@ -96,7 +98,8 @@ export function sourceLabel(value?: string, platform?: string) {
     ({ liepin: "猎聘", hliepin: "猎聘", liepin_hr: "猎聘企业端", liepin_headhunter: "猎聘猎头端", zhaopin: "智联", zhilian: "智联", "51job": "前程无忧", boss: "BOSS直聘" } as Record<string, string>)[value || ""] || value || "自动任务";
 }
 /** stageLabel 返回人工推荐阶段，未知阶段保留原值。 */
-export function stageLabel(value?: string) {
+export function stageLabel(value?: string, sourceLabel?:string) {
+ if(sourceLabel)return sourceLabel;
   return recommendationStages.find((item) => item.value === value)?.label || value || "待推荐";
 }
 /** genderLabel 统一中文和英文性别显示，空值不占位，未识别的值不推测性别。 */

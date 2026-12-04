@@ -75,7 +75,7 @@ func (s *PostgresPositionStore) SetPositionOpen(userEmail, id string, open bool)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var found string
-	err := s.db.QueryRowContext(ctx, `UPDATE positions p SET is_open=$1,updated_at=now() FROM users u WHERE p.user_id=u.id AND u.email=$2 AND p.id::text=$3 RETURNING p.id::text`, open, userEmail, id).Scan(&found)
+	err := s.db.QueryRowContext(ctx, `UPDATE positions p SET is_open=$1,business_config=CASE WHEN business_config ? 'status' THEN jsonb_set(business_config,'{status}',to_jsonb(CASE WHEN $1 THEN 'open'::text ELSE 'closed'::text END)) ELSE business_config END,updated_at=now() FROM users u WHERE p.user_id=u.id AND u.email=$2 AND p.id::text=$3 RETURNING p.id::text`, open, userEmail, id).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Position{}, ErrNotFound
 	}

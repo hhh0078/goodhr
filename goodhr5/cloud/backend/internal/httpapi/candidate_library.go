@@ -58,28 +58,31 @@ type CandidateDuplicateQuery struct {
 
 // CandidateRecommendationEvent 表示不可覆盖的人工推荐阶段事件。
 type CandidateRecommendationEvent struct {
-	ID          string    `json:"id"`
-	FromStage   string    `json:"from_stage"`
-	ToStage     string    `json:"to_stage"`
-	Content     string    `json:"content"`
-	AuthorEmail string    `json:"author_email"`
-	AuthorName  string    `json:"author_name"`
-	CreatedAt   time.Time `json:"created_at"`
-	OccurredAt  time.Time `json:"occurred_at"`
+	ID               string    `json:"id"`
+	SourceOrder      *int      `json:"source_order,omitempty"`
+	SourceStageLabel string    `json:"source_stage_label,omitempty"`
+	FromStage        string    `json:"from_stage"`
+	ToStage          string    `json:"to_stage"`
+	Content          string    `json:"content"`
+	AuthorEmail      string    `json:"author_email"`
+	AuthorName       string    `json:"author_name"`
+	CreatedAt        time.Time `json:"created_at"`
+	OccurredAt       time.Time `json:"occurred_at"`
 }
 
 // CandidateRecommendation 表示候选人与一个岗位的人工关系。
 type CandidateRecommendation struct {
-	ID           string                         `json:"id"`
-	CandidateID  string                         `json:"candidate_id"`
-	PositionID   string                         `json:"position_id"`
-	PositionName string                         `json:"position_name"`
-	Stage        string                         `json:"stage"`
-	AuthorEmail  string                         `json:"author_email"`
-	AuthorName   string                         `json:"author_name"`
-	CreatedAt    time.Time                      `json:"created_at"`
-	UpdatedAt    time.Time                      `json:"updated_at"`
-	Events       []CandidateRecommendationEvent `json:"events"`
+	SourceStageLabel string                         `json:"source_stage_label,omitempty"`
+	ID               string                         `json:"id"`
+	CandidateID      string                         `json:"candidate_id"`
+	PositionID       string                         `json:"position_id"`
+	PositionName     string                         `json:"position_name"`
+	Stage            string                         `json:"stage"`
+	AuthorEmail      string                         `json:"author_email"`
+	AuthorName       string                         `json:"author_name"`
+	CreatedAt        time.Time                      `json:"created_at"`
+	UpdatedAt        time.Time                      `json:"updated_at"`
+	Events           []CandidateRecommendationEvent `json:"events"`
 }
 
 // CandidateLibraryStore 提供独立于岗位运行统计的简历人工维护能力。

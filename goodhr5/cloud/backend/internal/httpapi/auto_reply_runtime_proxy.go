@@ -46,6 +46,10 @@ func (s *AutoReplyService) runtimeProxy(w http.ResponseWriter, r *http.Request) 
 			writeAutoReplyStoreError(w, err, "自动回复岗位暂时无法核对")
 			return
 		}
+		if position.BusinessOnly {
+			writeAutoReplyError(w, 409, "PLATFORM_CONFIGURATION_REQUIRED", "先给岗位配置招聘平台和账号，我再开工")
+			return
+		}
 		if rejectAutoReplyRollout(w, position.PlatformID) {
 			return
 		}

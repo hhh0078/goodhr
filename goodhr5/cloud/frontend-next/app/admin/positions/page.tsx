@@ -38,6 +38,7 @@ import type { CSSProperties, MouseEvent } from "react";
 import styles from "../heavy-ui.module.css";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import PositionBusinessDialog from "@/components/admin/PositionBusinessDialog";
 import AdminDialog from "@/components/admin/AdminDialog";
 import { AutoReplyGlobalControl, PositionAutoReplyControl } from "@/components/admin/AutoReplyControls";
 import PositionScreeningRecordsDialog from "@/components/admin/PositionScreeningRecordsDialog";
@@ -160,6 +161,7 @@ export default function PositionsPage() {
   const { user, subscription, notify, confirm, agentBase, ensureStartBalance, showInsufficientBalance } =
     useAdmin();
   const screeningAccount = `${user?.tenant_id || ""}:${user?.id || user?.email || ""}`;
+  const [businessPositionID,setBusinessPositionID]=useState("");
   const [items, setItems] = useState<any[]>([]);
   const [positionScope, setPositionScope] = useState("true");
   const loadGeneration = useRef(0);
@@ -1613,7 +1615,7 @@ export default function PositionsPage() {
               className={styles.s2}
             >
               <Flex className={styles.s3}>
-                <PlatformLogo platformID={item.platform_id} size={42} />
+                {item.automation_configured === false ? <span aria-label="业务岗位" style={{width:42,textAlign:"center",fontWeight:700}}>岗</span> : <PlatformLogo platformID={item.platform_id} size={42} />}
                 <Flex className={styles.s4}>
                   <div className={styles.s5}>
                     <Typography.Paragraph
@@ -1625,8 +1627,7 @@ export default function PositionsPage() {
                     <Typography.Paragraph
                       className={`${styles.text} ${styles.s7}`}
                     >
-                      {platformLabel(item.platform_id)}·{" "}
-                      AI 筛选 · 详情：{detailModeLabel(positionDetailMode(item.platform_id))}
+                      {item.automation_configured === false ? "业务资料与推荐 · 自动招聘待配置" : <>{platformLabel(item.platform_id)} · AI 筛选 · 详情：{detailModeLabel(positionDetailMode(item.platform_id))}</>}
                       {/* 关键词模式暂停，原卡片内容保留供恢复。
                       {item.common_config?.mode_default === "ai"
                         ? "AI 筛选"
@@ -1658,7 +1659,7 @@ export default function PositionsPage() {
                         <Button
                           data-onboarding="position-start"
                           data-position-id={String(item.id)}
-                          disabled={busyPositionID === item.id || item.is_open === false}
+                          disabled={busyPositionID === item.id || item.is_open === false || item.automation_configured === false}
                           onClick={() => openStartPosition(item)}
                           type={"primary"}
                           icon={<PlayCircleOutlined aria-hidden="true" />}
@@ -1692,6 +1693,7 @@ export default function PositionsPage() {
                             icon={<FileTextOutlined aria-hidden="true" />}
                           />
                         </Tooltip>
+                        <Tooltip title="岗位与客户资料"><Button className={styles.positionCardActionIcon} type="text" aria-label="岗位与客户资料" onClick={()=>setBusinessPositionID(String(item.id))} icon={<FileTextOutlined/>}/></Tooltip>
                         <Tooltip title="编辑">
                           <Button
                             className={styles.positionCardActionIcon}
@@ -1737,7 +1739,7 @@ export default function PositionsPage() {
                 <Typography.Paragraph
                   className={`${styles.text} ${styles.s11}`}
                 >
-                  今日 {item.today_greeted_count || 0}
+                  {item.automation_configured === false ? "业务岗位 · 平台待配置 · " : ""}今日 {item.today_greeted_count || 0}
                   {isCurrentUserPosition(item, user?.email) ? (
                     <>
                       {" "}
@@ -1748,7 +1750,7 @@ export default function PositionsPage() {
                     </>
                   ) : null}
                 </Typography.Paragraph>
-                {isCurrentUserPosition(item, user?.email) ? <PositionAutoReplyControl position={{ id: String(item.id), name: String(item.name || "当前岗位"), platform_id: String(item.platform_id || ""), requirement: String(item.ai_config?.position_requirement || "") }} /> : null}
+                {isCurrentUserPosition(item, user?.email) && item.automation_configured !== false ? <PositionAutoReplyControl position={{ id: String(item.id), name: String(item.name || "当前岗位"), platform_id: String(item.platform_id || ""), requirement: String(item.ai_config?.position_requirement || "") }} /> : null}
                 <Typography.Paragraph
                   className={`${styles.text} ${styles.s12}`}
                 >
@@ -1792,6 +1794,7 @@ export default function PositionsPage() {
           <EmptyState text={loading ? "岗位读取中" : positionScope === "false" ? "暂时没有关闭的岗位" : "暂时没有开启的岗位，可以先新建一个。"} />
         </SectionPanel>
       )}
+      {businessPositionID?<PositionBusinessDialog id={businessPositionID} onClose={()=>setBusinessPositionID("")} onSaved={()=>void load()}/>:null}
       <AdminDialog open={Boolean(runningPositionNotice)} title="开始前提醒一下" showCancel={false} confirmText="知道了" onClose={() => setRunningPositionNotice("")} onConfirm={() => setRunningPositionNotice("")}>
         <Typography.Paragraph style={{ marginBottom: 0 }}>{runningPositionNotice}</Typography.Paragraph>
       </AdminDialog>

@@ -59,6 +59,10 @@ func candidatePostgresTestDB(t *testing.T, beforeNotes ...bool) *sql.DB {
 			t.Fatalf("migration %s: %v", name, err)
 		}
 	}
+	// 简历模块隔离夹具补齐接收模块新增的只读字段，保留最小依赖，不加载其他业务表。
+	if _, err = db.Exec(`ALTER TABLE candidate_recommendations ADD COLUMN source_stage_label TEXT NOT NULL DEFAULT '';ALTER TABLE candidate_recommendation_events ADD COLUMN source_stage_label TEXT NOT NULL DEFAULT '',ADD COLUMN source_order INTEGER;ALTER TABLE candidate_tags ADD COLUMN color TEXT NOT NULL DEFAULT '',ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;`); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 

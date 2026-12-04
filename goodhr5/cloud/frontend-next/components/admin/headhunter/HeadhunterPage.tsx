@@ -5,6 +5,7 @@ import { PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import GoodTalentDetails from "../GoodTalentDetails";
 import AdminDialog from "../AdminDialog";
 import { useAdmin } from "../AdminApp";
 import { SectionPanel } from "../AdminUI";
@@ -145,6 +146,7 @@ export default function HeadhunterPage({ kind }: { kind: "customers" | "jobs" })
       {saveError ? <Alert type="warning" title={saveError} style={{ marginBottom: 12 }} /> : null}
       {readonly ? <Alert type="info" title="这里展示你有权查看的资料；维护由负责人或团队管理员处理。" style={{ marginBottom: 12 }} /> : null}
       {entity && metadata ? isCustomer ? <CustomerEditor key={editGeneration.current} form={customerForm} initialValues={entity as HeadhunterCustomer} metadata={metadata} readonly={readonly || saving} ownerEditable={admin} /> : <JobEditor key={editGeneration.current} form={jobForm} initialValues={entity as HeadhunterJob} metadata={metadata} customers={customers} readonly={readonly || saving} ownerEditable={admin} /> : null}
+      {isCustomer && entity?.id ? <GoodTalentDetails kind="customers" id={entity.id}/> : null}
     </AdminDialog>
   </>;
 }

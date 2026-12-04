@@ -1,5 +1,6 @@
 /** 文件作用说明：共用简历详情工作区，展示结构化简历、通用备注、人工推荐及自动任务记录。 */
 "use client";
+import GoodTalentDetails from "../GoodTalentDetails";
 import { Alert, Button, Collapse, Empty, Flex, Input, Radio, Select, Skeleton, Space, Steps, Tabs, Tag, Timeline, Typography } from "antd";
 import { EditOutlined, PlusOutlined, ShareAltOutlined } from "@ant-design/icons";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
@@ -187,6 +188,7 @@ export default function ResumeWorkspace({ candidateID, engagementID = "", positi
         <Tabs activeKey={activeTab} onChange={setActiveTab} className={detailStyles.tabs} items={[
           { key: "resume", label: "简历", children: <>
             <ResumeProfile candidate={candidate} hideHeader />
+            <GoodTalentDetails key={candidate.id} kind="candidates" id={candidate.id}/>
             <section className={styles.resumeSection}><Flex gap={8} justify="space-between" align="center" wrap><Typography.Title level={5} style={{ margin: 0 }}>AI 简历摘要</Typography.Title><Button disabled={readOnly} onClick={() => { if (!readOnly) setSummaryOpen(true); }}>生成摘要</Button></Flex>{candidate.ai_summary ? <Typography.Paragraph className={styles.preWrap} style={{ marginTop: 8 }}>{candidate.ai_summary}</Typography.Paragraph> : <Typography.Text type="secondary">{readOnly ? "内置示例不调用AI生成摘要。" : "还没有摘要，点一下让本地AI帮忙整理。"}</Typography.Text>}</section>
             {candidate.raw_text ? <Collapse items={[{ key: "raw", label: "查看完整简历正文", children: <Typography.Paragraph className={styles.preWrap}>{candidate.raw_text}</Typography.Paragraph> }]} style={{ marginTop: 16 }} /> : null}
             <section className={styles.resumeSection}><Typography.Text type="secondary">入库人：{candidate.creator_name || candidate.user_email || "暂时没记上"}</Typography.Text>
@@ -197,7 +199,7 @@ export default function ResumeWorkspace({ candidateID, engagementID = "", positi
             <Flex justify="space-between" align="center" gap={8} wrap className={detailStyles.sectionHeading}><Typography.Title level={5}>推荐与跟进</Typography.Title><Typography.Text type="secondary">按岗位分别记录</Typography.Text></Flex>
             {recommendationsVisible ? <>
               {recommendations.length ? <div className={styles.recommendationPicker} data-testid="resume-recommendation-picker" role="group" aria-label="已关联岗位">{recommendations.map((item) => <RecommendationCard key={item.id} item={item} selected={historyRecommendation?.position_id === item.position_id} busy={recommendationBusy} onSelect={() => editRecommendation(item)} />)}</div> : null}
-              <div className={detailStyles.recommendationHistory} data-testid="resume-recommendation-history">{historyRecommendation ? <RecommendationHistory item={historyRecommendation} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={positionID ? "这个岗位还没记录，保存后我再认真记账。" : "还没关联岗位，右侧选一个就能开始。"} />}</div>
+              <div className={detailStyles.recommendationHistory} data-testid="resume-recommendation-history">{historyRecommendation ? <><RecommendationHistory item={historyRecommendation} /><GoodTalentDetails key={historyRecommendation.id} kind="recommendations" id={historyRecommendation.id}/></> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={positionID ? "这个岗位还没记录，保存后我再认真记账。" : "还没关联岗位，右侧选一个就能开始。"} />}</div>
             </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="推荐记录已收起，随时可以展开。"><Button onClick={toggleRecommendations}>展开推荐记录</Button></Empty>}
           </section> },
           { key: "recruitment", label: "面试 / 招聘", disabled: readOnly, children: !readOnly ? <ResumeRecruitmentPanel key={candidate.id} candidate={candidate} positions={positions} positionID={positionID || historyRecommendation?.position_id || ""} initiallyExpanded /> : null },
@@ -214,8 +216,8 @@ export default function ResumeWorkspace({ candidateID, engagementID = "", positi
       <aside className={detailStyles.aside} data-testid="resume-detail-aside">
         <section className={detailStyles.sideCard}>
           {historyRecommendation ? <div className={detailStyles.progress} aria-label="当前推荐进度">
-            <Steps size="small" responsive={false} current={currentStage} status={timelineStage === "paused" ? "error" : timelineStage === "hired" ? "finish" : "process"} items={progressStages.map((item) => ({ title: item.label }))} />
-            <Flex justify="space-between" gap={8}><Typography.Text strong>{stageLabel(timelineStage)}</Typography.Text><Typography.Text type="secondary">{historyRecommendation.position_name || "历史岗位"}</Typography.Text></Flex>
+            {!timelineStage.startsWith("goodtalent:")?<Steps size="small" responsive={false} current={currentStage} status={timelineStage === "paused" ? "error" : timelineStage === "hired" ? "finish" : "process"} items={progressStages.map((item) => ({ title: item.label }))} />:null}
+            <Flex justify="space-between" gap={8}><Typography.Text strong>{stageLabel(timelineStage,historyRecommendation.source_stage_label)}</Typography.Text><Typography.Text type="secondary">{historyRecommendation.position_name || "历史岗位"}</Typography.Text></Flex>
           </div> : <Typography.Title level={5} className={detailStyles.cardTitle}>操作</Typography.Title>}
           <Button type="primary" block disabled={readOnly} onClick={() => { if (readOnly) return; setRecommendationEntryScope(recommendationEntryKey); setActiveTab("recommendations"); }}>推荐到岗位</Button>
           <div className={detailStyles.actionGrid}><Button icon={<ShareAltOutlined aria-hidden="true" />} disabled={readOnly} onClick={() => { if (!readOnly) setShareOpen(true); }}>分享简历</Button><Button disabled={readOnly} onClick={() => { if (!readOnly) setSummaryOpen(true); }}>AI 摘要</Button></div>
@@ -268,13 +270,13 @@ function RecommendationHistory({ item }: { item: Recommendation }) {
   return <>
     {events.map((event) => <article key={event.id} className={styles.recommendationEvent}>
       <Flex gap={6} align="start" justify="space-between" wrap>
-        <Tag>{event.from_stage && event.from_stage !== (event.to_stage || item.stage) ? `${stageLabel(event.from_stage)} → ${stageLabel(event.to_stage || item.stage)}` : stageLabel(event.to_stage || item.stage)}</Tag>
+        <Tag>{event.from_stage && event.from_stage !== (event.to_stage || item.stage) ? `${stageLabel(event.from_stage)} → ${stageLabel(event.to_stage || item.stage,event.source_stage_label)}` : stageLabel(event.to_stage || item.stage,event.source_stage_label)}</Tag>
         <Typography.Text type="secondary" className={styles.meta} title={event.created_at ? `保存于 ${recordTime(event.created_at)}` : undefined}>{event.author_name || event.author_email || "未记录操作人"} · {(event.occurred_at || event.created_at) ? recordTime(event.occurred_at || event.created_at) : "时间待补充"}</Typography.Text>
       </Flex>
       {(event.content || event.note) ? <Typography.Paragraph className={styles.preWrap}>{event.content || event.note}</Typography.Paragraph> : null}
     </article>)}
     {showLegacyNote || !events.length ? <article className={styles.recommendationEvent}>
-      <Flex gap={6} align="start" justify="space-between" wrap><Tag>{stageLabel(item.stage)}</Tag><Typography.Text type="secondary" className={styles.meta}>{item.author_name || item.author_email || "未记录操作人"} · {(item.created_at || item.recommended_at) ? recordTime(item.created_at || item.recommended_at) : "时间待补充"}</Typography.Text></Flex>
+      <Flex gap={6} align="start" justify="space-between" wrap><Tag>{stageLabel(item.stage,item.source_stage_label)}</Tag><Typography.Text type="secondary" className={styles.meta}>{item.author_name || item.author_email || "未记录操作人"} · {(item.created_at || item.recommended_at) ? recordTime(item.created_at || item.recommended_at) : "时间待补充"}</Typography.Text></Flex>
       {legacyNote ? <Typography.Paragraph className={styles.preWrap}>{legacyNote}</Typography.Paragraph> : null}
     </article> : null}
   </>;

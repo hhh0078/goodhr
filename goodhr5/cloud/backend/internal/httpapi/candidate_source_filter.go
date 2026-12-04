@@ -85,5 +85,9 @@ func candidateSourceFilterSQL(value string, args *[]any) string {
 		mainPlatform = " AND LOWER(BTRIM(cp.source_platform_id))" + in
 		sourcePlatform = " AND LOWER(BTRIM(sf.platform_id))" + in
 	}
-	return "((" + mainKind + mainPlatform + ") OR EXISTS(SELECT 1 FROM candidate_profile_sources sf WHERE sf.tenant_id=cp.tenant_id AND sf.candidate_id=cp.id AND " + sourceKind + sourcePlatform + "))"
+	migration := ""
+	if kind == "goodtalent" {
+		migration = " OR EXISTS(SELECT 1 FROM goodtalent_mappings gm WHERE gm.target_tenant=cp.tenant_id AND gm.entity_type='candidates' AND gm.target_id=cp.id::text AND gm.active)"
+	}
+	return "((" + mainKind + mainPlatform + ") OR EXISTS(SELECT 1 FROM candidate_profile_sources sf WHERE sf.tenant_id=cp.tenant_id AND sf.candidate_id=cp.id AND " + sourceKind + sourcePlatform + ")" + migration + ")"
 }

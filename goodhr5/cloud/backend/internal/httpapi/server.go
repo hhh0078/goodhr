@@ -17,6 +17,7 @@ type updateAdminSystemConfigRequest struct {
 }
 
 type Server struct {
+	goodTalent            *GoodTalentService
 	autoReply             *AutoReplyService
 	auth                  *AuthService
 	agent                 *AgentService
@@ -210,6 +211,7 @@ func NewServer() (*Server, error) {
 		memory.purgeLinks.vectors, _ = vectorStore.(*memoryResumeVectorStore)
 	}
 	return &Server{
+		goodTalent:            NewGoodTalentService(db, auth),
 		autoReply:             autoReplyService,
 		auth:                  auth,
 		agent:                 NewAgentService(auth, agentStore, systemConfigStore),
@@ -264,6 +266,9 @@ func NewServer() (*Server, error) {
 // Routes 注册云端 HTTP 路由，并包装基础 CORS 中间件。
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle(gtPrefix+"/", s.goodTalent)
+	mux.HandleFunc("/api/positions-business/", s.goodTalent.positionBusiness)
+	mux.HandleFunc("/api/headhunter/projects", s.goodTalent.projects)
 	mux.HandleFunc("/api/auto-reply/company-profiles", s.autoReply.CompanyProfiles)
 	mux.HandleFunc("/api/auto-reply/company-profiles/", s.autoReply.CompanyProfile)
 	mux.HandleFunc("/api/auto-reply/positions/", s.autoReply.Position)

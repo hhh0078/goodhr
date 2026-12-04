@@ -31,7 +31,7 @@ func (s *PostgresPositionStore) ListPositions(tenantID, userEmail string, isAdmi
 			SELECT u.email, p.id, COALESCE(p.platform_id, 'boss'), p.name, p.keywords, p.exclude_keywords, p.description, p.greet_message, p.is_and_mode,
 			       p.common_config, p.ai_config, p.keyword_config, p.match_limit, p.status, p.scanned_count,
 			       p.daily_greeted_count, p.daily_greeted_date::text, p.skipped_count, p.failed_count, p.enable_sound, p.enable_thinking,
-			       p.created_at, p.updated_at, p.started_at, p.finished_at, p.is_open
+			       p.created_at, p.updated_at, p.started_at, p.finished_at, p.is_open,COALESCE(p.customer_id,''),p.business_config,NOT p.automation_configured
 			FROM positions p
 			INNER JOIN users u ON u.id = p.user_id
 			WHERE (
@@ -59,6 +59,7 @@ func (s *PostgresPositionStore) ListPositions(tenantID, userEmail string, isAdmi
 		var commonConfigJSON []byte
 		var aiConfigJSON []byte
 		var keywordConfigJSON []byte
+		var businessJSON []byte
 		if err := rows.Scan(
 			&item.UserEmail,
 			&item.ID,
@@ -85,7 +86,7 @@ func (s *PostgresPositionStore) ListPositions(tenantID, userEmail string, isAdmi
 			&item.UpdatedAt,
 			&item.StartedAt,
 			&item.FinishedAt,
-			&item.IsOpen,
+			&item.IsOpen, &item.CustomerID, &businessJSON, &item.BusinessOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -102,6 +103,9 @@ func (s *PostgresPositionStore) ListPositions(tenantID, userEmail string, isAdmi
 			return nil, err
 		}
 		if err := decodeObject(keywordConfigJSON, &item.KeywordConfig); err != nil {
+			return nil, err
+		}
+		if err := decodeObject(businessJSON, &item.BusinessConfig); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -140,6 +144,7 @@ func (s *PostgresPositionStore) SavePosition(position Position) (Position, error
 		return Position{}, err
 	}
 
+	var businessJSON []byte
 	var saved Position
 	saved.UserEmail = position.UserEmail
 	var row *sql.Row
@@ -159,7 +164,7 @@ func (s *PostgresPositionStore) SavePosition(position Position) (Position, error
 			VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12, $13, $14,$15)
 			RETURNING id, platform_id, name, keywords, exclude_keywords, description, greet_message, is_and_mode, common_config, ai_config, keyword_config,
 			          match_limit, status, scanned_count, daily_greeted_count, daily_greeted_date::text, skipped_count, failed_count, enable_sound, enable_thinking,
-			          created_at, updated_at, started_at, finished_at,is_open
+			          created_at, updated_at, started_at, finished_at,is_open,COALESCE(customer_id,''),business_config,NOT automation_configured
 			`,
 			userID,
 			position.PlatformID,
@@ -201,7 +206,7 @@ func (s *PostgresPositionStore) SavePosition(position Position) (Position, error
 			WHERE id = $1 AND user_id = $2
 			RETURNING id, platform_id, name, keywords, exclude_keywords, description, greet_message, is_and_mode, common_config, ai_config, keyword_config,
 			          match_limit, status, scanned_count, daily_greeted_count, daily_greeted_date::text, skipped_count, failed_count, enable_sound, enable_thinking,
-			          created_at, updated_at, started_at, finished_at,is_open
+			          created_at, updated_at, started_at, finished_at,is_open,COALESCE(customer_id,''),business_config,NOT automation_configured
 			`,
 			position.ID,
 			userID,
@@ -252,7 +257,7 @@ func (s *PostgresPositionStore) SavePosition(position Position) (Position, error
 		&saved.UpdatedAt,
 		&saved.StartedAt,
 		&saved.FinishedAt,
-		&saved.IsOpen,
+		&saved.IsOpen, &saved.CustomerID, &businessJSON, &saved.BusinessOnly,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Position{}, ErrNotFound
@@ -276,6 +281,7 @@ func (s *PostgresPositionStore) SavePosition(position Position) (Position, error
 	if err := decodeObject(savedKeywordConfigJSON, &saved.KeywordConfig); err != nil {
 		return Position{}, err
 	}
+	_ = decodeObject(businessJSON, &saved.BusinessConfig)
 	return saved, nil
 }
 
@@ -286,14 +292,14 @@ func (s *PostgresPositionStore) PositionByID(tenantID, userEmail, positionID str
 
 	var item Position
 	var rawKeywords, rawExclude []byte
-	var rawCommonConfig, rawAIConfig, rawKeywordConfig []byte
+	var rawCommonConfig, rawAIConfig, rawKeywordConfig, businessJSON []byte
 	err := s.db.QueryRowContext(
 		ctx,
 		`
 		SELECT p.id, COALESCE(p.platform_id, 'boss'), p.name, CAST(p.keywords AS text), CAST(p.exclude_keywords AS text),
 		       p.description, p.greet_message, p.is_and_mode, CAST(p.common_config AS text), CAST(p.ai_config AS text), CAST(p.keyword_config AS text),
 		       p.match_limit, p.status, p.scanned_count, p.daily_greeted_count, p.daily_greeted_date::text,
-		       p.skipped_count, p.failed_count, p.enable_sound, p.enable_thinking, p.created_at, p.updated_at, p.started_at, p.finished_at,p.is_open
+		       p.skipped_count, p.failed_count, p.enable_sound, p.enable_thinking, p.created_at, p.updated_at, p.started_at, p.finished_at,p.is_open,COALESCE(p.customer_id,''),p.business_config,NOT p.automation_configured
 		FROM positions p
 		JOIN users u ON p.user_id = u.id
 		WHERE u.email = $1 AND p.id = $2
@@ -306,7 +312,7 @@ func (s *PostgresPositionStore) PositionByID(tenantID, userEmail, positionID str
 		&item.MatchLimit, &item.Status, &item.ScannedCount,
 		&item.DailyGreetedCount, &item.DailyGreetedDate, &item.SkippedCount, &item.FailedCount,
 		&item.EnableSound, &item.EnableThinking, &item.CreatedAt, &item.UpdatedAt, &item.StartedAt, &item.FinishedAt,
-		&item.IsOpen,
+		&item.IsOpen, &item.CustomerID, &businessJSON, &item.BusinessOnly,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Position{}, ErrNotFound
@@ -315,6 +321,7 @@ func (s *PostgresPositionStore) PositionByID(tenantID, userEmail, positionID str
 		return Position{}, err
 	}
 
+	_ = decodeObject(businessJSON, &item.BusinessConfig)
 	item.UserEmail = userEmail
 	_ = decodeStringArray(rawKeywords, &item.Keywords)
 	_ = decodeStringArray(rawExclude, &item.ExcludeKeywords)
@@ -362,13 +369,16 @@ func (s *PostgresPositionStore) ClaimPositionStart(userEmail, positionID string)
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userEmail); err != nil {
 		return err
 	}
-	var open bool
-	err = tx.QueryRowContext(ctx, `SELECT p.is_open FROM positions p JOIN users u ON u.id=p.user_id WHERE p.id::text=$1 AND u.email=$2 FOR UPDATE OF p`, positionID, userEmail).Scan(&open)
+	var open, configured bool
+	err = tx.QueryRowContext(ctx, `SELECT p.is_open,p.automation_configured FROM positions p JOIN users u ON u.id=p.user_id WHERE p.id::text=$1 AND u.email=$2 FOR UPDATE OF p`, positionID, userEmail).Scan(&open, &configured)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if !configured {
+		return errors.New("请先配置招聘平台和平台账号，再启动这个业务岗位")
 	}
 	if !open {
 		return ErrCandidatePositionClosed

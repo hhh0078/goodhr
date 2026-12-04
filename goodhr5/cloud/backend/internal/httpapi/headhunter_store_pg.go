@@ -210,7 +210,7 @@ func (s *PostgresHeadhunterStore) DeleteCustomer(scope CandidateLibraryScope, id
 		return ErrRecruitmentVersion
 	}
 	var linked bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM headhunter_jobs WHERE tenant_id=$1 AND customer_id=$2)`, scope.TenantID, id).Scan(&linked); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM headhunter_jobs WHERE tenant_id=$1 AND customer_id=$2) OR EXISTS(SELECT 1 FROM positions p JOIN users u ON u.id=p.user_id WHERE u.tenant_id=$1 AND p.customer_id=$2)`, scope.TenantID, id).Scan(&linked); err != nil {
 		return err
 	}
 	if linked {

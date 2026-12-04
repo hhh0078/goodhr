@@ -18,7 +18,7 @@ type candidateFolderDB interface {
 }
 
 // candidateFolderSelectSQL 按用户可访问简历去重计数，个人可见性不依赖管理员身份。
-const candidateFolderSelectSQL = `SELECT t.id::text,t.tenant_id::text,t.name,t.scope,t.created_by_email,t.created_at,t.updated_at,
+const candidateFolderSelectSQL = `SELECT t.id::text,t.tenant_id::text,t.name,t.scope,t.created_by_email,t.created_at,t.updated_at,t.color,t.sort_order,
  (SELECT COUNT(DISTINCT l.candidate_id) FROM candidate_tag_links l JOIN candidate_profiles cp ON cp.tenant_id=l.tenant_id AND cp.id=l.candidate_id JOIN users u ON u.id=cp.created_by_user_id
   WHERE l.tenant_id=t.tenant_id AND l.tag_id=t.id AND ($3 OR u.email=$2))
  FROM candidate_tags t WHERE t.tenant_id=$1 AND (t.scope='team' OR t.created_by_email=$2)`
@@ -26,7 +26,7 @@ const candidateFolderSelectSQL = `SELECT t.id::text,t.tenant_id::text,t.name,t.s
 // scanCandidateFolder 读取收藏夹字段并按当前身份计算可管理权限。
 func scanCandidateFolder(scanner candidateScanner, scope CandidateLibraryScope) (CandidateFolder, error) {
 	var tag CandidateFolder
-	err := scanner.Scan(&tag.ID, &tag.TenantID, &tag.Name, &tag.Scope, &tag.CreatedByEmail, &tag.CreatedAt, &tag.UpdatedAt, &tag.CandidateCount)
+	err := scanner.Scan(&tag.ID, &tag.TenantID, &tag.Name, &tag.Scope, &tag.CreatedByEmail, &tag.CreatedAt, &tag.UpdatedAt, &tag.Color, &tag.SortOrder, &tag.CandidateCount)
 	tag.CanEdit = candidateFolderEditable(scope, tag)
 	return tag, err
 }
@@ -35,7 +35,7 @@ func scanCandidateFolder(scanner candidateScanner, scope CandidateLibraryScope) 
 func (s *PostgresCandidateStore) ListCandidateFolders(scope CandidateLibraryScope) ([]CandidateFolder, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	rows, err := s.db.QueryContext(ctx, candidateFolderSelectSQL+` ORDER BY t.name,t.id`, scope.TenantID, scope.UserEmail, scope.IsAdmin)
+	rows, err := s.db.QueryContext(ctx, candidateFolderSelectSQL+` ORDER BY t.sort_order,t.name,t.id`, scope.TenantID, scope.UserEmail, scope.IsAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func (s *PostgresCandidateStore) SaveCandidateFolder(scope CandidateLibraryScope
 		return CandidateFolder{}, err
 	}
 	// 返回这次明确修改的收藏夹，保存过程中不更新候选人原始标签。
-	tag, err := scanCandidateFolder(tx.QueryRowContext(ctx, `SELECT t.id::text,t.tenant_id::text,t.name,t.scope,t.created_by_email,t.created_at,t.updated_at,0 FROM candidate_tags t WHERE t.tenant_id=$1 AND t.id::text=$2`, scope.TenantID, id), scope)
+	tag, err := scanCandidateFolder(tx.QueryRowContext(ctx, `SELECT t.id::text,t.tenant_id::text,t.name,t.scope,t.created_by_email,t.created_at,t.updated_at,t.color,t.sort_order,0 FROM candidate_tags t WHERE t.tenant_id=$1 AND t.id::text=$2`, scope.TenantID, id), scope)
 	if err != nil {
 		return CandidateFolder{}, err
 	}
@@ -146,9 +146,9 @@ func hydrateCandidateFolders(ctx context.Context, db candidateFolderDB, scope Ca
 	for _, item := range items {
 		ids = append(ids, item.ID)
 	}
-	rows, err := db.QueryContext(ctx, `SELECT l.candidate_id::text,t.id::text,t.tenant_id::text,t.name,t.scope,t.created_by_email,t.created_at,t.updated_at
+	rows, err := db.QueryContext(ctx, `SELECT l.candidate_id::text,t.id::text,t.tenant_id::text,t.name,t.scope,t.created_by_email,t.created_at,t.updated_at,t.color,t.sort_order
  FROM candidate_tag_links l JOIN candidate_tags t ON t.tenant_id=l.tenant_id AND t.id=l.tag_id
- WHERE l.tenant_id=$1 AND l.candidate_id::text IN (SELECT jsonb_array_elements_text($2::jsonb)) AND (t.scope='team' OR t.created_by_email=$3) ORDER BY t.name,t.id`, scope.TenantID, string(toJSONB(ids)), scope.UserEmail)
+ WHERE l.tenant_id=$1 AND l.candidate_id::text IN (SELECT jsonb_array_elements_text($2::jsonb)) AND (t.scope='team' OR t.created_by_email=$3) ORDER BY t.sort_order,t.name,t.id`, scope.TenantID, string(toJSONB(ids)), scope.UserEmail)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func hydrateCandidateFolders(ctx context.Context, db candidateFolderDB, scope Ca
 	for rows.Next() {
 		var candidateID string
 		var tag CandidateFolder
-		if err = rows.Scan(&candidateID, &tag.ID, &tag.TenantID, &tag.Name, &tag.Scope, &tag.CreatedByEmail, &tag.CreatedAt, &tag.UpdatedAt); err != nil {
+		if err = rows.Scan(&candidateID, &tag.ID, &tag.TenantID, &tag.Name, &tag.Scope, &tag.CreatedByEmail, &tag.CreatedAt, &tag.UpdatedAt, &tag.Color, &tag.SortOrder); err != nil {
 			return nil, err
 		}
 		tag.CanEdit = candidateFolderEditable(scope, tag)

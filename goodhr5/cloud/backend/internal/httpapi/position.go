@@ -507,12 +507,17 @@ func publicPosition(item Position) map[string]any {
 	requiresRecreate := positionRequiresRecreate(item)
 	item.CommonConfig = cloneMap(item.CommonConfig)
 	applyPositionPlatformRules(&item)
+	platform := normalizePositionPlatformID(item.PlatformID)
+	if item.BusinessOnly {
+		platform = ""
+	}
 	return map[string]any{
+		"customer_id": item.CustomerID, "business_config": item.BusinessConfig, "automation_configured": !item.BusinessOnly,
 		"requires_recreate":   requiresRecreate,
 		"is_open":             item.IsOpen,
 		"id":                  item.ID,
 		"creator_email":       item.UserEmail,
-		"platform_id":         normalizePositionPlatformID(item.PlatformID),
+		"platform_id":         platform,
 		"name":                item.Name,
 		"keywords":            item.Keywords,
 		"exclude_keywords":    item.ExcludeKeywords,

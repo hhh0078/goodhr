@@ -436,7 +436,7 @@ func (s *PostgresCandidateStore) SaveCandidateRecommendation(scope CandidateLibr
 		if err != nil {
 			return CandidateRecommendation{}, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE candidate_recommendations SET stage=$2,updated_at=now() WHERE id=$1`, item.ID, stage)
+		_, err = tx.ExecContext(ctx, `UPDATE candidate_recommendations SET stage=$2,source_stage_label='',updated_at=now() WHERE id=$1`, item.ID, stage)
 		if err != nil {
 			return CandidateRecommendation{}, err
 		}
@@ -621,7 +621,7 @@ func (s *PostgresCandidateStore) saveAutomaticCandidate(input CandidateProfileIn
 
 // candidateRecommendationsSQL 返回包含全部阶段历史的人工推荐 JSON 汇总。
 func candidateRecommendationsSQL() string {
-	return `COALESCE((SELECT jsonb_agg(jsonb_build_object('id',cr.id::text,'candidate_id',cr.candidate_id::text,'position_id',COALESCE(cr.position_id::text,cr.position_key),'position_name',cr.position_name,'stage',cr.stage,'author_email',cr.author_email,'author_name',cr.author_name,'created_at',cr.created_at,'updated_at',cr.updated_at,'events',COALESCE((SELECT jsonb_agg(to_jsonb(ev) ORDER BY ev.occurred_at DESC,ev.created_at DESC,ev.id DESC) FROM candidate_recommendation_events ev WHERE ev.recommendation_id=cr.id),'[]'::jsonb)) ORDER BY cr.updated_at DESC) FROM candidate_recommendations cr WHERE cr.candidate_id=cp.id),'[]'::jsonb)`
+	return `COALESCE((SELECT jsonb_agg(jsonb_build_object('id',cr.id::text,'candidate_id',cr.candidate_id::text,'position_id',COALESCE(cr.position_id::text,cr.position_key),'position_name',cr.position_name,'stage',cr.stage,'source_stage_label',cr.source_stage_label,'author_email',cr.author_email,'author_name',cr.author_name,'created_at',cr.created_at,'updated_at',cr.updated_at,'events',COALESCE((SELECT jsonb_agg(to_jsonb(ev) ORDER BY ev.occurred_at DESC,ev.created_at DESC,ev.source_order DESC NULLS LAST,ev.id DESC) FROM candidate_recommendation_events ev WHERE ev.recommendation_id=cr.id),'[]'::jsonb)) ORDER BY cr.updated_at DESC) FROM candidate_recommendations cr WHERE cr.candidate_id=cp.id),'[]'::jsonb)`
 }
 
 // candidateSourcesSQL 返回候选人的多个来源，保持原来源字段向后兼容。

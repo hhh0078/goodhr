@@ -274,6 +274,9 @@ func (s *PositionExecutionService) claimPositionStart(email string, position Pos
 	if !position.IsOpen {
 		return &positionStartError{status: http.StatusConflict, code: "POSITION_CLOSED", message: "这个岗位已经关闭，先开启岗位再开始任务"}
 	}
+	if position.BusinessOnly {
+		return &positionStartError{status: 409, code: "PLATFORM_CONFIGURATION_REQUIRED", message: "先给这个岗位配置招聘平台和账号，我再开工"}
+	}
 	autoReply := strings.EqualFold(strings.TrimSpace(taskType), "auto_reply")
 	if autoReply && !autoReplyPlatformOpen(position.PlatformID) {
 		return &positionStartError{status: http.StatusForbidden, code: autoReplyRolloutCode, message: autoReplyRolloutMessage}
