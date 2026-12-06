@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"goodhr5/local-agent-go-new/internal/browser/contract"
+	"goodhr5/local-agent-go-new/internal/platform/model"
 )
 
 // TestBossInboxFindsUnreadInSameSizeWindow 验证角标仍有未读时等待底部加载，同样的行数也能发现新联系人。
@@ -233,6 +234,42 @@ func TestSeekReorderedContactFromTop(t *testing.T) {
 		rows, err := seekBossContact(context.Background(), b, cfg, contract.ElementFindAllRequest{Selector: bossReplySelector("specific"), MaxItems: 2}, true)
 		if err != nil || len(rows) != 1 || len(b.directions) != turns || b.directions[0] >= 0 || turns == 3 && b.directions[2] <= 0 || b.clicks != 0 {
 			t.Fatal(turns, b.directions, err)
+		}
+	}
+}
+
+// distantContactBrowser 模拟远处已有挂载的联系人在真实滚动后被列表替换。
+type distantContactBrowser struct {
+	*bossReplyTestBrowser
+	scroll contract.ScrollRequest
+}
+
+// Scroll 记录定位目标和鼠标区域，模拟多次滚轮后到达。
+func (b *distantContactBrowser) Scroll(_ context.Context, req contract.ScrollRequest) (contract.ScrollResult, error) {
+	b.scroll = req
+	return contract.ScrollResult{Scrolled: true, Attempts: 5}, nil
+}
+
+// TestPositionBossContact 验证远处已挂载行先定位再重读，同名换人、重复行或消失都拒绝点击。
+func TestPositionBossContact(t *testing.T) {
+	for _, mode := range []string{"same", "replaced", "duplicate", "missing"} {
+		_, base, cfg := bossContactFixture(1)
+		b := &distantContactBrowser{bossReplyTestBrowser: base}
+		initial := b.contacts[:1]
+		item := model.Conversation{PlatformThreadID: "1000-0", Name: "候选人0"}
+		request := contract.ElementFindAllRequest{Selector: cfg.Selectors["message.contact_item"], Fields: cfg.ConversationFields, MaxItems: 2}
+		b.contacts = initial
+		switch mode {
+		case "replaced":
+			b.contacts = []contract.FindAllItem{{Fields: map[string]string{"name": item.Name, "thread_id": "9999-0"}}}
+		case "duplicate":
+			b.contacts = []contract.FindAllItem{initial[0], initial[0]}
+		case "missing":
+			b.contacts = nil
+		}
+		err := positionBossContact(context.Background(), b, request, initial, item, bossReplySelector("target").WithinSelector(request.Selector), bossReplySelector("drawer"))
+		if (err == nil) != (mode == "same") || len(b.requests) != 1 || b.scroll.Target == nil || b.scroll.Target.Description != "target" || b.scroll.WheelAnchor == nil || b.scroll.WheelAnchor.Description != "drawer" || b.scroll.Distance <= 160 || b.clicks != 0 {
+			t.Fatal(mode, err, b.scroll)
 		}
 	}
 }

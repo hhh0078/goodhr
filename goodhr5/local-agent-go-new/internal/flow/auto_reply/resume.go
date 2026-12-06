@@ -19,7 +19,9 @@ var errAutoReplyResumeDeferred = errors.New("简历暂未处理完成")
 
 // 独立补处理预算覆盖冷历史定位、下载及关闭后的聊天恢复；消息问答已在前轮完成。
 const autoReplyResumeCollectTimeout = 90 * time.Second
-const autoReplyResumeStructureTimeout = 45 * time.Second
+
+// 附件提取和扫描识别先于简历解析，给云端单次 180 秒请求留出前置处理时间。停止时仍由父任务立即取消。
+const autoReplyResumeStructureTimeout = 4 * time.Minute
 
 // ensureResume 收集页面已有简历；缺少附件或手机号时保留临时状态，不阻断岗位问答。
 // handled 保留旧接口形状，索要简历改为固定流程在回答之后执行。

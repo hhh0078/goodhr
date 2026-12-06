@@ -293,15 +293,6 @@ func openBossAutoReplyContact(ctx context.Context, browser model.Browser, cfg mo
 	if err != nil {
 		return snapshot, err
 	}
-	if len(rows) != 1 || rows[0].TotalMatches > 1 || (!localKey && rows[0].Fields["thread_id"] != item.PlatformThreadID) || strings.TrimSpace(rows[0].Fields["name"]) != item.Name || (item.PlatformCandidateID != "" && rows[0].Fields["candidate_id"] != "" && rows[0].Fields["candidate_id"] != item.PlatformCandidateID) {
-		return snapshot, fmt.Errorf("BOSS联系人身份没有唯一匹配，暂不打开")
-	}
-	if localKey {
-		key, keyErr := common.LocalConversationKey("boss", rows[0].Fields["name"], rows[0].Fields["avatar_url"])
-		if keyErr != nil || key != item.PlatformThreadID {
-			return snapshot, fmt.Errorf("BOSS置顶联系人的姓名或头像已变化，暂不打开")
-		}
-	}
 	action, err := common.RequiredSelector(cfg, "message.contact_click_target")
 	if err != nil {
 		return snapshot, err
@@ -309,6 +300,9 @@ func openBossAutoReplyContact(ctx context.Context, browser model.Browser, cfg mo
 	action = action.WithinSelector(row)
 	anchor, err := common.RequiredSelector(cfg, "message.drawer_scroll")
 	if err != nil {
+		return snapshot, err
+	}
+	if err = positionBossContact(ctx, browser, request, rows, item, action, anchor); err != nil {
 		return snapshot, err
 	}
 	if _, err = browser.Click(ctx, contract.ElementClickRequest{Selector: action, WheelAnchor: &anchor}); err != nil {
@@ -346,6 +340,41 @@ func openBossAutoReplyContact(ctx context.Context, browser model.Browser, cfg mo
 		}
 	}
 	return snapshot, errors.New("BOSS聊天头尚未核实，稍后再试")
+}
+
+// positionBossContact 让真实滚轮按目标与抽屉的距离双向定位，虚拟列表重排后必须再次核身才能点击。
+func positionBossContact(ctx context.Context, browser model.Browser, request contract.ElementFindAllRequest, rows []contract.FindAllItem, item model.Conversation, action, anchor contract.SelectorSpec) error {
+	if err := verifyBossContactRow(rows, item); err != nil {
+		return err
+	}
+	// Worker 每次按剩余距离缩短滚动，目标已在抽屉内时不会发出滚轮事件。
+	result, err := browser.Scroll(ctx, contract.ScrollRequest{Target: &action, WheelAnchor: &anchor, Distance: 1600, MaxAttempts: 20, WaitMS: 300})
+	if err != nil {
+		return fmt.Errorf("BOSS 联系人未滚动到可点击区域：%w", err)
+	}
+	if result.Attempts == 0 && !result.Scrolled {
+		return nil
+	}
+	rows, err = browser.FindAll(ctx, request)
+	if err != nil {
+		return err
+	}
+	return verifyBossContactRow(rows, item)
+}
+
+// verifyBossContactRow 同时核对行数、会话、姓名和候选人编号，无原生编号的置顶行另验头像。
+func verifyBossContactRow(rows []contract.FindAllItem, item model.Conversation) error {
+	localKey := strings.HasPrefix(item.PlatformThreadID, "local:")
+	if len(rows) != 1 || rows[0].TotalMatches > 1 || (!localKey && rows[0].Fields["thread_id"] != item.PlatformThreadID) || strings.TrimSpace(rows[0].Fields["name"]) != item.Name || (item.PlatformCandidateID != "" && rows[0].Fields["candidate_id"] != "" && rows[0].Fields["candidate_id"] != item.PlatformCandidateID) {
+		return fmt.Errorf("BOSS联系人身份没有唯一匹配，暂不打开")
+	}
+	if localKey {
+		key, keyErr := common.LocalConversationKey("boss", rows[0].Fields["name"], rows[0].Fields["avatar_url"])
+		if keyErr != nil || key != item.PlatformThreadID {
+			return fmt.Errorf("BOSS置顶联系人的姓名或头像已变化，暂不打开")
+		}
+	}
+	return nil
 }
 
 // readBossCurrentCandidateID 交叉核对三个可见原生按钮的ka编号，绝不读取Vue或隐藏状态。
