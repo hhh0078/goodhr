@@ -20,6 +20,12 @@ import (
 
 // TestWaitingHRNoticeDoesNotClaimDeviceStopped 验证正常待确认提醒排队不会冒充设备故障，真实技术阶段保留原提示。
 func TestWaitingHRNoticeDoesNotClaimDeviceStopped(t *testing.T) {
+	for _, stage := range []string{"sync_candidate_avatar", "handoff_notice_pending"} {
+		message := safeRunFailure(stage)
+		if !strings.Contains(message, "继续") || strings.Contains(message, "停下") {
+			t.Fatal("非阻塞提醒误报停机", message)
+		}
+	}
 	message := safeRunFailure("awaiting_hr_notice")
 	if !strings.Contains(message, "待确认") || strings.Contains(message, "设备") || strings.Contains(message, "停下") || strings.Contains(message, "重新启动") {
 		t.Fatal("待确认排队被显示成设备停机", message)

@@ -229,7 +229,12 @@ func readBossHistoryWindow(ctx context.Context, browser model.Browser, cfg model
 	if limit <= 0 || limit > 5000 {
 		limit = 5000
 	}
-	anchor, err := common.RequiredSelector(cfg, "message.history_scroll")
+	// 长聊天的内层列表可伸到窗口外，首条消息露出一角时滚轮会落在页头。优先锚定实际裁剪视口。
+	anchorKey := "message.history_viewport"
+	if _, configured := cfg.Selectors[anchorKey]; !configured {
+		anchorKey = "message.history_scroll"
+	}
+	anchor, err := common.RequiredSelector(cfg, anchorKey)
 	if err != nil {
 		return bossConversationHistory{}, err
 	}

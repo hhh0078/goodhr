@@ -125,7 +125,7 @@ func (r *Runtime) scanBossInbox(ctx context.Context, browser model.Browser, cfg 
 }
 
 // seekBossContact 用真实滚轮找回已卸载的原生行。到边界时只反向一次，不点击、不靠行号猜人。
-func seekBossContact(ctx context.Context, browser model.Browser, cfg model.Config, request contract.ElementFindAllRequest, direction int) ([]contract.FindAllItem, error) {
+func seekBossContact(ctx context.Context, browser model.Browser, cfg model.Config, request contract.ElementFindAllRequest, searchOlder bool) ([]contract.FindAllItem, error) {
 	anchor, err := common.RequiredSelector(cfg, "message.drawer_scroll")
 	if err != nil {
 		return nil, err
@@ -143,12 +143,17 @@ func seekBossContact(ctx context.Context, browser model.Browser, cfg model.Confi
 	if err != nil {
 		return nil, err
 	}
-	stationary := 0
-	for turn := 0; turn < 20; turn++ {
+	direction, stationary := -1, 0
+	// 行锚点只用来核对进度，定位不到目标时不在每一屏都等待完整的列表加载超时。
+	request.Selector = request.Selector.MapVariants(func(spec contract.SelectorSpec) contract.SelectorSpec {
+		spec.TimeoutMS = 350
+		return spec
+	})
+	for turn := 0; turn < 24; turn++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		moved, err := browser.Scroll(ctx, contract.ScrollRequest{WheelAnchor: &anchor, ProgressTarget: &first, Distance: direction * 1200, MaxAttempts: 1, WaitMS: 420})
+		moved, err := browser.Scroll(ctx, contract.ScrollRequest{WheelAnchor: &anchor, ProgressTarget: &first, Distance: direction * 2400, MaxAttempts: 1, WaitMS: 420})
 		if err != nil {
 			return nil, err
 		}
@@ -168,10 +173,10 @@ func seekBossContact(ctx context.Context, browser model.Browser, cfg model.Confi
 		}
 		stationary++
 		if stationary == 2 {
-			if direction < 0 {
+			if !searchOlder || direction > 0 {
 				break
 			}
-			direction, stationary = -1, 0
+			direction, stationary = 1, 0
 		}
 	}
 	return nil, nil
@@ -193,7 +198,7 @@ func (r *Runtime) restoreFollowupRow(ctx context.Context, browser model.Browser,
 	request := contract.ElementFindAllRequest{Selector: active, MaxItems: 2, ExpectedMissing: true}
 	rows, err := browser.FindAll(ctx, request)
 	if err == nil && len(rows) == 0 {
-		rows, err = seekBossContact(ctx, browser, cfg, request, -1)
+		rows, err = seekBossContact(ctx, browser, cfg, request, false)
 	}
 	if err != nil {
 		return err

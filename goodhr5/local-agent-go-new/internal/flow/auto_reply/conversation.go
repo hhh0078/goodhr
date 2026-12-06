@@ -307,6 +307,14 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 	}
 	if !resumeOnly {
 		state, err = f.prepareOnlineProfile(ctx, prepared, runtime, position, cloudConversation, pageSnapshot, state)
+		if errors.Is(err, errOnlineNameMismatch) && ctx.Err() == nil {
+			// 姓名冲突只转交当前入站批次。人工提醒未能登记时保留待办，不推进水位。
+			if notifyErr := f.notifyUnresolved(ctx, prepared, position, cloudConversation, pageSnapshot, errOnlineNameMismatch.Error(), "online_name_mismatch", latestCandidateKey); notifyErr != nil {
+				return notifyErr
+			}
+			stats.Skipped++
+			return f.Cloud.CompleteAutoReplyMessage(ctx, credentials(prepared), cloudConversation.ID, latestCandidateKey, "manual")
+		}
 		if err != nil {
 			return err
 		}

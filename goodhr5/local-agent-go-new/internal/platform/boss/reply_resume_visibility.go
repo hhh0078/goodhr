@@ -1,14 +1,16 @@
-// Package boss 本文件仅在显式采集附件时避开聊天固定头，最多真实滚轮一次后重新核身和定位同一文件；不修改公共点击保护。
+// Package boss 本文件仅在显式采集附件时避开聊天固定头，逐次真实滚轮后重新核身和定位同一文件；不修改公共点击保护。
 package boss
 
 import (
 	"context"
 	"fmt"
 	"math"
+	"time"
 
 	"goodhr5/local-agent-go-new/internal/browser/contract"
 	"goodhr5/local-agent-go-new/internal/platform/common"
 	"goodhr5/local-agent-go-new/internal/platform/model"
+	"goodhr5/local-agent-go-new/internal/system/failurediag"
 )
 
 // bossResumeGeometryBrowser 复用设备已有的标准Find能力，不扩大其它平台的浏览器最小接口。
@@ -26,49 +28,56 @@ func prepareBossResumeSourceVisibility(ctx context.Context, browser model.Browse
 	if err != nil {
 		return cfg, err
 	}
-	distance, err := bossResumeVisibilityDistance(ctx, browser, entry, viewport)
+	started := time.Now()
+	distance, offset, err := bossResumeVisibilityDistance(ctx, browser, entry, viewport)
 	if err != nil || distance == 0 {
 		return cfg, err
 	}
-	if err = verifyBossOpenAction(ctx, browser, cfg, snapshot, page); err != nil {
-		return cfg, err
+	snapshot.DeliveryPageURL = page
+	for attempt := int64(1); ; attempt++ {
+		if err = verifyBossOpenAction(ctx, browser, cfg, snapshot, page); err != nil {
+			return cfg, err
+		}
+		if _, err = browser.Scroll(ctx, contract.ScrollRequest{WheelAnchor: &viewport, Distance: distance, MaxAttempts: 1, WaitMS: 250}); err != nil {
+			return cfg, failurediag.AttachmentFailure(err, "定位附件入口", started, 0, attempt, "聊天区域滚动未完成")
+		}
+		if cfg, err = pinBossResumeSourceWindow(ctx, browser, cfg, snapshot, false); err != nil {
+			return cfg, failurediag.AttachmentFailure(err, "定位附件入口", started, 0, attempt, "滚动后未能核对原会话和附件")
+		}
+		entry = cfg.Selectors["message.resume_attachment_entry"]
+		next, remaining, err := bossResumeVisibilityDistance(ctx, browser, entry, viewport)
+		if err != nil {
+			return cfg, err
+		}
+		if next == 0 {
+			return cfg, verifyBossOpenAction(ctx, browser, cfg, snapshot, page)
+		}
+		// 每次只在中心向同一方向接近时继续。用真实偏移量比较，不能比较两次被截成 240 的滚动距离。
+		if next*distance <= 0 || math.Abs(remaining) >= math.Abs(offset)-1 || attempt == 6 {
+			return cfg, failurediag.AttachmentFailure(fmt.Errorf("附件仍未进入聊天可操作区域，暂不点击"), "定位附件入口", started, 0, attempt, "附件未进入聊天可操作区域，未点击")
+		}
+		distance, offset = next, remaining
 	}
-	// 不带Target，避免最小gap被平台半幅滚动后提前判失败；只在已核实视口滚一次，再由fresh pin和中心几何决定能否点击。
-	if _, err = browser.Scroll(ctx, contract.ScrollRequest{WheelAnchor: &viewport, Distance: distance, MaxAttempts: 1, WaitMS: 250}); err != nil {
-		return cfg, err // 单次失败不补滚、不点击；沿原命令失败边界返回。
-	}
-	snapshot.DeliveryPageURL = page // fresh pin只能留在原页，禁止借机重新打开已经关闭或切换的会话。
-	if cfg, err = pinBossResumeSourceWindow(ctx, browser, cfg, snapshot, false); err != nil {
-		return cfg, err
-	}
-	entry = cfg.Selectors["message.resume_attachment_entry"]
-	if distance, err = bossResumeVisibilityDistance(ctx, browser, entry, viewport); err != nil {
-		return cfg, err
-	}
-	if distance != 0 {
-		return cfg, fmt.Errorf("附件仍未进入聊天可操作区域，暂不点击")
-	}
-	if err = verifyBossOpenAction(ctx, browser, cfg, snapshot, page); err != nil {
-		return cfg, err
-	}
-	return cfg, nil
 }
 
 // bossResumeVisibilityDistance 读取当前按钮与真实裁剪容器交集，只返回单次不超过240像素的纵向纠正距离。
-func bossResumeVisibilityDistance(ctx context.Context, browser model.Browser, entry, viewport contract.SelectorSpec) (int, error) {
+func bossResumeVisibilityDistance(ctx context.Context, browser model.Browser, entry, viewport contract.SelectorSpec) (int, float64, error) {
 	finder, ok := browser.(bossResumeGeometryBrowser)
 	if !ok {
-		return 0, fmt.Errorf("附件位置核对能力尚未准备好，暂不点击")
+		return 0, 0, fmt.Errorf("附件位置核对能力尚未准备好，暂不点击")
 	}
 	target, err := finder.Find(ctx, contract.ElementFindRequest{Selector: entry})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	container, err := finder.Find(ctx, contract.ElementFindRequest{Selector: viewport})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return bossResumeClippedDistance(target.View, container.View)
+	distance, err := bossResumeClippedDistance(target.View, container.View)
+	box := container.View.Box
+	center := (math.Max(0, box.Y) + math.Min(container.View.Viewport.Height, box.Y+box.Height)) / 2
+	return distance, target.View.Box.Y + target.View.Box.Height/2 - center, err
 }
 
 // bossResumeClippedDistance 对有限、同一窗口的可见几何求交；横向越界和无效容器直接拒绝，不尝试操作其它区域。

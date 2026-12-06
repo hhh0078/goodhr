@@ -31,11 +31,12 @@ func (r *onlineProfileRuntime) ReadAutoReplyOnlineProfile(context.Context, model
 }
 
 type onlineProfileResponder struct {
-	visionCalls int
-	replyCalls  int
-	visionName  string
-	visionErr   error
-	sawProfile  bool
+	visionCalls   int
+	replyCalls    int
+	visionName    string
+	recheckedName string
+	visionErr     error
+	sawProfile    bool
 }
 
 // RecognizeOnlineProfile 模拟服务器图片AI，只在有截图时返回当前候选人的基础资料。
@@ -46,6 +47,9 @@ func (r *onlineProfileResponder) RecognizeOnlineProfile(_ context.Context, _ Rep
 	}
 	if len(images) == 0 {
 		return model.AutoReplyOnlineProfile{}, fmt.Errorf("没有真实截图")
+	}
+	if r.visionCalls == 2 && r.recheckedName != "" {
+		r.visionName = r.recheckedName
 	}
 	return model.AutoReplyOnlineProfile{CandidateName: r.visionName, RawText: r.visionName + " 本科 28岁", EducationLevel: "本科"}, nil
 }
@@ -267,5 +271,30 @@ func TestOnlineProfilePromptBudgetKeepsOneCopy(t *testing.T) {
 	}
 	if input.CandidateState.Candidate.RawText != raw || input.CandidateState.Candidate.OnlineProfile.Profile.RawText != raw {
 		t.Fatal("模型压缩修改了服务器原件")
+	}
+}
+
+// TestNameRecheckUsesOriginalImages 验证姓名冲突只复用一次截图，核对通过之前不得保存或回答。
+func TestNameRecheckUsesOriginalImages(t *testing.T) {
+	f, p, pos, conv, snapshot, state, r, responder, calls, _ := onlineProfileFixture(t, "boss")
+	responder.visionName = "误读"
+	responder.recheckedName = snapshot.CandidateName
+	_, err := f.prepareOnlineProfile(context.Background(), p, r, *pos, conv, snapshot, state)
+	if err != nil || responder.visionCalls != 2 || r.reads != 1 || *calls != 1 || responder.replyCalls != 0 {
+		t.Fatal(err, responder.visionCalls, r.reads, *calls)
+	}
+}
+
+// TestNameConflictHandoffDoesNotSend 验证复核仍冲突时单独转人工，既不保存错误资料，也不向候选人发送消息。
+func TestNameConflictHandoffDoesNotSend(t *testing.T) {
+	f, p, pos, _, snapshot, _, r, responder, calls, _ := onlineProfileFixture(t, "boss")
+	responder.visionName = "另一人"
+	item := model.Conversation{Key: "thread", PlatformThreadID: "thread", PlatformCandidateID: "page-id", PlatformAccountID: p.Request.PlatformAccountID, Name: "测试候选人", CommunicationPosition: "工程师"}
+	stats := &shared.Stats{}
+	if err := f.processConversation(context.Background(), p, r, []cloud.AutoReplyPositionSnapshot{*pos}, item, &snapshot, stats); err != nil {
+		t.Fatal(err)
+	}
+	if responder.visionCalls != 2 || r.reads != 1 || *calls != 0 || responder.replyCalls != 0 || len(r.replies) != 0 || stats.Skipped != 1 {
+		t.Fatal("冲突后不应入库或发送", responder.visionCalls, r.reads, *calls, stats)
 	}
 }

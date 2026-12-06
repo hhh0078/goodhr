@@ -14,6 +14,8 @@ import (
 	"goodhr5/local-agent-go-new/internal/system/failurediag"
 )
 
+var errOnlineNameMismatch = errors.New("在线简历姓名两次未能与当前聊天核对一致，未保存资料，也没有自动回复，请人工核对")
+
 // OnlineProfileRecognizer 仅由服务器AI处理器实现图片转录，设备不调用模型、不启动本机OCR。
 type OnlineProfileRecognizer interface {
 	RecognizeOnlineProfile(context.Context, ReplyContext, [][]byte) (model.AutoReplyOnlineProfile, error)
@@ -68,12 +70,27 @@ func (f *Flow) prepareOnlineProfile(ctx context.Context, prepared shared.Prepare
 		if len(profile.Screenshots) == 0 {
 			return state, fmt.Errorf("在线AI资料缺少实际可见截图，尚未索要附件")
 		}
-		parsed, readErr := vision.RecognizeOnlineProfile(ctx, ReplyContext{TaskID: prepared.Request.TaskID, Credentials: credentials(prepared), AIConfig: prepared.Position.AI, Position: position, Conversation: conversation, PageSnapshot: snapshot}, profile.Screenshots)
-		if readErr != nil {
-			return state, onlineProfileStageError(fmt.Errorf("服务器在线图片识别失败：%w", readErr), "AI识别", "服务器在线图片识别未完成")
-		}
-		if strings.TrimSpace(parsed.CandidateName) == "" || strings.TrimSpace(parsed.CandidateName) != strings.TrimSpace(snapshot.CandidateName) {
-			return state, onlineProfileStageError(fmt.Errorf("在线简历AI姓名与当前已核实聊天不一致，资料尚未保存"), "姓名核验", "识别姓名与当前聊天不一致")
+		input := ReplyContext{TaskID: prepared.Request.TaskID, Credentials: credentials(prepared), AIConfig: prepared.Position.AI, Position: position, Conversation: conversation, PageSnapshot: snapshot}
+		var parsed model.AutoReplyOnlineProfile
+		for attempt := 0; attempt < 2; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return state, err
+			}
+			if attempt == 1 {
+				// 不提示预期姓名，避免模型根据答案补写。复用同一组截图，不再打开候选人页面。
+				input.Position.Config.Prompts.Resume += "\n请逐字复核简历顶部姓名，保留原有称谓和生僻字。姓名原样写入 candidate_name 和 raw_text，不能确认则留空。"
+			}
+			parsed, err = vision.RecognizeOnlineProfile(ctx, input, profile.Screenshots)
+			if err != nil {
+				return state, onlineProfileStageError(fmt.Errorf("服务器在线图片识别失败：%w", err), "AI识别", "服务器在线图片识别未完成")
+			}
+			if strings.TrimSpace(parsed.CandidateName) != "" && strings.TrimSpace(parsed.CandidateName) == strings.TrimSpace(snapshot.CandidateName) {
+				break
+			}
+			if attempt == 1 {
+				return state, onlineProfileStageError(errOnlineNameMismatch, "姓名核验", "复读后仍无法核对简历与聊天姓名")
+			}
+			shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{PositionID: position.Position.ID, Kind: "auto_reply", Stage: "online_profile", Phase: "loading", Reason: "简历姓名与聊天未核对上，正在用原截图复核一次", UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 		}
 		parsed.SourceKey, parsed.Mode = profile.SourceKey, profile.Mode
 		profile = parsed

@@ -1,4 +1,4 @@
-// Package boss 本文件验证附件被固定候选头裁剪时只纠正一次，滚后必须重新核实身份、岗位、删除边界和同一文件来源。
+// Package boss 本文件验证附件被固定候选头裁剪时按实际位移纠正，滚后必须重新核实身份、岗位、删除边界和同一文件来源。
 package boss
 
 import (
@@ -11,6 +11,7 @@ import (
 
 	"goodhr5/local-agent-go-new/internal/browser/contract"
 	"goodhr5/local-agent-go-new/internal/platform/model"
+	"goodhr5/local-agent-go-new/internal/system/failurediag"
 )
 
 // bossResumeVisibilityBrowser 以实测裁剪几何模拟一次真实滚轮；所有鼠标点击和下载均只计数，不连接账号。
@@ -18,6 +19,7 @@ type bossResumeVisibilityBrowser struct {
 	*bossAttachmentPathBrowser
 	target, after, viewport contract.ElementView
 	scrollRequests          []contract.ScrollRequest
+	wheelLimit              int
 	onWheel                 func()
 	findErr, scrollErr      error
 	page                    string
@@ -37,10 +39,10 @@ func (b *bossResumeVisibilityBrowser) Find(_ context.Context, request contract.E
 	return contract.FindResult{View: view}, nil
 }
 
-// Scroll 记录唯一滚轮请求后才改变几何或会话，禁止测试隐藏第二次滚动。
+// Scroll 记录每次滚轮请求，再按场景更新几何，超出预设次数即报错。
 func (b *bossResumeVisibilityBrowser) Scroll(_ context.Context, request contract.ScrollRequest) (contract.ScrollResult, error) {
 	b.scrollRequests = append(b.scrollRequests, request)
-	if len(b.scrollRequests) > 1 {
+	if len(b.scrollRequests) > max(1, b.wheelLimit) {
 		return contract.ScrollResult{}, errors.New("不得补滚")
 	}
 	if b.scrollErr != nil {
@@ -229,5 +231,38 @@ func TestBossResumeClippedGeometryGuards(t *testing.T) {
 				t.Fatalf("几何边界错误：distance=%d err=%v", got, err)
 			}
 		})
+	}
+}
+
+// TestBossLongResumeNeedsMeasuredProgress 验证长聊天中的多轮正向位移、停滞和反向移动，只有同一来源进入可操作范围才放行。
+func TestBossLongResumeNeedsMeasuredProgress(t *testing.T) {
+	for _, mode := range []string{"closer", "stalled", "reverse", "limit"} {
+		b, cfg, sn := bossResumeVisibilityFixture(t)
+		b.target.Box.Y, b.after.Box.Y, b.wheelLimit = 1020, 900, 6
+		b.onWheel = func() {
+			switch mode {
+			case "closer":
+				b.after.Box.Y -= 120
+			case "reverse":
+				b.after.Box.Y += 70
+			case "limit":
+				b.after.Box.Y -= 10
+			}
+		}
+		pinned, err := pinBossResumeSource(context.Background(), b, cfg, sn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = prepareBossResumeSourceVisibility(context.Background(), b, pinned, sn, cfg.MessagesURL)
+		want := map[string]int{"closer": 4, "stalled": 2, "reverse": 2, "limit": 6}[mode]
+		if (err == nil) != (mode == "closer") || len(b.scrollRequests) != want || b.clicks != 0 {
+			t.Fatal(mode, len(b.scrollRequests), err)
+		}
+		if err != nil {
+			proof := failurediag.AttachmentEvidence(err)
+			if proof == nil || proof.Attempt != int64(want) || !strings.Contains(failurediag.Summary(failurediag.Details(proof.Restore(err))), "附件未进入") {
+				t.Fatal("丢失具体失败原因", proof)
+			}
+		}
 	}
 }

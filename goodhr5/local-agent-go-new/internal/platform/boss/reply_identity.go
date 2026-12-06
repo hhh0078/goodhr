@@ -174,6 +174,11 @@ func verifyBossIdentityFields(ctx context.Context, browser model.Browser, cfg mo
 	}
 	if _, configured := cfg.Selectors["message.current_thread_id"]; configured {
 		threadID, found, err := common.ReadOptional(ctx, browser, cfg, "message.current_thread_id")
+		// 发送时列表可能在定位与读取 key 之间卸载活动行。仅回执允许重新读一次，仍按原编号核验。
+		var worker *contract.WorkerError
+		if receiptOnly && errors.As(err, &worker) && worker.Body.Code == "INTERNAL_ERROR" && ctx.Err() == nil {
+			threadID, found, err = common.ReadOptional(ctx, browser, cfg, "message.current_thread_id")
+		}
 		if err != nil {
 			return err
 		}
@@ -282,8 +287,8 @@ func openBossAutoReplyContact(ctx context.Context, browser model.Browser, cfg mo
 	request := contract.ElementFindAllRequest{Selector: row, MaxItems: 2, Fields: fields, ExpectedMissing: true}
 	rows, err := browser.FindAll(ctx, request)
 	if err == nil && len(rows) == 0 && !localKey && bossCandidateIDFromThread(item.PlatformThreadID) != "" {
-		// 恢复曾被打断的采集时，目标可能在虚拟列表下一屏。只按原始编号找，不点同名行。
-		rows, err = seekBossContact(ctx, browser, cfg, request, 1)
+		// 发送或接收附件后会话会移到顶部。先上翻，确实到顶仍未找到才向下加载旧会话。
+		rows, err = seekBossContact(ctx, browser, cfg, request, true)
 	}
 	if err != nil {
 		return snapshot, err

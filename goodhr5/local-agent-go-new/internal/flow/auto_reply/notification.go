@@ -49,6 +49,9 @@ func (f *Flow) queueHandoffNotification(ctx context.Context, prepared shared.Pre
 	})
 	if err != nil {
 		stage := "notify_manual_handoff"
+		if result.Queued {
+			stage = "handoff_notice_pending"
+		}
 		if result.Queued && reasonKey == "missing_recruitment_info" {
 			stage = "awaiting_hr_notice"
 		}
@@ -61,7 +64,7 @@ func (f *Flow) queueHandoffNotification(ctx context.Context, prepared shared.Pre
 		return fmt.Errorf("人工协助通知尚未送达，已保留待处理消息供重试")
 	}
 	if result.Warning != "" {
-		stage := "notify_manual_handoff"
+		stage := "handoff_notice_pending"
 		if reasonKey == "missing_recruitment_info" {
 			stage = "awaiting_hr_notice"
 		}

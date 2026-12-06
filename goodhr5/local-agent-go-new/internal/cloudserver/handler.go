@@ -392,6 +392,10 @@ func safeRunFailure(stage string) string {
 		return "岗位配置暂时读不到，请确认岗位已开启自动回复后重试。"
 	case "ai", "resume_ai", "structure_resume":
 		return "AI 处理未完成，请检查模型配置，再查看候选人的处理记录。"
+	case "sync_candidate_avatar":
+		return "头像暂时没保存，聊天和简历处理会继续。"
+	case "handoff_notice_pending":
+		return "人工接管提醒已排队，其他消息继续处理。"
 	case "awaiting_hr_notice":
 		return "待确认问题已记下，提醒还在排队；其他消息继续处理。"
 	case "message_goal_review", "phone_goal_review":

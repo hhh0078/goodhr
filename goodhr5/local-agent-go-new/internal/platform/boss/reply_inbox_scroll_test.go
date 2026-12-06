@@ -176,3 +176,63 @@ func TestBossFollowupNeedsRestoredNativeRow(t *testing.T) {
 		}
 	}
 }
+
+// reorderingBossBrowser 模拟活动行在定位与读取属性之间被虚拟列表回收，记录滚动方向。
+type reorderingBossBrowser struct {
+	*bossReplyTestBrowser
+	reads      int
+	directions []int
+}
+
+// Read 首次获取活动行属性返回真实设备上观察到的读取超时。
+func (b *reorderingBossBrowser) Read(ctx context.Context, req contract.ElementReadRequest) (contract.ReadResult, error) {
+	if req.Selector.Description == "thread" {
+		b.reads++
+		if b.reads == 1 {
+			return contract.ReadResult{}, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "INTERNAL_ERROR"}}
+		}
+	}
+	return b.bossReplyTestBrowser.Read(ctx, req)
+}
+
+// Scroll 仅记录方向，模拟到顶后另一个屏幕加载旧联系人。
+func (b *reorderingBossBrowser) Scroll(ctx context.Context, req contract.ScrollRequest) (contract.ScrollResult, error) {
+	b.directions = append(b.directions, req.Distance)
+	return b.bossReplyTestBrowser.Scroll(ctx, req)
+}
+
+// TestReceiptRemountRechecksOnlyRead 只有只读回执能复查，实际发送和不符的会话编号始终拒绝。
+func TestReceiptRemountRechecksOnlyRead(t *testing.T) {
+	for _, mode := range []string{"missing", "other", "write"} {
+		base, cfg, s := bossIdentityFixture()
+		b := &reorderingBossBrowser{bossReplyTestBrowser: base}
+		s.DeliveryPageURL, s.ExpectedSendMessageKey = cfg.MessagesURL, "anchor"
+		delete(b.values, "thread")
+		if mode == "other" {
+			b.values["thread"] = "9988-0"
+		}
+		ok, err := bossAutoReplyConversationMatches(context.Background(), b, cfg, s, mode != "write")
+		if (err == nil && ok) != (mode == "missing") || b.clicks != 0 || (b.reads == 1) != (mode == "write") {
+			t.Fatal(mode, b.reads, err)
+		}
+	}
+}
+
+// TestSeekReorderedContactFromTop 从当前位置先回查上方，确认到顶才反向，不点击列表。
+func TestSeekReorderedContactFromTop(t *testing.T) {
+	for _, turns := range []int{1, 3} {
+		base, cfg, _ := bossIdentityFixture()
+		b := &reorderingBossBrowser{bossReplyTestBrowser: base}
+		cfg.Selectors["message.drawer_scroll"] = bossReplySelector("drawer")
+		cfg.Selectors["message.contact_item"] = bossReplySelector("contacts")
+		b.onScroll = func(x *bossReplyTestBrowser) {
+			if x.scrolls == turns {
+				x.messages = []contract.FindAllItem{{Text: "目标"}}
+			}
+		}
+		rows, err := seekBossContact(context.Background(), b, cfg, contract.ElementFindAllRequest{Selector: bossReplySelector("specific"), MaxItems: 2}, true)
+		if err != nil || len(rows) != 1 || len(b.directions) != turns || b.directions[0] >= 0 || turns == 3 && b.directions[2] <= 0 || b.clicks != 0 {
+			t.Fatal(turns, b.directions, err)
+		}
+	}
+}
