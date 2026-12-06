@@ -223,6 +223,9 @@ func (f *Flow) processCheckpoint(ctx context.Context, prepared shared.PreparedTa
 		openConversation.scanNext = true
 	} else {
 		unread, err := scanner.ScanUnreadConversations(ctx, f.Browser, prepared.Platform)
+		if ctx.Err() != nil {
+			return 0, openConversation, ctx.Err()
+		}
 		if err != nil {
 			wrapped := fmt.Errorf("读取候选人会话列表失败：%w", err)
 			f.log(prepared.Request.TaskID, "scan_unread_conversations", "warning", time.Now(), wrapped)
@@ -279,6 +282,9 @@ func (f *Flow) processCheckpoint(ctx context.Context, prepared shared.PreparedTa
 	limit = min(max(limit, 1), defaultCheckpointLimit)
 	processed := 0
 	for _, conversation := range conversations {
+		if ctx.Err() != nil {
+			return processed, openConversation, ctx.Err()
+		}
 		if processed >= limit {
 			break
 		}

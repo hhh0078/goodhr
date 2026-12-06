@@ -269,7 +269,7 @@ func (r *AIResponder) Reply(ctx context.Context, input ReplyContext) (ReplyDecis
 		for _, call := range message.ToolCalls {
 			toolCount++
 			r.report(input, "loading", "tool", "AI 调用工具："+toolDisplayName(call.Function.Name), false)
-			resultJSON, toolErr := r.executeAuditedTool(ctx, input, run, state, call, toolCount)
+			resultJSON, toolErr := r.executeAuditedTool(ctx, input, run, state, call, toolCount, argumentRepairs)
 			if toolErr != nil {
 				var argumentErr *toolArgumentError
 				if !errors.As(toolErr, &argumentErr) {
@@ -300,7 +300,7 @@ func (r *AIResponder) Reply(ctx context.Context, input ReplyContext) (ReplyDecis
 }
 
 // executeAuditedTool 先保存工具开始记录，再执行并保存强类型结果或错误。
-func (r *AIResponder) executeAuditedTool(ctx context.Context, input ReplyContext, run cloud.AutoReplyAIRun, state *toolExecutionState, call ai.ToolCall, sequence int) (json.RawMessage, error) {
+func (r *AIResponder) executeAuditedTool(ctx context.Context, input ReplyContext, run cloud.AutoReplyAIRun, state *toolExecutionState, call ai.ToolCall, sequence, argumentRepairs int) (json.RawMessage, error) {
 	now := time.Now().UTC()
 	arguments := validAuditArguments(call.Function.Arguments)
 	toolName := firstNonEmpty(call.Function.Name, "unknown")
@@ -339,11 +339,16 @@ func (r *AIResponder) executeAuditedTool(ctx context.Context, input ReplyContext
 		return nil, fmt.Errorf("保存 AI 工具完成记录失败：%w", err)
 	}
 	if executeErr != nil {
+		phase, label := "error", "AI 工具失败："
+		if finished.ErrorCode == "INVALID_TOOL_ARGUMENTS" && argumentRepairs < maxAutoReplyArgumentRepairs {
+			phase = "loading"
+			label = fmt.Sprintf("AI 正在修正参数（%d/%d）：", argumentRepairs+1, maxAutoReplyArgumentRepairs)
+		}
 		elapsed := completedAt.Sub(now).Milliseconds()
 		shared.ReportAnalysis(r.Logger, input.TaskID, shared.AnalysisStatus{
-			Kind: "auto_reply", PositionID: input.Position.Position.ID, CandidateName: input.PageSnapshot.CandidateName, Phase: "error", Stage: "tool",
+			Kind: "auto_reply", PositionID: input.Position.Position.ID, CandidateName: input.PageSnapshot.CandidateName, Phase: phase, Stage: "tool",
 			DurationMS: &elapsed, FailureDiagnostics: failurediag.Details(executeErr), UpdatedAt: completedAt.Format(time.RFC3339Nano),
-			Reason: "AI 工具失败：" + toolDisplayName(toolName) + "，" + truncateRunText(finished.ErrorMessage, 120),
+			Reason: label + toolDisplayName(toolName) + "，" + truncateRunText(finished.ErrorMessage, 120),
 		})
 	} else {
 		r.report(input, "loading", "tool", "AI 工具完成："+toolDisplayName(toolName)+"，结果 "+truncateRunText(string(result), 160), false)
