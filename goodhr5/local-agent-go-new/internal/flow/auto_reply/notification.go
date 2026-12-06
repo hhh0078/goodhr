@@ -14,6 +14,26 @@ import (
 
 // notifyUnresolved 发送幂等人工接管通知，补充类提醒携带已登记的待确认问题编号。
 func (f *Flow) notifyUnresolved(ctx context.Context, prepared shared.PreparedTask, position cloud.AutoReplyPositionSnapshot, conversation cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, reason string, reasonKey string, basedOnMessageKey string, questionIDs ...string) error {
+	// 未匹配岗位没有合法的岗位收件人，保留工作台人工接管记录，不向岗位邮件队列提交空编号。
+	if reasonKey != "position_unresolved" || strings.TrimSpace(position.Position.ID) != "" {
+		if err := f.queueHandoffNotification(ctx, prepared, position, conversation, snapshot, reason, reasonKey, basedOnMessageKey, questionIDs...); err != nil {
+			return err
+		}
+	}
+	stage := "manual"
+	if reasonKey == "missing_recruitment_info" {
+		stage = "waiting_hr"
+	}
+	shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{
+		PositionID: position.Position.ID, Kind: "auto_reply", Phase: "result", Stage: stage, Terminal: true,
+		CandidateName: snapshot.CandidateName, Accepted: boolPointer(false), Reason: reason,
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	return nil
+}
+
+// queueHandoffNotification 为已有归属的岗位登记一次通知，未送达时保留重试信息。
+func (f *Flow) queueHandoffNotification(ctx context.Context, prepared shared.PreparedTask, position cloud.AutoReplyPositionSnapshot, conversation cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, reason string, reasonKey string, basedOnMessageKey string, questionIDs ...string) error {
 	latestMessage := ""
 	for index := len(snapshot.Messages) - 1; index >= 0; index-- {
 		if strings.EqualFold(strings.TrimSpace(snapshot.Messages[index].Direction), "candidate") {
@@ -47,14 +67,5 @@ func (f *Flow) notifyUnresolved(ctx context.Context, prepared shared.PreparedTas
 		}
 		f.log(prepared.Request.TaskID, stage, "warning", time.Now(), fmt.Errorf("%s", result.Warning))
 	}
-	stage := "manual"
-	if reasonKey == "missing_recruitment_info" {
-		stage = "waiting_hr"
-	}
-	shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{
-		PositionID: position.Position.ID, Kind: "auto_reply", Phase: "result", Stage: stage, Terminal: true,
-		CandidateName: snapshot.CandidateName, Accepted: boolPointer(false), Reason: reason,
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-	})
 	return nil
 }

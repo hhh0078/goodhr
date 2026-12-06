@@ -30,6 +30,7 @@ func cleanBossAutoReplyPosition(value string) string {
 
 // InitializeAutoReplyPage 清理 Boss 遗留弹层。
 func (r *Runtime) InitializeAutoReplyPage(ctx context.Context, browser model.Browser, cfg model.Config, target *model.AutoReplyConversationSnapshot) error {
+	r.receipt = bossReadback{}
 	r.contactRows = nil
 	r.inboxScan = inboxScan{}
 	return initializeBossAutoReplyPage(ctx, browser, cfg, target)
@@ -45,6 +46,7 @@ func (r *Runtime) ScanUnreadConversations(ctx context.Context, browser model.Bro
 
 // OpenAutoReplyConversation 打开 Boss 会话并读取身份、岗位和差量历史。
 func (r *Runtime) OpenAutoReplyConversation(ctx context.Context, browser model.Browser, cfg model.Config, conversation model.Conversation, knownMessageKeys []string, maxHistory int) (model.AutoReplyConversationSnapshot, error) {
+	r.receipt = bossReadback{}
 	snapshot, err := openBossAutoReplyContact(ctx, browser, cfg, conversation)
 	if err != nil {
 		return snapshot, err
@@ -127,6 +129,9 @@ func (r *Runtime) RequestAutoReplyResume(ctx context.Context, browser model.Brow
 
 // RequestAutoReplyCandidateInfo 只在平台已核实双向沟通与原生入口状态后执行一类资料索要。
 func (r *Runtime) RequestAutoReplyCandidateInfo(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot, request model.CandidateInfoRequest) (model.AutoReplyInfoRequestResult, error) {
+	if err := r.restoreFollowupRow(ctx, browser, cfg, snapshot); err != nil {
+		return model.AutoReplyInfoRequestResult{}, err
+	}
 	return requestBossAutoReplyCandidateInfo(ctx, browser, cfg, snapshot, request)
 }
 
@@ -137,11 +142,18 @@ func (r *Runtime) CollectAutoReplyResume(ctx context.Context, browser model.Brow
 
 // SendAutoReplyMessage 核对 Boss 候选人和岗位后发送消息。
 func (r *Runtime) SendAutoReplyMessage(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot, message string) error {
+	if err := r.restoreFollowupRow(ctx, browser, cfg, snapshot); err != nil {
+		return err
+	}
+	r.receipt = bossReadback{}
 	return sendBossAutoReplyMessage(ctx, browser, cfg, snapshot, message)
 }
 
 // ReadLatestAutoReplyMessage 返回 Boss 当前聊天框最新双方消息。
 func (r *Runtime) ReadLatestAutoReplyMessage(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) (model.ConversationMessage, error) {
+	if bound, ok := r.readbackSnapshot(snapshot); ok {
+		return r.readAfterReceipt(ctx, browser, cfg, bound)
+	}
 	if err := ensureBossAutoReplyConversation(ctx, browser, cfg, snapshot); err != nil {
 		return model.ConversationMessage{}, err
 	}
@@ -154,6 +166,10 @@ func (r *Runtime) ReadOpenAutoReplyLatestMessage(ctx context.Context, browser mo
 	name, found, readErr := common.ReadOptional(ctx, browser, cfg, "message.current_name")
 	if readErr != nil || !found || strings.TrimSpace(name) != strings.TrimSpace(snapshot.CandidateName) {
 		return model.ConversationMessage{}, false, readErr
+	}
+	if bound, ok := r.readbackSnapshot(snapshot); ok {
+		latest, err := r.readAfterReceipt(ctx, browser, cfg, bound)
+		return latest, err == nil, err
 	}
 	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot, false)
 	if err != nil || !matched {

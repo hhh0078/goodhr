@@ -245,8 +245,17 @@ func (c *Client) processAutoReplyOutbox(ctx context.Context, credentials AgentCr
 		if err != nil || !exists {
 			return err
 		}
-		if item.Status == "completed" || item.NextAttemptAt.After(now) || item.LeaseUntil.After(now) {
+		if item.Status == "completed" || item.Status == "skipped" || item.NextAttemptAt.After(now) || item.LeaseUntil.After(now) {
 			return nil
+		}
+		// 旧版曾为未匹配的岗位提交空编号，继续重试也没有收件岗位。保留原记录，不冒充已发邮件。
+		if item.Kind == "notice" {
+			var notice AutoReplyNotification
+			if json.Unmarshal(item.Payload, &notice) == nil && notice.PositionID == "" && notice.ReasonKey == "position_unresolved" && len(notice.QuestionIDs) == 0 {
+				item.Status = "skipped"
+				item.LastError = "未匹配到已开启的岗位，已转人工，未发送岗位邮件"
+				return tx.Put("outbox", id, item)
+			}
 		}
 		item.Status = "running"
 		item.LeaseUntil = now.Add(3 * time.Minute)

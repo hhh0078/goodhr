@@ -279,7 +279,12 @@ func openBossAutoReplyContact(ctx context.Context, browser model.Browser, cfg mo
 			fields[key] = field
 		}
 	}
-	rows, err := browser.FindAll(ctx, contract.ElementFindAllRequest{Selector: row, MaxItems: 2, Fields: fields, ExpectedMissing: true})
+	request := contract.ElementFindAllRequest{Selector: row, MaxItems: 2, Fields: fields, ExpectedMissing: true}
+	rows, err := browser.FindAll(ctx, request)
+	if err == nil && len(rows) == 0 && !localKey && bossCandidateIDFromThread(item.PlatformThreadID) != "" {
+		// 恢复曾被打断的采集时，目标可能在虚拟列表下一屏。只按原始编号找，不点同名行。
+		rows, err = seekBossContact(ctx, browser, cfg, request, 1)
+	}
 	if err != nil {
 		return snapshot, err
 	}
