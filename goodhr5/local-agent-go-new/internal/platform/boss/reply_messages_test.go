@@ -19,6 +19,7 @@ type bossReplyTestBrowser struct {
 	requests           []contract.ElementFindAllRequest
 	values             map[string]string
 	scrolls, clicks    int
+	wheelAnchor        string
 	onScroll           func(*bossReplyTestBrowser)
 }
 
@@ -45,8 +46,11 @@ func (b *bossReplyTestBrowser) FindAll(_ context.Context, request contract.Eleme
 }
 
 // Scroll 回传明确的顶部位置证据，可在测试中模拟历史延后追加。
-func (b *bossReplyTestBrowser) Scroll(_ context.Context, _ contract.ScrollRequest) (contract.ScrollResult, error) {
+func (b *bossReplyTestBrowser) Scroll(_ context.Context, request contract.ScrollRequest) (contract.ScrollResult, error) {
 	b.scrolls++
+	if request.WheelAnchor != nil {
+		b.wheelAnchor = request.WheelAnchor.Description
+	}
 	if b.onScroll != nil {
 		b.onScroll(b)
 	}
@@ -176,5 +180,19 @@ func TestBossDeletedContentCannotBecomeNewResume(t *testing.T) {
 	_ = json.Unmarshal(messages[1].CardContent, &card)
 	if err != nil || !stop || !history.HistoryComplete || history.ResumeCardAvailable || len(history.Messages) != 2 || card.InfoType != "resume" || card.InfoStatus != "requested" || messages[1].Direction != "system" {
 		t.Fatalf("旧简历复活或系统回执被当候选人来信：%+v %+v %v", history, card, err)
+	}
+}
+
+// TestBossHistoryWheelUsesClippedViewport 长聊天首条在窗口外时，滚轮必须落在固定视口；旧配置仍支持原锚点。
+func TestBossHistoryWheelUsesClippedViewport(t *testing.T) {
+	for _, want := range []string{"viewport", "history"} {
+		b, cfg := bossMessagesFixture([]contract.FindAllItem{bossTestMessage("01:00", "item-friend", "一条问题")})
+		if want == "viewport" {
+			cfg.Selectors["message.history_viewport"] = bossReplySelector(want)
+		}
+		history, err := readBossHistoryWindow(context.Background(), b, cfg, nil, 5000, nil)
+		if err != nil || !history.HistoryComplete || b.scrolls != 2 || b.wheelAnchor != want {
+			t.Fatalf("历史锚点或到顶证据错误: %s %d %v", b.wheelAnchor, b.scrolls, err)
+		}
 	}
 }

@@ -84,7 +84,7 @@ func (f *Flow) syncCandidateAvatar(ctx context.Context, prepared shared.Prepared
 	if captureErr != nil {
 		imageData, err = downloadSafeCandidateAvatar(ctx, snapshot.AvatarURL)
 		if err != nil {
-			return fmt.Errorf("候选人头像截图失败：%v；安全下载也没成功：%w", captureErr, err)
+			return fmt.Errorf("候选人头像截图失败：%w；安全下载也没成功：%w", captureErr, err)
 		}
 		filePath = filepath.Join(temporaryDir, "avatar-download")
 		if err = os.WriteFile(filePath, imageData, 0o600); err != nil {
