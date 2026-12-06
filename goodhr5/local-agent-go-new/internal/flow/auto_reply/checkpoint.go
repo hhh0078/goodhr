@@ -237,7 +237,7 @@ func (f *Flow) processCheckpoint(ctx context.Context, prepared shared.PreparedTa
 		errorPolicy.ResetFor("scan")
 		if prepared.Platform.Behavior.AutoReplyAllContactInbox {
 			reviewStarted := time.Now()
-			unread, reviews, err = f.reviewAllContacts(ctx, prepared, unread)
+			unread, reviews, err = f.reviewAllContacts(ctx, prepared, unread, scanner)
 			if err != nil {
 				f.log(prepared.Request.TaskID, "review_contact_list", "failed", reviewStarted, err)
 				return 0, openConversation, err

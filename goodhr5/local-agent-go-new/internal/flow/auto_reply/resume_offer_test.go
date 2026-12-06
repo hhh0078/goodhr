@@ -258,7 +258,7 @@ func TestUnknownResumeOfferConvergesListAndCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := model.Conversation{Key: "thread", PlatformThreadID: "thread", PlatformCandidateID: "page-id", PlatformAccountID: p.Request.PlatformAccountID, Name: snapshot.CandidateName, CommunicationPosition: "工程师", Fields: map[string]string{"contact_list_signature": "baseline"}}
-	if _, _, err := f.reviewAllContacts(ctx, p, []model.Conversation{item}); err != nil {
+	if _, _, err := f.reviewAllContacts(ctx, p, []model.Conversation{item}, nil); err != nil {
 		t.Fatal(err)
 	}
 	item.Fields["contact_list_signature"] = "changed"

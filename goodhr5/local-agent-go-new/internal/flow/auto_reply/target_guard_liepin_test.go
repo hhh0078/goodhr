@@ -259,18 +259,18 @@ func TestAllContactEmptyObservationDoesNotStartHistoryBoundary(t *testing.T) {
 	ctx := context.Background()
 	flow, prepared := newReliabilityFlow(t, "")
 	prepared.Platform.ID = "liepin"
-	rows, _, err := flow.reviewAllContacts(ctx, prepared, nil)
+	rows, _, err := flow.reviewAllContacts(ctx, prepared, nil, nil)
 	if err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
 	row := model.Conversation{Key: "thread", PlatformThreadID: "thread", Name: "已存在的联系人", Summary: "旧内容", Fields: map[string]string{"contact_list_signature": "old"}}
-	rows, _, err = flow.reviewAllContacts(ctx, prepared, []model.Conversation{row})
+	rows, _, err = flow.reviewAllContacts(ctx, prepared, []model.Conversation{row}, nil)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("渲染后的第一份历史列表被误判成新进线", rows, err)
 	}
 	row.Fields["contact_list_signature"] = "changed"
 	row.Summary = "新来信"
-	rows, _, err = flow.reviewAllContacts(ctx, prepared, []model.Conversation{row})
+	rows, _, err = flow.reviewAllContacts(ctx, prepared, []model.Conversation{row}, nil)
 	if err != nil || len(rows) != 1 || rows[0].PlatformThreadID != "thread" {
 		t.Fatal("确认基线后无红点的新来信没有被发现", rows, err)
 	}
