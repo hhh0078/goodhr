@@ -54,6 +54,7 @@ type serverAIRequestOptions struct {
 	AnalysisGroupID string
 	Model           string
 	Observe         func(serverAIAttemptEvent)
+	ProfileTrace    *onlineProfileTrace
 }
 
 // aiWireResult 汇总一次模型响应中的内容、工具参数和真实用量，仅在本次请求内存中使用。
@@ -304,6 +305,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 		observeServerAIAttempt(option, event)
 		var completed time.Time
 		var raw []byte
+		var original []byte
 		var callErr error
 		timing := &aiTimedReader{}
 		finish := func(response *http.Response, reason, stop string, retry bool, backoff time.Duration) {
@@ -335,6 +337,9 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			snapshot := timing.timeline
 			timing.mu.Unlock()
 			event.Timeline = &snapshot
+			if option.ProfileTrace != nil {
+				option.ProfileTrace.record(event, payload, original, credentials...)
+			}
 			observeServerAIAttempt(option, event)
 		}
 		response, callErr := client.Do(timing.trace(cloned))
@@ -352,6 +357,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			timing.source = response.Body
 			raw, err = readAIResponse(timing, chat && strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream"))
 			response.Body.Close()
+			if option.ProfileTrace != nil {
+				original = raw
+				if err == nil && callErr == nil && status >= 200 && status < 300 && len(raw) <= maxAICompatibleBodyBytes {
+					raw = unwrapOnlineProfileJSON(raw)
+				}
+			}
 			response.Body = io.NopCloser(bytes.NewReader(raw))
 			if callErr == nil {
 				callErr = err
@@ -377,6 +388,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			}
 			if callErr == nil {
 				callErr = validateAIWire(raw, mode, chat)
+				if callErr == nil && option.ProfileTrace != nil {
+					result, _ := readAIWire(raw)
+					if !strings.HasPrefix(strings.TrimSpace(result.Content), "{") {
+						callErr = errors.New("model_json_invalid")
+					}
+				}
 				if callErr != nil {
 					reason = callErr.Error()
 				}

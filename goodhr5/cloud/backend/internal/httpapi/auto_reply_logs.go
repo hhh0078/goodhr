@@ -50,7 +50,21 @@ func (s *AutoReplyService) AutoReplyLogs(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	rows, err := s.store.db.QueryContext(r.Context(), `SELECT l.sequence,l.event_id,l.payload FROM auto_reply_logs l JOIN users u ON u.tenant_id=l.tenant_id AND u.id=l.user_id WHERE l.tenant_id=$1 AND u.email=$2 AND ($3::bigint=0 OR l.sequence<$3) ORDER BY l.sequence DESC LIMIT 51`, access.Tenant.ID, access.Session.Email, before)
+	rows, err := s.store.db.QueryContext(r.Context(), `WITH page AS (
+        SELECT l.sequence,l.event_id,l.payload,l.tenant_id,l.user_id FROM auto_reply_logs l
+        JOIN users u ON u.tenant_id=l.tenant_id AND u.id=l.user_id WHERE l.tenant_id=$1 AND u.email=$2
+        AND ($3::bigint=0 OR l.sequence<$3) ORDER BY l.sequence DESC LIMIT 51
+    )
+    SELECT p.sequence,p.event_id,p.payload,t.payload->'profile_trace'
+    FROM page p LEFT JOIN LATERAL (
+        SELECT l.payload FROM auto_reply_logs l
+        WHERE p.payload#>>'{ai_request_attempt,operation}'='AI 在线简历识别'
+        AND p.payload#>>'{ai_request_attempt,phase}'='end'
+        AND l.tenant_id=p.tenant_id AND l.user_id=p.user_id AND l.payload ? 'profile_trace'
+        AND l.payload->>'run_id'=p.payload->>'run_id'
+        AND l.payload#>>'{ai_request_attempt,client_request_id}'=p.payload#>>'{ai_request_attempt,client_request_id}'
+        ORDER BY l.sequence DESC LIMIT 1
+    ) t ON true ORDER BY p.sequence DESC`, access.Tenant.ID, access.Session.Email, before)
 	if err != nil {
 		writeAutoReplyStoreError(w, err, "运行日志暂时没读出来，可以重试")
 		return
@@ -61,8 +75,8 @@ func (s *AutoReplyService) AutoReplyLogs(w http.ResponseWriter, r *http.Request)
 	for rows.Next() {
 		var sequence int64
 		var id string
-		var raw json.RawMessage
-		if err = rows.Scan(&sequence, &id, &raw); err != nil {
+		var raw, trace []byte
+		if err = rows.Scan(&sequence, &id, &raw, &trace); err != nil {
 			break
 		}
 		if len(items) == 50 {
@@ -80,6 +94,21 @@ func (s *AutoReplyService) AutoReplyLogs(w http.ResponseWriter, r *http.Request)
 				if json.Unmarshal(value, &decoded) == nil {
 					item[key] = sanitizeDiagnosticValue(decoded)
 				}
+			}
+		}
+		if len(trace) > 0 {
+			var saved onlineProfileTrace
+			var attempt struct {
+				ServerAttempt int `json:"server_attempt"`
+			}
+			if json.Unmarshal(trace, &saved) == nil && json.Unmarshal(event["ai_request_attempt"], &attempt) == nil {
+				var exchanges []profileExchange
+				for _, exchange := range saved.Attempts {
+					if attempt.ServerAttempt == 0 || exchange.Attempt == attempt.ServerAttempt {
+						exchanges = append(exchanges, exchange)
+					}
+				}
+				item["profile_exchanges"] = exchanges
 			}
 		}
 		items = append(items, item)

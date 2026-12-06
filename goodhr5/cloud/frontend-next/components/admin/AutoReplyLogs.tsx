@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { cloudRequest, getToken } from "@/lib/admin-api";
 import styles from "./auto-reply-inbox.module.css";
 
-type ReplyLog = { id: string; cursor: number; title?: string; status?: string; description?: string; error_detail?: string; occurred_at?: string; duration_ms?: number; run_id?: string; position_id?: string; conversation_id?: string; failure_diagnostics?: unknown; ai_request_attempt?: unknown };
+type ProfileExchange = { attempt: number; http_status: number; request: unknown; response: string; detail?: string };
+type ReplyLog = { id: string; cursor: number; title?: string; status?: string; description?: string; error_detail?: string; occurred_at?: string; duration_ms?: number; run_id?: string; position_id?: string; conversation_id?: string; failure_diagnostics?: unknown; ai_request_attempt?: { error_detail?: string }; profile_exchanges?: ProfileExchange[] };
 const labels: Record<string, string> = { initialize_auto_reply_page: "准备消息页", process_conversation: "处理候选人会话", check_open_conversation: "检查当前聊天", check_open_after_scan: "核对聊天窗口", scan_unread_conversations: "检查会话列表", review_contact_list: "核对消息变化", load_positions: "读取接待岗位", server_run_stopped: "自动回复结束", ai_request_attempt: "AI 请求", sync: "同步聊天", ai: "AI 分析", reply: "准备回复", sent: "消息已回复", manual: "等待人工确认", waiting_hr: "等待补充", awaiting_hr_notice: "登记补充提醒", online_profile: "整理在线简历", resume_ai: "整理简历", resume_review: "复核沟通目标", send_messages: "拟定回复", request_info_resume: "索要简历", request_info_phone: "索要手机号", request_info_wechat: "索要微信" };
 const statuses: Record<string, string> = { start: "开始", loading: "处理中", started: "开始", success: "完成", result: "结果", sent: "已发送", completed: "完成", failed: "失败", error: "失败", warning: "提醒", skipped: "跳过", stopped: "停止" };
 
@@ -57,8 +58,15 @@ export default function AutoReplyLogs({ active, onClear, clearing, disabled }: {
           {item.error_detail && <div role="note" className={styles.logError}><strong>具体原因</strong><pre>{item.error_detail}</pre></div>}
           {item.description && <p>{item.description}</p>}
           <div className={styles.count}>阶段：{item.title || "未提供"} · 状态：{item.status || "未提供"}{item.run_id ? ` · 运行：${item.run_id}` : ""}</div>
-          {Boolean(item.failure_diagnostics || item.ai_request_attempt) && <pre>{JSON.stringify(item.failure_diagnostics || item.ai_request_attempt, null, 2)}</pre>}
-          {!item.error_detail && (item.status === "failed" || item.status === "warning") && <p>这条旧记录没有保存更细的错误。更新后的运行会记录具体原因。</p>}
+          {item.profile_exchanges?.map(exchange => <div key={exchange.attempt}>
+            <strong>第 {exchange.attempt} 次请求 · {exchange.http_status ? `HTTP ${exchange.http_status}` : "未收到响应"}</strong>
+            {exchange.detail && <p className={styles.logError}>{exchange.detail}</p>}
+            <details><summary>请求体（已脱敏）</summary><pre>{JSON.stringify(exchange.request, null, 2)}</pre></details>
+            <details><summary>模型返回（已脱敏）</summary><pre>{exchange.response}</pre></details>
+          </div>)}
+          {Boolean(item.failure_diagnostics) && <pre>{JSON.stringify(item.failure_diagnostics, null, 2)}</pre>}
+          {item.ai_request_attempt && <pre>{JSON.stringify(item.ai_request_attempt, null, 2)}</pre>}
+          {!item.error_detail && !item.ai_request_attempt?.error_detail && !item.profile_exchanges?.length && (item.status === "failed" || item.status === "warning") && <p>这条旧记录没有保存更细的错误。更新后的运行会记录具体原因。</p>}
         </div>
       </details>)}
     </div>

@@ -149,3 +149,33 @@ func TestConcurrentStartsPrepareOnceAndStopWaitCancels(t *testing.T) {
 		t.Fatalf("并发冷启动重复准备：preparations=%d starts=%d", preparations.Load(), starts.Load())
 	}
 }
+
+// TestResumeBrowserActions 检查停止打断滚动后只恢复已经排空的旧队列，不重复启动正常窗口。
+func TestResumeBrowserActions(t *testing.T) {
+	for _, fault := range []bool{false, true} {
+		var starts, probes atomic.Int32
+		worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/health":
+				n := probes.Add(1)
+				json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": map[string]any{"queue": map[string]bool{"blocked": fault, "recoverable": n > 1}}})
+			case "/api/v1/browser/status", "/api/v1/browser/start":
+				if r.URL.Path == "/api/v1/browser/start" {
+					starts.Add(1)
+					var body map[string]any
+					if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 0 {
+						t.Error("恢复时传入了导航或配置")
+					}
+				}
+				w.Write([]byte(`{"ok":true,"data":{"running":true,"reused":true,"current_url":"https://example.test/chat"}}`))
+			default:
+				t.Errorf("意外调用 %s", r.URL.Path)
+			}
+		}))
+		err := New(worker.URL).ResumeBrowserActions(context.Background())
+		worker.Close()
+		if err != nil || fault && (starts.Load() != 1 || probes.Load() != 2) || !fault && starts.Load() != 0 {
+			t.Fatal(fault, err, starts.Load(), probes.Load())
+		}
+	}
+}

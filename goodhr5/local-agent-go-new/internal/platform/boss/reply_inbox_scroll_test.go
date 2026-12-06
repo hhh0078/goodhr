@@ -87,3 +87,24 @@ func TestBossReceiptOnlyAllowsUnmountedMatchingActiveRow(t *testing.T) {
 		})
 	}
 }
+
+// TestBossInboxReusesVisibleEntry 非推荐路径存在同源消息角标时复用原标签，其他站点的相似入口不能通过核验。
+func TestBossInboxReusesVisibleEntry(t *testing.T) {
+	r, base, cfg := bossContactFixture(1)
+	cfg.MessagesURL = "https://example.test/chat"
+	cfg.Selectors["message.entry_unread_count"] = bossReplySelector("badge")
+	base.messages = []contract.FindAllItem{{Text: "3"}}
+	b := &restoredInboxBrowser{bossReplyTestBrowser: base, pages: []contract.PageInfo{{PageID: "current", Current: true, URL: "https://example.test/search"}}}
+	ctx := context.Background()
+	if err := r.OpenMessagesPage(ctx, b, cfg); err != nil {
+		t.Fatal(err)
+	}
+	page, err := bossInboxPageURL(ctx, b, cfg, true)
+	if err != nil || page != "https://example.test/search" || b.selected != 0 || len(b.pages) != 1 {
+		t.Fatal(page, err)
+	}
+	b.pages[0].URL = "https://other.example.test/search"
+	if _, err = bossInboxPageURL(ctx, b, cfg, false); err == nil {
+		t.Fatal("误接收别站入口")
+	}
+}

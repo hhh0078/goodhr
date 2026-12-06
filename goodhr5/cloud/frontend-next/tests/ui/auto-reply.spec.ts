@@ -751,7 +751,7 @@ test("本地程序重启时，重新绑定和运行组件检查通过前不能�
 for (const width of [1366, 390]) test(`紧凑自动回复工作台与独立补充弹框 ${width}`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   const { base } = await inboxFixture(page);
-  await page.route("**/api/auto-reply/logs?*", route => route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { items: [{ id: "synthetic-fault", cursor: 1, occurred_at: "2026-11-27T04:52:13Z", title: "process_conversation", status: "failed", description: "候选人会话暂时没读完整", error_detail: "BOSS当前会话的资料按钮编号不一致，暂不操作", run_id: "synthetic-run", duration_ms: 1300 }], next_cursor: "", retention_limit: 1000 } }));
+  await page.route("**/api/auto-reply/logs?*", route => route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { items: [{ id: "synthetic-fault", cursor: 1, occurred_at: "2026-11-27T04:52:13Z", title: "process_conversation", status: "failed", description: "候选人会话暂时没读完整", error_detail: "BOSS当前会话的资料按钮编号不一致，暂不操作", run_id: "synthetic-run", duration_ms: 1300, profile_exchanges: [{ attempt: 1, http_status: 200, request: { model: "test-vision", stream: false }, response: '```json\n{"raw_text":"[已隐藏]"}\n```' }] }], next_cursor: "", retention_limit: 1000 } }));
   await page.goto("/admin/positions");
   const workspace = await openReplyWorkspace(page);
   const supplements = page.getByRole("dialog", { name: "待补充消息", exact: true });
@@ -760,7 +760,11 @@ for (const width of [1366, 390]) test(`紧凑自动回复工作台与独立补�
   await expect(supplements).toBeHidden();
   const logs = workspace.getByTestId("auto-reply-logs");
   await expect(logs.getByText("处理候选人会话 · 候选人会话暂时没读完整", { exact: true })).toBeVisible();
-  await logs.locator("summary").click();
+  await logs.locator("details > summary").first().click();
+  await logs.getByText("请求体（已脱敏）", { exact: true }).click();
+  await expect(logs.getByText(/test-vision/)).toBeVisible();
+  await logs.getByText("模型返回（已脱敏）", { exact: true }).click();
+  await expect(logs.getByText(/raw_text/)).toBeVisible();
   await expect(logs.getByText("BOSS当前会话的资料按钮编号不一致，暂不操作", { exact: true })).toBeVisible();
   await workspace.getByRole("button", { name: "待补充消息", exact: true }).click();
   await expect(supplements).toBeVisible();

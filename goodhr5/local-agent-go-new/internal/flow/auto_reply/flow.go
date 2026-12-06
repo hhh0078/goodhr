@@ -228,9 +228,16 @@ func (f *Flow) RunServer(ctx context.Context, prepared shared.PreparedTask, runt
 	if err != nil {
 		return stats, err
 	}
+	started := time.Now()
+	f.log(prepared.Request.TaskID, "initialize_auto_reply_page", "start", started, nil)
 	if err = adapter.InitializeAutoReplyPage(ctx, nil, prepared.Platform, nil); err != nil {
-		return stats, scopedFailure(err, prepared.Request.PositionID, "")
+		err = scopedFailure(err, prepared.Request.PositionID, "")
+		if ctx.Err() == nil {
+			f.log(prepared.Request.TaskID, "initialize_auto_reply_page", "failed", started, err)
+		}
+		return stats, err
 	}
+	f.log(prepared.Request.TaskID, "initialize_auto_reply_page", "success", started, nil)
 	f.serverAnswers = map[string][]cloud.AutoReplyAnswer{}
 	err = f.runLoop(ctx, prepared, runtime, adapter, &stats)
 	return stats, err

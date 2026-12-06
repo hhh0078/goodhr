@@ -370,10 +370,17 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.UpstreamAPIKey))
 	obs, req := observeAIProxy(w, r, req, s.httpClient.Timeout)
 	attemptDetails := newAIAttemptDetailsWriter(w, r)
+	var profileTrace *onlineProfileTrace
+	if r.Header.Get("X-GoodHR-Online-Profile") == "1" && aiOutputMode(body) == "json" {
+		profileTrace = &onlineProfileTrace{}
+		if store, ok := s.wallet.(*PostgresAIWalletStore); ok {
+			defer profileTrace.save(store.db, email, safeAITraceID(r.Header.Get(aiClientRequestIDHeader)))
+		}
+	}
 	var retryCost int64
 	retryUnknown := false
 	resp, err := doServerAIRequest(s.httpClient, req, serverAIRequestOptions{
-		Fallback: cfg.Fallback, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
+		ProfileTrace: profileTrace, Fallback: cfg.Fallback, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
 		Before: func(attempt int) error {
 			balance, balanceErr := balanceForFunding(s.wallet, email, funding)
 			if balanceErr != nil {

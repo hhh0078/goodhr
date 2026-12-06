@@ -33,6 +33,17 @@ func (r *Runtime) InitializeGreetingPage(ctx context.Context, browser model.Brow
 
 // OpenMessagesPage 打开 Boss 消息页面。
 func (r *Runtime) OpenMessagesPage(ctx context.Context, browser model.Browser, cfg model.Config) error {
+	if _, configured := cfg.Selectors["message.entry_unread_count"]; configured {
+		pages, err := browser.ListPages(ctx)
+		if err != nil {
+			return err
+		}
+		if page, currentErr := common.UniqueCurrentPageURLFromList(pages); currentErr == nil {
+			if visible, probeErr := bossHasInboxEntry(ctx, browser, cfg, page); visible || probeErr != nil {
+				return probeErr
+			}
+		}
+	}
 	return common.OpenVerifiedPage(ctx, browser, r.PlatformID(), cfg.MessagesURL, "消息页", cfg.MessagesURLs...)
 }
 
