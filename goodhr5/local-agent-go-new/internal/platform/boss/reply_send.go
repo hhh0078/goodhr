@@ -52,14 +52,7 @@ func (r *Runtime) ReadAutoReplyReceiptWindow(ctx context.Context, browser model.
 	if snapshot.DeliveryPageURL == "" || snapshot.ExpectedSendMessageKey == "" {
 		return nil, false, fmt.Errorf("回读 BOSS 回复需要原页面和触发来信")
 	}
-	verify := func() error {
-		matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, snapshot, true)
-		if err == nil && !matched {
-			return model.ErrAutoReplyConversationNotOpen
-		}
-		return err
-	}
-	if err := verify(); err != nil {
+	if err := verifyBossReadback(ctx, browser, cfg, snapshot); err != nil {
 		return nil, false, err
 	}
 	// 平台没有公开消息编号；复用历史读取来核准组内重复次序，不能只返回最新一个时间组。
@@ -67,8 +60,54 @@ func (r *Runtime) ReadAutoReplyReceiptWindow(ctx context.Context, browser model.
 	if err != nil {
 		return nil, false, err
 	}
-	if err = verify(); err != nil {
+	if err = verifyBossReadback(ctx, browser, cfg, snapshot); err != nil {
 		return nil, false, err
 	}
 	return history.Messages, history.HistoryComplete, nil
+}
+
+// RememberAutoReplyReceipt 仅在执行器确认来信之后出现对应己方气泡时，保存当前只读复查范围。
+func (r *Runtime) RememberAutoReplyReceipt(snapshot model.AutoReplyConversationSnapshot) {
+	r.receipt = bossReadback{thread: snapshot.PlatformThreadID, account: snapshot.PlatformAccountID, page: snapshot.DeliveryPageURL, anchor: snapshot.ExpectedSendMessageKey, position: snapshot.CommunicationPosition}
+}
+
+// bossReadback 仅保存通过双重核验的回读范围，不缓存消息正文或候选人姓名。
+type bossReadback struct {
+	thread, account, page, anchor, position string
+}
+
+// readbackSnapshot 只为原会话补回设备侧的页面和来信锚点。新会话或其他页面不能借用回执。
+func (r *Runtime) readbackSnapshot(s model.AutoReplyConversationSnapshot) (model.AutoReplyConversationSnapshot, bool) {
+	b := r.receipt
+	if b.page == "" || b.anchor == "" || b.position == "" || b.account != s.PlatformAccountID ||
+		b.thread != s.PlatformThreadID || b.position != s.CommunicationPosition || bossCandidateIDFromThread(b.thread) != s.PlatformCandidateID ||
+		(s.DeliveryPageURL != "" && s.DeliveryPageURL != b.page) {
+		return s, false
+	}
+	s.DeliveryPageURL, s.ExpectedSendMessageKey = b.page, b.anchor
+	return s, true
+}
+
+// verifyBossReadback 允许虚拟列表卸载当前行，但必须在原页核对姓名、三个原生编号和沟通岗位。
+func verifyBossReadback(ctx context.Context, browser model.Browser, cfg model.Config, s model.AutoReplyConversationSnapshot) error {
+	matched, err := bossAutoReplyConversationMatches(ctx, browser, cfg, s, true)
+	if err == nil && !matched {
+		return model.ErrAutoReplyConversationNotOpen
+	}
+	return err
+}
+
+// readAfterReceipt 发送后确认有无插话，前后核实同一聊天，期间不点击或重新打开联系人。
+func (r *Runtime) readAfterReceipt(ctx context.Context, browser model.Browser, cfg model.Config, s model.AutoReplyConversationSnapshot) (model.ConversationMessage, error) {
+	if err := verifyBossReadback(ctx, browser, cfg, s); err != nil {
+		return model.ConversationMessage{}, err
+	}
+	latest, err := readBossLatestAutoReplyMessage(ctx, browser, cfg)
+	if err != nil {
+		return model.ConversationMessage{}, err
+	}
+	if err = verifyBossReadback(ctx, browser, cfg, s); err != nil {
+		return model.ConversationMessage{}, err
+	}
+	return latest, nil
 }

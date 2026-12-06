@@ -123,3 +123,83 @@ func (r *Runtime) scanBossInbox(ctx context.Context, browser model.Browser, cfg 
 		}
 	}
 }
+
+// seekBossContact 用真实滚轮找回已卸载的原生行。到边界时只反向一次，不点击、不靠行号猜人。
+func seekBossContact(ctx context.Context, browser model.Browser, cfg model.Config, request contract.ElementFindAllRequest, direction int) ([]contract.FindAllItem, error) {
+	anchor, err := common.RequiredSelector(cfg, "message.drawer_scroll")
+	if err != nil {
+		return nil, err
+	}
+	first, err := common.IndexedSelector(cfg, "message.contact_item", 0)
+	if err != nil {
+		return nil, err
+	}
+	// 虚拟列表翻页后行坐标可能不变，同时比对首行编号，避免把替换内容误认为到顶。
+	head := contract.ElementFindAllRequest{Selector: first, MaxItems: 1, ExpectedMissing: true}
+	if field, ok := cfg.ConversationFields["thread_id"]; ok {
+		head.Fields = map[string]contract.SelectorSpec{"id": field}
+	}
+	previous, err := browser.FindAll(ctx, head)
+	if err != nil {
+		return nil, err
+	}
+	stationary := 0
+	for turn := 0; turn < 20; turn++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		moved, err := browser.Scroll(ctx, contract.ScrollRequest{WheelAnchor: &anchor, ProgressTarget: &first, Distance: direction * 1200, MaxAttempts: 1, WaitMS: 420})
+		if err != nil {
+			return nil, err
+		}
+		rows, err := browser.FindAll(ctx, request)
+		if err != nil || len(rows) > 0 {
+			return rows, err
+		}
+		next, err := browser.FindAll(ctx, head)
+		if err != nil {
+			return nil, err
+		}
+		changed := !slices.EqualFunc(previous, next, func(a, b contract.FindAllItem) bool { return a.Fields["id"] == b.Fields["id"] && a.Text == b.Text })
+		previous = next
+		if changed || moved.ProgressTargetMoved == nil || *moved.ProgressTargetMoved {
+			stationary = 0
+			continue
+		}
+		stationary++
+		if stationary == 2 {
+			if direction < 0 {
+				break
+			}
+			direction, stationary = -1, 0
+		}
+	}
+	return nil, nil
+}
+
+// restoreFollowupRow 只有已送达后确需继续操作，才向顶部寻找活动行，发送前仍必须通过原有完整核验。
+func (r *Runtime) restoreFollowupRow(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) error {
+	bound, ok := r.readbackSnapshot(snapshot)
+	if !ok {
+		return nil
+	}
+	if err := verifyBossReadback(ctx, browser, cfg, bound); err != nil {
+		return err
+	}
+	active, err := common.RequiredSelector(cfg, "message.current_thread_id")
+	if err != nil {
+		return err
+	}
+	request := contract.ElementFindAllRequest{Selector: active, MaxItems: 2, ExpectedMissing: true}
+	rows, err := browser.FindAll(ctx, request)
+	if err == nil && len(rows) == 0 {
+		rows, err = seekBossContact(ctx, browser, cfg, request, -1)
+	}
+	if err != nil {
+		return err
+	}
+	if len(rows) != 1 {
+		return fmt.Errorf("BOSS 回复已送达，但未找回唯一活动会话，本次没有继续操作")
+	}
+	return verifyBossOpenAction(ctx, browser, cfg, snapshot, bound.DeliveryPageURL)
+}

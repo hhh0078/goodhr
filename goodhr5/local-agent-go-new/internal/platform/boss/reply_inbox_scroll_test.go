@@ -108,3 +108,71 @@ func TestBossInboxReusesVisibleEntry(t *testing.T) {
 		t.Fatal("误接收别站入口")
 	}
 }
+
+// TestBossLatestAfterReorderOnlyReadsBoundChat 验证发送回执后活动行卸载仍能读插话，不能借该回执写消息、错岗或跨账号。
+func TestBossLatestAfterReorderOnlyReadsBoundChat(t *testing.T) {
+	b, cfg, sn := bossIdentityFixture()
+	b.messages = []contract.FindAllItem{bossTestMessage("昨天 20:01", "item-friend", "之前"), bossTestMessage("00:10", "item-myself", "已答复")}
+	sn.PlatformAccountID = "account"
+	ctx := context.Background()
+	r := NewRuntime()
+	delete(b.values, "thread")
+	if _, err := r.ReadLatestAutoReplyMessage(ctx, b, cfg, sn); err == nil {
+		t.Fatal("无回执也放行")
+	}
+	proof := sn
+	proof.ExpectedSendMessageKey, proof.DeliveryPageURL = "anchor", cfg.MessagesURL
+	r.RememberAutoReplyReceipt(proof)
+	latest, err := r.ReadLatestAutoReplyMessage(ctx, b, cfg, sn)
+	if err != nil || latest.Direction != "self" {
+		t.Fatal("发送后误报换人", err)
+	}
+	b.messages = append(b.messages, bossTestMessage("00:11", "item-friend", "还有一个问题"))
+	latest, opened, err := r.ReadOpenAutoReplyLatestMessage(ctx, b, cfg, sn)
+	if err != nil || !opened || latest.Direction != "candidate" {
+		t.Fatal("没有读到插话", err)
+	}
+	if err := verifyBossOpenAction(ctx, b, cfg, sn, cfg.MessagesURL); err == nil {
+		t.Fatal("回执绕过发送核验")
+	}
+	for field, wrong := range map[string]string{"thread": "9999-0", "candidate": "get_resume_8888", "name": "其他人", "position": "其他岗位"} {
+		old, ok := b.values[field]
+		b.values[field] = wrong
+		if _, err := r.ReadLatestAutoReplyMessage(ctx, b, cfg, sn); err == nil {
+			t.Fatal("复查漏核", field)
+		}
+		if ok {
+			b.values[field] = old
+		} else {
+			delete(b.values, field)
+		}
+	}
+	sn.PlatformAccountID = "other"
+	if _, err := r.ReadLatestAutoReplyMessage(ctx, b, cfg, sn); err == nil || b.clicks != 0 {
+		t.Fatal("跨账号回读或点击了联系人")
+	}
+}
+
+// TestBossFollowupNeedsRestoredNativeRow 验证第二次操作前必须通过滚轮找回原会话，错号或持续缺行时禁止继续。
+func TestBossFollowupNeedsRestoredNativeRow(t *testing.T) {
+	for _, id := range []string{"754299372-0", "8888-0", ""} {
+		b, cfg, s := bossIdentityFixture()
+		delete(b.values, "thread")
+		cfg.Selectors["message.drawer_scroll"] = bossReplySelector("drawer")
+		cfg.Selectors["message.contact_item"] = bossReplySelector("contacts")
+		r := NewRuntime()
+		proof := s
+		proof.ExpectedSendMessageKey, proof.DeliveryPageURL = "anchor", cfg.MessagesURL
+		r.RememberAutoReplyReceipt(proof)
+		b.onScroll = func(b *bossReplyTestBrowser) {
+			if id != "" {
+				b.values["thread"] = id
+				b.messages = []contract.FindAllItem{{Text: "当前行"}}
+			}
+		}
+		err := r.restoreFollowupRow(context.Background(), b, cfg, s)
+		if (err == nil) != (id == s.PlatformThreadID) || b.clicks != 0 || b.scrolls < 1 || b.scrolls > 2 {
+			t.Fatal("跟进恢复没有按真实编号核实", id, b.scrolls, err)
+		}
+	}
+}

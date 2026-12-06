@@ -608,3 +608,26 @@ func TestAllContactWitnessIgnoresOnlyTrailingSystem(t *testing.T) {
 		}
 	}
 }
+
+// TestUnmatchedOldNoticeKeepsRecordWithoutDelivery 旧版无岗位通知应留痕，不能重复投递或标成已经发信。
+func TestUnmatchedOldNoticeKeepsRecordWithoutDelivery(t *testing.T) {
+	c, cred, _ := entityTestClient(t)
+	ctx := context.Background()
+	n := AutoReplyNotification{ConversationID: "unbound", BasedOnMessageKey: "m", ReasonKey: "position_unresolved", Reason: "尚未匹配"}
+	id := autoReplyNoticeID(n)
+	if err := c.enqueueAutoReplyOutbox(ctx, cred, id, "notice", n); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.processAutoReplyOutbox(ctx, cred, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.autoReplyTransaction(ctx, cred, func(tx *storage.AutoReplyTx) error {
+		item, ok, err := getAutoReplyEntity[autoReplyOutboxItem](tx, "outbox", id)
+		if err != nil || !ok || item.Status != "skipped" || item.Attempts != 0 || item.LastError == "" {
+			return fmt.Errorf("无效岗位通知未留痕或仍在重试: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

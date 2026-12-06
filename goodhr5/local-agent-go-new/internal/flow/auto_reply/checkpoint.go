@@ -320,6 +320,9 @@ func (f *Flow) processCheckpoint(ctx context.Context, prepared shared.PreparedTa
 		f.log(prepared.Request.TaskID, "process_conversation", "start", startedAt, nil)
 		countBefore := stats.Processed
 		err := f.processConversation(ctx, prepared, replyRuntime, positions, conversation, &current.snapshot, stats)
+		if ctx.Err() != nil && err != nil {
+			return processed, openConversation, ctx.Err()
+		}
 		if hasReview && (err == nil || errors.Is(err, storage.ErrAutoReplyCandidateDeleted)) {
 			scope := ""
 			if target := prepared.Request.AutoReplyTarget; target != nil {

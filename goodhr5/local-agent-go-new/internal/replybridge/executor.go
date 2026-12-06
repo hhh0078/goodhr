@@ -242,7 +242,13 @@ func (e *Executor) sendWithReceipt(ctx context.Context, r model.AutoReplyRuntime
 	if err = r.SendAutoReplyMessage(ctx, e.Browser, e.Config, snapshot, request.Message); err != nil {
 		return model.ConversationMessage{}, err
 	}
-	return e.readSendReceipt(ctx, r, snapshot, request.Message)
+	latest, err := e.readSendReceipt(ctx, r, snapshot, request.Message)
+	if keeper, ok := r.(interface {
+		RememberAutoReplyReceipt(model.AutoReplyConversationSnapshot)
+	}); ok && err == nil {
+		keeper.RememberAutoReplyReceipt(snapshot)
+	}
+	return latest, err
 }
 
 // readSendReceipt 仅核对原来信之后的新己方气泡。平台如需跨时间组核对，可提供专用只读能力。
