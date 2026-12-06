@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -307,6 +308,132 @@ func TestBossAttachmentDerivedRule(t *testing.T) {
 	} {
 		if _, err := bossAttachmentDownloadSource(cfg, page, wrap(raw)); err == nil {
 			t.Fatalf("未知附件结构被接受：%q", raw)
+		}
+	}
+}
+
+// bossSendTailBrowser 模拟查看历史附件后尚未回到底部的聊天窗口。
+type bossSendTailBrowser struct {
+	*bossActionTestBrowser
+	visible bool
+	change  bool
+}
+
+// Scroll 只允许真实滚轮在聊天裁剪区向下定位末条，并可模拟滚动过程中会话切换。
+func (b *bossSendTailBrowser) Scroll(_ context.Context, req contract.ScrollRequest) (contract.ScrollResult, error) {
+	if req.WheelAnchor == nil || req.WheelAnchor.Description != "viewport" || req.ProgressTarget == nil || !req.StopWhenProgressVisible || req.Distance <= 0 {
+		return contract.ScrollResult{}, errors.New("未按聊天末条定位")
+	}
+	if b.change {
+		b.chat = false
+	}
+	return contract.ScrollResult{Attempts: 2, Scrolled: true, ProgressTargetVisible: &b.visible}, nil
+}
+
+// TestBossSendTailGuard 聊天末条被遮挡或会话改变时，不能输入、按回车或改点发送按钮。
+func TestBossSendTailGuard(t *testing.T) {
+	for _, mode := range []string{"visible", "blocked", "changed"} {
+		base, cfg, snapshot := bossActionFixture()
+		cfg.Selectors["message.item"] = bossReplySelector("messages")
+		cfg.Selectors["message.history_viewport"] = bossReplySelector("viewport")
+		base.rows = []contract.FindAllItem{{Text: "先前消息"}}
+		b := &bossSendTailBrowser{bossActionTestBrowser: base, visible: mode != "blocked", change: mode == "changed"}
+		err := prepareBossSendTail(context.Background(), b, cfg, snapshot, base.page)
+		if (err == nil) != (mode == "visible") || len(b.keys)+len(b.clicks) > 0 || b.draft != "" {
+			t.Fatal(mode, err)
+		}
+	}
+}
+
+// blankChatBrowser 仅允许关闭当前聊天，并要求核实面板消失。
+type blankChatBrowser struct{ *bossActionTestBrowser }
+
+// Click 检查恢复绝不会点击收起抽屉、联系人或发送。
+func (b *blankChatBrowser) Click(_ context.Context, req contract.ElementClickRequest) (contract.ClickResult, error) {
+	b.clicks = append(b.clicks, req.Selector.Description)
+	if req.Selector.Description != "close-chat" || req.Verify == nil || req.Verify.TargetHidden == nil || req.Verify.TargetHidden.Description != "chat" {
+		return contract.ClickResult{}, errors.New("关闭范围错误")
+	}
+	b.chat = false
+	return contract.ClickResult{Clicked: true}, nil
+}
+
+// TestCloseBossBlankChat 只在会话一致、没有草稿且没有消息时允许收起一次当前面板。
+func TestCloseBossBlankChat(t *testing.T) {
+	for _, mode := range []string{"blank", "loaded", "draft", "changed", "cancelled"} {
+		base, cfg, snapshot := bossActionFixture()
+		b := &blankChatBrowser{base}
+		cfg.Selectors["message.input"] = bossReplySelector("input")
+		cfg.Selectors["message.item"] = bossReplySelector("messages")
+		ctx, cancel := context.WithCancel(context.Background())
+		switch mode {
+		case "loaded":
+			b.rows = []contract.FindAllItem{{Text: "消息已出现"}}
+		case "draft":
+			b.draft = "已有草稿"
+		case "changed":
+			b.candidate = "222"
+		case "cancelled":
+			cancel()
+		}
+		closed, err := closeBossBlankChat(ctx, b, cfg, snapshot)
+		cancel()
+		if closed != (mode == "blank") || (err == nil) != (mode == "blank" || mode == "loaded") || (len(b.clicks) == 1) != closed || !b.drawer {
+			t.Fatal(mode, closed, err, b.clicks)
+		}
+	}
+}
+
+// loadingDrawerBrowser 区分空白加载中的消息栏、已加载的联系人列表及用户打开的聊天。
+type loadingDrawerBrowser struct {
+	*bossActionTestBrowser
+	expanded, loading, stuck bool
+}
+
+// FindAll 只为已展开和加载中两种可见状态提供额外探测。
+func (b *loadingDrawerBrowser) FindAll(ctx context.Context, req contract.ElementFindAllRequest) ([]contract.FindAllItem, error) {
+	if req.Selector.Description == "collapse" && b.expanded || req.Selector.Description == "loading" && b.loading {
+		return []contract.FindAllItem{{}}, nil
+	}
+	return b.bossActionTestBrowser.FindAll(ctx, req)
+}
+
+// Click 模拟原页内收起和展开，始终加载失败时不允许继续反复开关。
+func (b *loadingDrawerBrowser) Click(_ context.Context, req contract.ElementClickRequest) (contract.ClickResult, error) {
+	b.clicks = append(b.clicks, req.Selector.Description)
+	if req.Selector.Description == "collapse" && req.Verify.TargetHidden != nil {
+		b.expanded = false
+		return contract.ClickResult{Clicked: true}, nil
+	}
+	if req.Selector.Description == "entry" && req.Verify.TargetVisible != nil && !b.expanded {
+		b.expanded = true
+		if b.stuck {
+			return contract.ClickResult{}, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "CLICK_VERIFICATION_FAILED"}}
+		}
+		b.drawer = true
+		return contract.ClickResult{Clicked: true}, nil
+	}
+	return contract.ClickResult{}, errors.New("不允许其它点击")
+}
+
+// TestBossLoadingDrawerRecovery 验证只有扫描遇到加载提示且没有聊天时才能收起一次，不碰已加载列表。
+func TestBossLoadingDrawerRecovery(t *testing.T) {
+	for _, mode := range []string{"ready", "loading", "chat", "stuck", "unrelated", "opening"} {
+		base, cfg, _ := bossActionFixture()
+		base.drawer, base.chat = mode == "ready", mode == "chat"
+		b := &loadingDrawerBrowser{bossActionTestBrowser: base, expanded: mode != "stuck", loading: mode != "unrelated", stuck: mode == "stuck"}
+		cfg.Selectors["message.entry"] = bossReplySelector("entry")
+		cfg.Selectors["message.drawer_loading"] = bossReplySelector("loading")
+		err := ensureBossConversationDrawer(context.Background(), b, cfg, mode != "opening")
+		want := ""
+		if mode == "loading" {
+			want = "collapse,entry"
+		}
+		if mode == "stuck" {
+			want = "entry,collapse,entry"
+		}
+		if (err == nil) != (mode == "ready" || mode == "loading") || strings.Join(b.clicks, ",") != want {
+			t.Fatal(mode, err, b.clicks)
 		}
 	}
 }

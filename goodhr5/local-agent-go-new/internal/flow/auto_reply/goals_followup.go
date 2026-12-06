@@ -130,7 +130,7 @@ func (f *Flow) reviewGoalsAfterAnswer(ctx context.Context, prepared shared.Prepa
 	input.PendingMessages = nil
 	input.ConditionsOnly, input.AllowGoalFollowup, input.MessageFollowup = true, true, true
 	input.PageSnapshot.ExpectedSendMessageKey = anchor
-	reviewCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	reviewCtx, cancel := context.WithTimeout(ctx, autoReplyAIStageTimeout)
 	defer cancel()
 	decision, changed, err := f.replyWhileMonitoring(reviewCtx, prepared, runtime, input.PageSnapshot, input)
 	if err != nil || changed {

@@ -392,6 +392,8 @@ func safeRunFailure(stage string) string {
 		return "岗位配置暂时读不到，请确认岗位已开启自动回复后重试。"
 	case "ai", "resume_ai", "structure_resume":
 		return "AI 处理未完成，请检查模型配置，再查看候选人的处理记录。"
+	case "resume_offer":
+		return "未确认附件是否已接收，不重复点同意。请核对聊天里的简历卡片，其他消息会继续处理。"
 	case "sync_candidate_avatar":
 		return "头像暂时没保存，聊天和简历处理会继续。"
 	case "handoff_notice_pending":

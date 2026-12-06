@@ -16,6 +16,8 @@ import (
 )
 
 const (
+	// 附件提取和答后目标复核包含多步 AI 调用，为单次 180 秒请求预留时间，停止仍由父任务立即取消。
+	autoReplyAIStageTimeout             = 4 * time.Minute
 	defaultCheckpointLimit              = 3
 	defaultAutoReplyMessagePollInterval = 3 * time.Second
 	maxAutoReplyMessageRefreshes        = 5

@@ -745,6 +745,19 @@
       "timeout_ms": 600,
       "description": "Boss未读消息数量"
     },
+    "message.drawer_loading": {
+      "_comment": "只用于识别右侧消息栏已展开但联系人列表尚未渲染的状态。",
+      "parents": [],
+      "target": {
+        "_comment": "右侧消息栏可见的加载提示。",
+        "selectors": [
+          { "_comment": "仅限当前消息面板内的加载文字。", "type": "css", "value": ".chat-global-main :text(\"正在加载中\"):visible" }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 600,
+      "description": "Boss联系人加载提示"
+    },
     "message.drawer": {
       "_comment": "推荐页右侧已经展开的联系人列表。",
       "parents": [],
@@ -1040,12 +1053,12 @@
       "description": "Boss附件简历入口"
     },
     "message.attachment_preview": {
-      "_comment": "包含 PDF iframe 的当前可见附件预览弹框。",
+      "_comment": "只认 PDF 框架或带下载工具栏的图片简历。",
       "parents": [],
       "target": {
         "_comment": "Boss 附件预览激活层。",
         "selectors": [
-          { "_comment": "Boss 当前附件 PDF 预览弹框。", "type": "css", "value": ".dialog-wrap.active:has(iframe.attachment-iframe)" }
+          { "_comment": "Boss 当前 PDF 或图片附件预览弹框。", "type": "css", "value": ".dialog-wrap.active:has(iframe.attachment-iframe), .dialog-wrap.active:has(.attachment-resume-btns):has(.resume-detail-chat .attachment-view > img[src^='/wflow/zpgeek/download/preview4boss/']:visible):not(:has(iframe.attachment-iframe))" }
         ]
       },
       "state": "visible",
@@ -1058,7 +1071,7 @@
         {
           "_comment": "限定在当前可见附件预览弹框内。",
           "selectors": [
-            { "_comment": "Boss 当前附件 PDF 预览弹框。", "type": "css", "value": ".dialog-wrap.active:has(iframe.attachment-iframe)" }
+            { "_comment": "Boss 当前 PDF 或图片附件预览弹框。", "type": "css", "value": ".dialog-wrap.active:has(iframe.attachment-iframe), .dialog-wrap.active:has(.attachment-resume-btns):has(.resume-detail-chat .attachment-view > img[src^='/wflow/zpgeek/download/preview4boss/']:visible):not(:has(iframe.attachment-iframe))" }
           ]
         }
       ],
@@ -1078,7 +1091,7 @@
         {
           "_comment": "限定在当前可见附件预览弹框内。",
           "selectors": [
-            { "_comment": "Boss 当前附件 PDF 预览弹框。", "type": "css", "value": ".dialog-wrap.active:has(iframe.attachment-iframe)" }
+            { "_comment": "Boss 当前 PDF 或图片附件预览弹框。", "type": "css", "value": ".dialog-wrap.active:has(iframe.attachment-iframe), .dialog-wrap.active:has(.attachment-resume-btns):has(.resume-detail-chat .attachment-view > img[src^='/wflow/zpgeek/download/preview4boss/']:visible):not(:has(iframe.attachment-iframe))" }
           ]
         }
       ],
@@ -1201,6 +1214,27 @@
       "state": "attached",
       "timeout_ms": 1500,
       "description": "Boss当前附件预览来源",
+      "read_attribute": "src"
+    },
+    "message.attachment_image_source": {
+      "_comment": "仅从当前带附件工具栏的图片简历读取唯一可见图片来源，排除 PDF 和其它图片。",
+      "parents": [
+        {
+          "_comment": "当前不含 PDF 框架的图片附件预览。",
+          "selectors": [
+            { "_comment": "图片附件预览弹框。", "type": "css", "value": ".dialog-wrap.active:has(.attachment-resume-btns):has(.resume-detail-chat .attachment-view > img[src^='/wflow/zpgeek/download/preview4boss/']:visible):not(:has(iframe.attachment-iframe))" }
+          ]
+        }
+      ],
+      "target": {
+        "_comment": "附件预览内的唯一简历图片。",
+        "selectors": [
+          { "_comment": "平台附件图片，不读取头像。", "type": "css", "value": ".resume-detail-chat .attachment-view > img[src^='/wflow/zpgeek/download/preview4boss/']:visible:only-of-type" }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 1500,
+      "description": "Boss当前图片附件预览来源",
       "read_attribute": "src"
     },
     "message.online_profile_panel": {

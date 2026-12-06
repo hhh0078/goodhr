@@ -18,7 +18,7 @@ type AttachmentReceipt struct {
 
 // 阶段和原因编号用于设备回执，保持追加顺序以兼容老版本。
 var attachmentPhases = [...]string{"", "打开附件预览", "触发附件下载", "等待下载开始", "等待下载回执", "核对下载文件", "保存当前附件文档", "读取文件准备回传", "核对附件页面", "准备下载监听", "读取附件预览", "恢复会话页面", "定位附件入口"}
-var attachmentReasons = [...]string{"", "上层请求已取消", "等待时限已到", "尚未观察到下载开始", "多次检查仍无可用文件", "附件步骤未完成", "上层请求时限已到", "下载回执等待时限已到", "聊天区域滚动未完成", "滚动后未能核对原会话和附件", "附件未进入聊天可操作区域，未点击"}
+var attachmentReasons = [...]string{"", "上层请求已取消", "等待时限已到", "尚未观察到下载开始", "多次检查仍无可用文件", "附件步骤未完成", "上层请求时限已到", "下载回执等待时限已到", "聊天区域滚动未完成", "滚动后未能核对原会话和附件", "附件未进入聊天可操作区域，未点击", "未识别到可见的 PDF 或图片简历预览"}
 
 // AttachmentFailure 附加已实际进入的附件阶段；错误类型、文字和原执行策略保持不变。
 func AttachmentFailure(err error, phase string, started time.Time, limit time.Duration, attempt int64, reason string) error {

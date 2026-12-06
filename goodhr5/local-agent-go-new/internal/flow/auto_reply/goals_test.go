@@ -30,13 +30,17 @@ type goalPlanningResponder struct {
 	afterResume  bool
 	afterAnswer  bool
 	noGoal       bool
+	reviewBudget time.Duration
 	beforeReview func(ReplyContext)
 }
 
 // Reply 为编排测试提议一个新目标；可选择只在简历结构化完成后发现这个缺失信息。
-func (r *goalPlanningResponder) Reply(_ context.Context, input ReplyContext) (ReplyDecision, error) {
+func (r *goalPlanningResponder) Reply(ctx context.Context, input ReplyContext) (ReplyDecision, error) {
 	answer := ReplyMessage{Type: "answer", Content: "可以的，我们继续聊。"}
 	if input.ConditionsOnly {
+		if deadline, ok := ctx.Deadline(); ok && input.MessageFollowup {
+			r.reviewBudget = time.Until(deadline)
+		}
 		r.reviews++
 		if r.beforeReview != nil {
 			r.beforeReview(input)
@@ -85,6 +89,9 @@ func TestAnswerOnlyGetsOneSeparateGoalReview(t *testing.T) {
 		}
 		if len(runtime.replies) != want || responder.answers != 1 || responder.reviews != 1 {
 			t.Fatal("未执行一次独立目标复核", runtime.replies, responder.answers, responder.reviews)
+		}
+		if responder.reviewBudget < 3*time.Minute || responder.reviewBudget > 4*time.Minute {
+			t.Fatal("答后目标复核未给第二轮 AI 留出时间或失去上限", responder.reviewBudget)
 		}
 		state, err := flow.Cloud.AutoReplyCandidateState(context.Background(), credentials(prepared), cloud.AutoReplyCandidateLookup{PlatformID: prepared.Platform.ID, PlatformAccountID: prepared.Request.PlatformAccountID, PlatformThreadID: "thread"})
 		if err != nil {
