@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -21,11 +22,44 @@ func bossAutoReplyPageURL(ctx context.Context, browser model.Browser, cfg model.
 	return bossInboxPageURL(ctx, browser, cfg, false)
 }
 
+// bossHasInboxEntry 只核对 BOSS 同源页面上的消息角标、已展开列表或消息按钮，未读归零后仍能等待新消息。
+func bossHasInboxEntry(ctx context.Context, browser model.Browser, cfg model.Config, page string) (bool, error) {
+	current, err := url.Parse(page)
+	expected, parseErr := url.Parse(cfg.MessagesURL)
+	if err != nil || parseErr != nil || current.Host == "" || current.User != nil || current.Scheme != expected.Scheme || !strings.EqualFold(current.Host, expected.Host) {
+		return false, nil
+	}
+	if _, configured := cfg.Selectors["message.entry_unread_count"]; !configured {
+		return false, nil
+	}
+	for _, key := range []string{"message.entry_unread_count", "message.drawer", "message.entry"} {
+		if _, ok := cfg.Selectors[key]; !ok {
+			continue
+		}
+		if found, probeErr := common.ProbeSelectorExists(ctx, browser, cfg, key); probeErr != nil || found {
+			return found, probeErr
+		}
+	}
+	return false, nil
+}
+
 // bossInboxPageURL 核对推荐页地址。scanning 只在读取联系人时允许恢复唯一的推荐标签页。
 func bossInboxPageURL(ctx context.Context, browser model.Browser, cfg model.Config, scanning bool) (string, error) {
 	pages, err := browser.ListPages(ctx)
 	if err != nil {
 		return "", fmt.Errorf("读取当前标签页失败：%w", err)
+	}
+	if current, currentErr := common.UniqueCurrentPageURLFromList(pages); currentErr == nil {
+		if common.PageURLMatches(current, cfg.MessagesURL) {
+			return current, nil
+		}
+		visible, probeErr := bossHasInboxEntry(ctx, browser, cfg, current)
+		if probeErr != nil {
+			return "", probeErr
+		}
+		if visible {
+			return current, nil
+		}
 	}
 	if scanning {
 		restored, err := restoreBossInboxPage(ctx, browser, cfg, pages.Pages)

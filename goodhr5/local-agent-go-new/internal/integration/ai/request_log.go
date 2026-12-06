@@ -165,6 +165,9 @@ func startRequestLog(ctx context.Context, req *http.Request, payload []byte, ope
 	record.credential = strings.TrimSpace(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
 	record.event = RequestAttempt{Layer: "client", Phase: "start", ClientRequestID: newAIRequestID("airq_"), AnalysisGroupID: group.id, ClientAttempt: max(1, attempt), MaxAttempts: group.maxAttempts, Operation: operation, Model: safeModelLabel(model.Model), Provider: provider, StartedAt: record.started.UTC().Format(time.RFC3339Nano), Result: "started", Reason: "request_started"}
 	if builtin {
+		if operation == "AI 在线简历识别" {
+			req.Header.Set("X-GoodHR-Online-Profile", "1")
+		}
 		req.Header.Set("X-GoodHR-Client-Request-ID", record.event.ClientRequestID)
 		req.Header.Set("X-GoodHR-Analysis-Group-ID", record.event.AnalysisGroupID)
 		// 单独协商具体错误兼容能力，旧diagnostics头并不表示客户端已识别新的422策略。

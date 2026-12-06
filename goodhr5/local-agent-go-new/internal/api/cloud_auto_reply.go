@@ -106,6 +106,10 @@ func (s *Server) startCloudReply(w http.ResponseWriter, r *http.Request, request
 		writeError(w, 502, "AUTO_REPLY_MIGRATION_FAILED", err)
 		return
 	}
+	if err = s.browser.ResumeBrowserActions(r.Context()); err != nil {
+		writeError(w, 409, "BROWSER_RESUME_FAILED", err)
+		return
+	}
 	executor, err := replybridge.NewExecutor(platformID, &cloudBrowser{s.browser, s.downloads})
 	if err != nil {
 		writeError(w, 400, "PLATFORM_UNAVAILABLE", err)

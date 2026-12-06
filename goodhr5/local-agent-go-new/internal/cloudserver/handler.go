@@ -380,7 +380,9 @@ func (r *activeRun) execute(ctx context.Context, prepared shared.PreparedTask, a
 // safeRunFailure 按可信阶段提供下一步，不将模型、浏览器或网络错误中的地址和凭据显示给用户。
 func safeRunFailure(stage string) string {
 	switch stage {
-	case "initialize_auto_reply_page", "check_open_conversation", "check_open_after_scan":
+	case "initialize_auto_reply_page":
+		return "消息页准备失败，请展开运行日志里的「准备消息页」查看具体原因。"
+	case "check_open_conversation", "check_open_after_scan":
 		return "没能确认招聘页面，请打开已登录的招聘平台聊天页后重试。"
 	case "scan_unread_conversations":
 		return "没能读到会话列表，请确认招聘平台的「全部」列表可见后重试。"

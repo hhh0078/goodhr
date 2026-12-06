@@ -38,7 +38,15 @@ func (c *Client) ReadAutoReplyOnlineProfileVision(ctx context.Context, cfg cloud
 		system = prompt + "\n\n" + onlineProfileVisionContract
 	}
 	disabled := false
-	payload, err := json.Marshal(chatRequest{Model: cfg.Model, Messages: []chatMessage{textChatMessage("system", system), {Role: "user", Content: messageContent{Parts: parts}}}, Temperature: cfg.Temperature, Stream: true, EnableThinking: &disabled})
+	request := struct {
+		chatRequest
+		Format struct {
+			Type string `json:"type"`
+		} `json:"response_format"`
+	}{}
+	request.chatRequest = chatRequest{Model: cfg.Model, Messages: []chatMessage{textChatMessage("system", system), {Role: "user", Content: messageContent{Parts: parts}}}, Temperature: cfg.Temperature, Stream: true, EnableThinking: &disabled}
+	request.Format.Type = "json_object"
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return model.AutoReplyOnlineProfile{}, err
 	}
