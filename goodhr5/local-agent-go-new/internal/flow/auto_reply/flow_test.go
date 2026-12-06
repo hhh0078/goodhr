@@ -1005,3 +1005,16 @@ func TestMessageFingerprintIsStable(t *testing.T) {
 func (b *autoReplyBrowserStub) Find(context.Context, contract.ElementFindRequest) (contract.FindResult, error) {
 	return contract.FindResult{}, fmt.Errorf("自动回复回归不允许额外几何查询")
 }
+
+// TestStoppedScanDoesNotReportPageFailure 确认主动停止中断扫描后不再误报页面故障。
+func TestStoppedScanDoesNotReportPageFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	logger := &contactReviewTestLogger{}
+	f := &Flow{Logger: logger}
+	n, _, err := f.processCheckpoint(ctx, shared.PreparedTask{}, unreadScannerStub{err: context.Canceled},
+		&autoReplyRuntimeStub{}, nil, 3, &shared.Stats{}, &shared.ConsecutiveErrorPolicy{}, nil)
+	if !errors.Is(err, context.Canceled) || n != 0 || logger.step != "" {
+		t.Fatalf("手动停止却报告了故障：%d %s %v", n, logger.step, err)
+	}
+}

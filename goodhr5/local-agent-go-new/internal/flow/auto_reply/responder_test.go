@@ -293,7 +293,8 @@ func TestAIResponderStopsAfterTwoArgumentRepairs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(state.serveHTTP))
 	defer server.Close()
 
-	decision, err := (&AIResponder{AI: newAIClient(), Cloud: cloud.New(server.URL)}).Reply(
+	progress := &publicationProgress{}
+	decision, err := (&AIResponder{AI: newAIClient(), Cloud: cloud.New(server.URL), Logger: progress}).Reply(
 		context.Background(), responderInput(server.URL),
 	)
 	if err != nil {
@@ -301,6 +302,15 @@ func TestAIResponderStopsAfterTwoArgumentRepairs(t *testing.T) {
 	}
 	if decision.ReasonKey != "ai_tool_arguments" || !strings.Contains(decision.ManualReason, "参数") {
 		t.Fatalf("decision = %+v", decision)
+	}
+	var phases []string
+	for _, step := range progress.states {
+		if step.Stage == "tool" && (strings.Contains(step.Reason, "修正参数") || strings.Contains(step.Reason, "工具失败")) {
+			phases = append(phases, step.Phase)
+		}
+	}
+	if strings.Join(phases, ",") != "loading,loading,error" {
+		t.Fatalf("参数纠错和最终失败的状态不符：%v", phases)
 	}
 	state.mu.Lock()
 	defer state.mu.Unlock()

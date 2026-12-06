@@ -47,7 +47,10 @@ func (s *toolExecutionState) normalizeConfirmationSource(ref, quote string, allo
 		if allowPosition && strings.Contains(s.input.Position.Config.PositionDescription, quote) {
 			return "position", nil
 		}
-		return fail("position证据没有对应当前岗位原文，不能据此判断候选人符合")
+		if allowPosition {
+			return fail("岗位依据只能逐字截取 position.config.position_description 中的一段连续原文，不要拼接公司地址或求职意向。没有依据就省略这项")
+		}
+		return fail("岗位要求不能证明候选人符合或不符合，请引用候选人原话或简历，缺少证据保持 pending")
 	case "online_profile":
 		if s.input.CandidateState.Candidate != nil && s.input.CandidateState.Candidate.OnlineProfile != nil && strings.Contains(s.input.CandidateState.Candidate.OnlineProfile.Profile.RawText, quote) {
 			return "online_profile", nil
