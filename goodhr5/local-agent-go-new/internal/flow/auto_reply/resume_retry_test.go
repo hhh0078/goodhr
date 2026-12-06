@@ -50,8 +50,8 @@ func (r *resumeRetryResponder) Reply(_ context.Context, input ReplyContext) (Rep
 // StructureResume 检查独立预算并返回合成的结构化简历，不读取真实候选人资料。
 func (r *resumeRetryResponder) StructureResume(ctx context.Context, _ ResumeStructureContext) (StructuredResume, error) {
 	r.structures++
-	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > autoReplyResumeStructureTimeout {
-		return StructuredResume{}, fmt.Errorf("简历结构化缺少有限预算")
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) < 3*time.Minute || time.Until(deadline) > 4*time.Minute {
+		return StructuredResume{}, fmt.Errorf("附件预处理和简历解析应在 4 分钟内完成，并为云端请求预留 180 秒")
 	}
 	return StructuredResume{Candidate: cloud.StructuredCandidate{CandidateName: "合成人选", Phone: "13800138000", WorkYears: "5"}, RawText: "五年教学经验"}, nil
 }
