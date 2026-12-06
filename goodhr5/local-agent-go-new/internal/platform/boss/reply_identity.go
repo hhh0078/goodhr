@@ -131,7 +131,54 @@ func ensureBossConversationDrawer(ctx context.Context, browser model.Browser, cf
 	if err != nil {
 		return err
 	}
-	_, err = browser.Click(ctx, contract.ElementClickRequest{Selector: entry, Verify: &contract.ClickVerification{TargetVisible: &drawer, TimeoutMS: 1800}})
+	open := contract.ElementClickRequest{Selector: entry, Verify: &contract.ClickVerification{TargetVisible: &drawer, TimeoutMS: 5000}}
+	expanded, err := common.ProbeSelectorExists(ctx, browser, cfg, "message.drawer_collapse")
+	if err != nil {
+		return err
+	}
+	if !expanded {
+		_, err = browser.Click(ctx, open)
+		var worker *contract.WorkerError
+		if !errors.As(err, &worker) || worker == nil || worker.Body.Code != "CLICK_VERIFICATION_FAILED" {
+			return err
+		}
+	}
+	// 待加载状态与已收起不同。仅在巡查阶段、原页仍在且没有聊天时允许恢复一次。
+	if ready, err := common.SelectorExists(ctx, browser, cfg, "message.drawer"); err != nil || ready {
+		return err
+	}
+	if !scanning {
+		return fmt.Errorf("BOSS 消息列表还在加载，暂不打开会话")
+	}
+	loading, err := common.ProbeSelectorExists(ctx, browser, cfg, "message.drawer_loading")
+	if err != nil {
+		return err
+	}
+	if !loading {
+		return fmt.Errorf("BOSS 消息栏尚未就绪，请检查右侧消息列表")
+	}
+	if chat, err := common.ProbeSelectorExists(ctx, browser, cfg, "candidate.chat_modal"); err != nil {
+		return err
+	} else if chat {
+		return fmt.Errorf("BOSS 列表仍在加载，保留当前聊天")
+	}
+	collapse, err := common.RequiredSelector(cfg, "message.drawer_collapse")
+	if err != nil {
+		return err
+	}
+	if _, err = bossInboxPageURL(ctx, browser, cfg, false); err != nil {
+		return err
+	}
+	if ready, err := common.ProbeSelectorExists(ctx, browser, cfg, "message.drawer"); err != nil || ready {
+		return err
+	}
+	if _, err = browser.Click(ctx, contract.ElementClickRequest{Selector: collapse, Verify: &contract.ClickVerification{TargetHidden: &collapse, TimeoutMS: 2000}}); err != nil {
+		return err
+	}
+	if _, err = bossInboxPageURL(ctx, browser, cfg, false); err != nil {
+		return err
+	}
+	_, err = browser.Click(ctx, open)
 	return err
 }
 

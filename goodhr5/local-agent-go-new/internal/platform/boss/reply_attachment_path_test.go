@@ -145,3 +145,24 @@ func TestBossAttachmentPrefersVerifiedFrameSource(t *testing.T) {
 		})
 	}
 }
+
+// TestBossImageAttachmentSource 只接受明确来自图片节点的三参数来源，不能放宽 PDF 或使用不明下载地址。
+func TestBossImageAttachmentSource(t *testing.T) {
+	_, cfg := bossMessagesFixture(nil)
+	cfg.Behavior = model.Behavior{AttachmentPreviewPath: "/preview/", AttachmentAllowedScheme: "https", AttachmentAllowedHost: "download.example.test", AttachmentAllowedPath: "/document/"}
+	source := bossReplySelector("image")
+	source.ReadAttribute = "src"
+	cfg.Selectors["message.attachment_image_source"] = source
+	page := "https://example.test/chat"
+	raw := "/preview/abc?d=100&id=file-1&authType=0"
+	if _, err := bossAttachmentDownloadSource(cfg, page, raw); err == nil {
+		t.Fatal("PDF 缺少归属仍被接受")
+	}
+	for _, value := range []string{raw, raw + "&id=2", raw + "&geekId=abc", raw + "#fragment", "https://other.test" + raw, "/preview/abc?d=100&id=file-1", "/preview/other/abc?d=100&id=file-1&authType=0"} {
+		b := &bossAttachmentSourceBrowser{values: map[string]string{"image": value}}
+		file, err := readBossAttachmentFileSource(context.Background(), b, cfg, page, bossReplySelector("download"))
+		if (err == nil) != (value == raw) || (err == nil && file != "https://download.example.test/document/abc?id=file-1&authType=0") || !reflect.DeepEqual(b.reads, []string{"image:src"}) {
+			t.Fatal(value, file, err, b.reads)
+		}
+	}
+}

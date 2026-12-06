@@ -48,13 +48,16 @@ func TestBossPinnedSelectorsFixPositionBeforeFiltering(t *testing.T) {
 	}
 }
 
-// TestBossOfferClickRequiresExplicitNotStarted 验证只有完整的查找阶段未开始点击证明才能暂缓，含糊NotFound和迟到失败不得释放。
+// TestBossOfferClickRequiresExplicitNotStarted 验证只有完整的查找或遮挡阶段未开始点击证明才能暂缓，含糊NotFound和迟到失败不得释放。
 func TestBossOfferClickRequiresExplicitNotStarted(t *testing.T) {
 	for _, test := range []struct {
 		name, action, code, step, details string
 		want                              bool
 	}{
 		{"proven", "element.click", "ELEMENT_NOT_FOUND", "find", `{"click_started":false}`, true},
+		{"obscured", "element.click", "CLICK_FAILED", "click", `{"click_started":false}`, true},
+		{"pressed", "element.click", "CLICK_FAILED", "click", `{"click_started":true}`, false},
+		{"unverified", "element.click", "CLICK_FAILED", "click", `{}`, false},
 		{"already_started", "element.click", "ELEMENT_NOT_FOUND", "find", `{"click_started":true}`, false},
 		{"missing_proof", "element.click", "ELEMENT_NOT_FOUND", "find", `{}`, false},
 		{"verify_after_click", "element.click", "ELEMENT_NOT_FOUND", "verify_click", `{"click_started":false}`, false},

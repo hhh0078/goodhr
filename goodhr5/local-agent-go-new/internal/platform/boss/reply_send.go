@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 
+	"goodhr5/local-agent-go-new/internal/browser/contract"
 	"goodhr5/local-agent-go-new/internal/platform/common"
 	"goodhr5/local-agent-go-new/internal/platform/model"
 )
@@ -21,6 +22,10 @@ func sendBossAutoReplyMessage(ctx context.Context, browser model.Browser, cfg mo
 	if snapshot.DeliveryPageURL != "" && page != snapshot.DeliveryPageURL {
 		return fmt.Errorf("准备发送期间招聘页面已变化")
 	}
+	// 读历史附件会把聊天停在旧消息处。输入前先回到末条，避免新气泡停留在未加载区。
+	if err = prepareBossSendTail(ctx, browser, cfg, snapshot, page); err != nil {
+		return err
+	}
 	inspect := func() (model.ConversationMessage, error) {
 		if err := verifyBossOpenAction(ctx, browser, cfg, snapshot, page); err != nil {
 			return model.ConversationMessage{}, err
@@ -28,6 +33,40 @@ func sendBossAutoReplyMessage(ctx context.Context, browser model.Browser, cfg mo
 		return readBossLatestAutoReplyMessage(ctx, browser, cfg)
 	}
 	return common.SendAutoReplyEnterFirst(ctx, browser, cfg, page, message, snapshot.ExpectedSendMessageKey, inspect)
+}
+
+// prepareBossSendTail 仅在聊天裁剪区内滚向末条，滚动后重新核身，公共发送守卫继续核对原消息和草稿。
+func prepareBossSendTail(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot, page string) error {
+	anchor, ok := cfg.Selectors["message.history_viewport"]
+	if !ok {
+		return nil // 旧配置仍使用原有发送守卫。
+	}
+	item, err := common.RequiredSelector(cfg, "message.item")
+	if err != nil {
+		return err
+	}
+	rows, err := browser.FindAll(ctx, contract.ElementFindAllRequest{Selector: item, FromEnd: true, MaxItems: 1, ProbeOnly: true})
+	if err != nil {
+		return err
+	}
+	if len(rows) != 1 {
+		return fmt.Errorf("没有找到聊天末条，暂不输入回复")
+	}
+	tail, err := common.IndexedSelector(cfg, "message.item", rows[0].Index)
+	if err != nil {
+		return err
+	}
+	progress, err := browser.Scroll(ctx, contract.ScrollRequest{WheelAnchor: &anchor, ProgressTarget: &tail, Distance: 1600, MaxAttempts: 16, WaitMS: 180, StopWhenProgressVisible: true})
+	if err != nil {
+		return fmt.Errorf("回到聊天末条失败，暂不输入回复：%w", err)
+	}
+	if progress.ProgressTargetVisible == nil || !*progress.ProgressTargetVisible {
+		return fmt.Errorf("还没看到聊天末条，暂不输入回复")
+	}
+	if progress.Attempts > 0 || progress.Scrolled {
+		return verifyBossOpenAction(ctx, browser, cfg, snapshot, page)
+	}
+	return nil
 }
 
 // verifyBossOpenAction 只核对原标签与当前聊天，不因错人、关窗或切页而偷偷恢复旧会话。

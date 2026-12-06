@@ -72,7 +72,7 @@ func collectBossAttachment(ctx context.Context, browser model.Browser, cfg model
 	}
 	opened, probeErr := common.ProbeSelectorExists(ctx, browser, cfg, "message.attachment_preview")
 	if probeErr != nil || !opened {
-		return nil, failurediag.AttachmentFailure(errors.Join(clickErr, probeErr, fmt.Errorf("附件预览尚未确认打开")), "打开附件预览", openedAt, 2*time.Second, 1, "")
+		return nil, failurediag.AttachmentFailure(errors.Join(clickErr, probeErr, fmt.Errorf("附件预览尚未确认打开")), "打开附件预览", openedAt, 2*time.Second, 1, "未识别到可见的 PDF 或图片简历预览")
 	}
 	var record contract.DownloadRecord
 	defer func() {
@@ -117,7 +117,7 @@ func collectBossAttachment(ctx context.Context, browser model.Browser, cfg model
 	return []string{record.FilePath}, nil
 }
 
-// readBossAttachmentFileSource 优先复用已配置的可见iframe来源；只有该入口不存在才读取下载链接，不掩盖已读来源的校验错误。
+// readBossAttachmentFileSource 优先复用已配置的可见iframe来源；缺失时按图片简历、下载链接顺序查找，不掩盖已读来源的校验错误。
 func readBossAttachmentFileSource(ctx context.Context, browser model.Browser, cfg model.Config, page string, download contract.SelectorSpec) (string, error) {
 	raw, found, err := common.ReadOptional(ctx, browser, cfg, "message.attachment_file_source")
 	if err != nil {
@@ -125,6 +125,21 @@ func readBossAttachmentFileSource(ctx context.Context, browser model.Browser, cf
 	}
 	if found {
 		return bossAttachmentDownloadSource(cfg, page, raw)
+	}
+	raw, found, err = common.ReadOptional(ctx, browser, cfg, "message.attachment_image_source")
+	if err != nil {
+		return "", err
+	}
+	if found {
+		base, err := url.Parse(page)
+		if err != nil || base.Host == "" || cfg.Behavior.AttachmentPreviewPath == "" || !strings.HasPrefix(raw, cfg.Behavior.AttachmentPreviewPath) {
+			return "", fmt.Errorf("图片简历没有可核实的同站预览地址")
+		}
+		preview, err := base.Parse(raw)
+		if err != nil || preview.Fragment != "" || preview.RawPath != "" {
+			return "", fmt.Errorf("图片简历预览地址不完整")
+		}
+		return bossDerivedAttachmentSource(cfg, base, preview, true)
 	}
 	href, err := browser.Read(ctx, contract.ElementReadRequest{Selector: download, Attribute: "href"})
 	if err != nil {
@@ -168,13 +183,13 @@ func bossAttachmentDownloadSource(cfg model.Config, page, raw string) (string, e
 		return "", fmt.Errorf("附件文件地址无法安全核对")
 	}
 	if cfg.Behavior.AttachmentPreviewPath != "" {
-		return bossDerivedAttachmentSource(cfg, base, value)
+		return bossDerivedAttachmentSource(cfg, base, value, false)
 	}
 	return value.String(), nil
 }
 
 // bossDerivedAttachmentSource 仅应用实测并写入平台配置的预览与下载规则，逐值保留文件id和鉴权类型。
-func bossDerivedAttachmentSource(cfg model.Config, page, preview *url.URL) (string, error) {
+func bossDerivedAttachmentSource(cfg model.Config, page, preview *url.URL, imagePreview bool) (string, error) {
 	behavior := cfg.Behavior
 	prefix := behavior.AttachmentPreviewPath
 	if page.Scheme != "https" || preview.Scheme != page.Scheme || !strings.EqualFold(preview.Host, page.Host) || !strings.HasPrefix(preview.Path, prefix) {
@@ -198,7 +213,12 @@ func bossDerivedAttachmentSource(cfg model.Config, page, preview *url.URL) (stri
 			return "", fmt.Errorf("附件预览包含未验证的文件参数")
 		}
 	}
-	if values.Get("id") == "" || values.Get("authType") == "" || values.Get("previewType") != "1" || values.Get("geekId") != document || values.Get("d") == "" {
+	// 图片只有三个参数，只在已定位可见图片时接受。不能用缺少归属参数的 PDF 冒充图片。
+	validSource := values.Get("previewType") == "1" && values.Get("geekId") == document
+	if imagePreview {
+		validSource = len(values) == 3
+	}
+	if !validSource || values.Get("id") == "" || values.Get("authType") == "" || values.Get("d") == "" {
 		return "", fmt.Errorf("附件预览的文档归属或鉴权参数不完整")
 	}
 	if behavior.AttachmentAllowedScheme != "https" || behavior.AttachmentAllowedHost == "" || !strings.HasPrefix(behavior.AttachmentAllowedPath, "/") || !strings.HasSuffix(behavior.AttachmentAllowedPath, "/") {

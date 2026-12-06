@@ -258,8 +258,8 @@ func (e *Executor) readSendReceipt(ctx context.Context, r model.AutoReplyRuntime
 		return r.ReadAutoReplyMessages(ctx, e.Browser, e.Config, snapshot, nil, 8)
 	}
 	if reader, ok := r.(model.AutoReplyReceiptReader); ok {
-		// BOSS 跨时间组时可能需要两次真实滚轮来核实顶部，外层命令的期限始终优先。
-		timeout = 15 * time.Second
+		// BOSS 附件补审后回到末条与气泡更新可能超过 15 秒，只延长只读核验，不再按键或点击。
+		timeout = 35 * time.Second
 		read = func(ctx context.Context) ([]model.ConversationMessage, bool, error) {
 			return reader.ReadAutoReplyReceiptWindow(ctx, e.Browser, e.Config, snapshot)
 		}

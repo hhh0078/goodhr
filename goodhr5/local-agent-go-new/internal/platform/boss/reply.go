@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"goodhr5/local-agent-go-new/internal/browser/contract"
 	"goodhr5/local-agent-go-new/internal/platform/common"
 	"goodhr5/local-agent-go-new/internal/platform/model"
 )
@@ -52,6 +53,25 @@ func (r *Runtime) OpenAutoReplyConversation(ctx context.Context, browser model.B
 		return snapshot, err
 	}
 	history, err := readBossHistoryWindow(ctx, browser, cfg, knownMessageKeys, maxHistory, nil)
+	// 仅首次打开时允许一次空白面板恢复。送达核对、已发送和普通读消息路径绝不重开。
+	if common.IsElementMissing(err) && ctx.Err() == nil && snapshot.PlatformCandidateID != "" && bossCandidateIDFromThread(snapshot.PlatformThreadID) == snapshot.PlatformCandidateID {
+		closed, recoverErr := closeBossBlankChat(ctx, browser, cfg, snapshot)
+		if recoverErr != nil {
+			return snapshot, recoverErr
+		}
+		if closed {
+			conversation.PlatformCandidateID = snapshot.PlatformCandidateID
+			conversation.CommunicationPosition = snapshot.CommunicationPosition
+			snapshot, err = openBossAutoReplyContact(ctx, browser, cfg, conversation)
+			if err != nil {
+				return snapshot, err
+			}
+		}
+		history, err = readBossHistoryWindow(ctx, browser, cfg, knownMessageKeys, maxHistory, nil)
+		if common.IsElementMissing(err) {
+			return snapshot, fmt.Errorf("聊天正文仍未加载，已保留会话，不再重复打开：%w", err)
+		}
+	}
 	if err != nil {
 		return snapshot, err
 	}
@@ -65,6 +85,46 @@ func (r *Runtime) OpenAutoReplyConversation(ctx context.Context, browser model.B
 	snapshot.Messages, snapshot.HistoryComplete = history.Messages, history.HistoryComplete
 	snapshot.ResumeCardAvailable, snapshot.ResumeSourceMessageID = history.ResumeCardAvailable, history.ResumeSourceMessageID
 	return snapshot, nil
+}
+
+// closeBossBlankChat 只关闭已核身、无草稿且再次探测仍为空的当前聊天面板，不关闭列表和招聘页面。
+func closeBossBlankChat(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) (bool, error) {
+	if loaded, err := common.ProbeSelectorExists(ctx, browser, cfg, "message.item"); err != nil || loaded {
+		return false, err
+	}
+	input, err := common.RequiredSelector(cfg, "message.input")
+	if err != nil {
+		return false, err
+	}
+	draft, err := browser.Read(ctx, contract.ElementReadRequest{Selector: input, Property: "value"})
+	if err != nil {
+		return false, err
+	}
+	if draft.Property != "value" || draft.Value != "" {
+		return false, fmt.Errorf("未确认输入框为空，保留当前聊天和草稿")
+	}
+	if err = (&Runtime{}).VerifyAutoReplyConversationIdentity(ctx, browser, cfg, snapshot); err != nil {
+		return false, err
+	}
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
+	closeButton, err := common.RequiredSelector(cfg, "candidate.chat_close")
+	if err != nil {
+		return false, err
+	}
+	panel, err := common.RequiredSelector(cfg, "candidate.chat_modal")
+	if err != nil {
+		return false, err
+	}
+	result, err := browser.Click(ctx, contract.ElementClickRequest{Selector: closeButton, Verify: &contract.ClickVerification{TargetHidden: &panel, TimeoutMS: 2000}})
+	if err != nil {
+		return false, err
+	}
+	if !result.Clicked {
+		return false, fmt.Errorf("空白聊天面板没有确认收起，暂不重开")
+	}
+	return true, nil
 }
 
 // ReadAutoReplyMessages 读取 Boss 当前聊天框的差量消息。

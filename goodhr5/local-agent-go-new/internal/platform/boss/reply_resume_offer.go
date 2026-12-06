@@ -85,7 +85,12 @@ func acceptBossAutoReplyResumeOffer(ctx context.Context, browser model.Browser, 
 			known[bossResumeVisibleContentKey(message)] = true
 		}
 	}
-	clicked, err := browser.Click(ctx, contract.ElementClickRequest{Selector: button})
+	// 同意按钮可能在输入栏下面，必须让 Worker 在聊天裁剪区内定位绑定的原卡片。
+	click := contract.ElementClickRequest{Selector: button}
+	if viewport, ok := cfg.Selectors["message.history_viewport"]; ok {
+		click.WheelAnchor = &viewport
+	}
+	clicked, err := browser.Click(ctx, click)
 	if err != nil {
 		if bossOfferClickNotStarted(err) {
 			return model.AutoReplyInfoRequestResult{Status: model.AutoReplyInfoDeferred, Reason: "尚未开始点击附件同意，保留邀约稍后再核对"}, nil
@@ -160,10 +165,13 @@ func pinBossResumeOfferButton(cfg model.Config, item contract.FindAllItem, candi
 	return button.WithinSelector(row), nil
 }
 
-// bossOfferClickNotStarted 仅采信点击动作在查找阶段且明确尚未按下鼠标的回执，普通NotFound或验证失败仍保留未知。
+// bossOfferClickNotStarted 仅采信查找失败或点击前遮挡且 Worker 明确尚未按下鼠标的回执，普通NotFound或验证失败仍保留未知。
 func bossOfferClickNotStarted(err error) bool {
 	var worker *contract.WorkerError
-	if !errors.As(err, &worker) || worker == nil || worker.Body.Action != "element.click" || worker.Body.Code != "ELEMENT_NOT_FOUND" || worker.Body.Step != "find" {
+	if !errors.As(err, &worker) || worker == nil || worker.Body.Action != "element.click" {
+		return false
+	}
+	if !(worker.Body.Code == "ELEMENT_NOT_FOUND" && worker.Body.Step == "find") && !(worker.Body.Code == "CLICK_FAILED" && worker.Body.Step == "click") {
 		return false
 	}
 	var details struct {

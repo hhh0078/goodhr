@@ -50,7 +50,7 @@ func (b *bossResumeOfferBrowser) FindAll(ctx context.Context, request contract.E
 
 // Click 只接受显式附件同意选择器，同意最多一次后才展示合成的新PDF卡。
 func (b *bossResumeOfferBrowser) Click(_ context.Context, request contract.ElementClickRequest) (contract.ClickResult, error) {
-	if request.Selector.Description != "accept-offer" {
+	if request.Selector.Description != "accept-offer" || request.WheelAnchor == nil || request.WheelAnchor.Description != "viewport" {
 		return contract.ClickResult{}, errors.New("不允许点普通索要或其他按钮")
 	}
 	b.accepts++
@@ -78,6 +78,7 @@ func bossResumeOfferEnvironment(t *testing.T) (*bossResumeOfferBrowser, model.Co
 		cfg.Selectors[key] = spec
 	}
 	cfg.Selectors["candidate.accept_resume_offer"] = bossReplySelector("accept-offer")
+	cfg.Selectors["message.history_viewport"] = bossReplySelector("viewport")
 	b.messages = []contract.FindAllItem{bossTestMessage("04:59", "item-system", "旧消息"), bossResumePDFMessage("", "旧文件.pdf"), bossResumeOfferFixture(), bossTestMessage("05:01", "item-myself", "先前已回复")}
 	messages, err := bossMessages(b.messages, time.Now())
 	if err != nil {

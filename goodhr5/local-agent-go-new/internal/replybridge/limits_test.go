@@ -100,3 +100,32 @@ func TestFileTransferLimitsBothEnds(t *testing.T) {
 		t.Fatal("valid transfer rejected", err)
 	}
 }
+
+// lateReceiptRuntime 模拟发送前已有同文气泡，第二次只读才出现新气泡。
+type lateReceiptRuntime struct {
+	model.AutoReplyRuntime
+	reads int
+}
+
+// ReadAutoReplyReceiptWindow 检查延迟渲染的核对时间，并且不给测试对象任何按键、点击能力。
+func (r *lateReceiptRuntime) ReadAutoReplyReceiptWindow(ctx context.Context, _ model.Browser, _ model.Config, _ model.AutoReplyConversationSnapshot) ([]model.ConversationMessage, bool, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) < 30*time.Second || time.Until(deadline) > 35*time.Second {
+		return nil, false, errors.New("只读核对时间不符")
+	}
+	r.reads++
+	rows := []model.ConversationMessage{{Key: "old", Direction: "self", TextContent: "回复"}, {Key: "anchor", Direction: "candidate"}}
+	if r.reads == 2 {
+		rows = append(rows, model.ConversationMessage{Key: "new", Direction: "self", TextContent: "回复"})
+	}
+	return rows, true, nil
+}
+
+// TestLateReceiptAfterAnchor 只承认原锚点后新出现的己方气泡，不将同文旧消息当回执。
+func TestLateReceiptAfterAnchor(t *testing.T) {
+	r := &lateReceiptRuntime{}
+	row, err := (&Executor{}).readSendReceipt(context.Background(), r, model.AutoReplyConversationSnapshot{ExpectedSendMessageKey: "anchor"}, "回复")
+	if err != nil || row.Key != "new" || r.reads != 2 {
+		t.Fatal(row.Key, err, r.reads)
+	}
+}
