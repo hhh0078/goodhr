@@ -9,9 +9,11 @@ export function fixedWindowFeatures(features) {
   return features.replace(/(^|,)all(?=,|$)/, "$1menubar,toolbar,location,personalbar,status,scrollbars,extrachrome") + ",resizable=no";
 }
 
-/** 从大到小选第一档完整放得下的逻辑尺寸。 */
+/** 大档需要完整放下。紧凑档按可用区分别限制宽高，启动后锁定本次尺寸。 */
 export function selectFixedWindow(width, height) {
-  return [[1920, 1080], [1440, 810]].find(([w, h]) => w <= width && h <= height);
+  if (width < 1 || height < 1) return undefined;
+  if (width >= 1920 && height >= 1080) return { tier: "large", width: 1920, height: 1080 };
+  return { tier: "compact", width: Math.min(width, 1440), height: Math.min(height, 810) };
 }
 
 /** 读取窗口所在显示器的原生可用区，统一换算为 resizeTo 使用的逻辑单位。 */
@@ -88,7 +90,7 @@ export function applyFixedWindow(win) {
       report({ status: "too_small", available });
       return true;
     }
-    const [width, height] = size;
+    const { tier, width, height } = size;
     if (appWindow.chromeFlags & Ci.nsIWebBrowserChrome.CHROME_WINDOW_RESIZE) {
       report({ status: "unlocked", available });
       return true;
@@ -108,7 +110,7 @@ export function applyFixedWindow(win) {
       if (win.outerWidth === width && win.outerHeight === height) {
         try {
           lockMacWindow(win, baseWindow, width, height);
-          report({ status: "locked", width, height, available });
+          report({ status: "locked", tier, width, height, available });
         } catch (error) {
           Cu.reportError(error);
           report({ status: "unlocked", available });
@@ -116,7 +118,9 @@ export function applyFixedWindow(win) {
       } else if (Date.now() < deadline) {
         win.setTimeout(verify, 50);
       } else {
-        report({ status: "mismatch", available });
+        // 系统拒绝收小到可用区内时，避免用被裁切的窗口开始任务。
+        const clipped = win.outerWidth > available.width || win.outerHeight > available.height;
+        report({ status: clipped ? "too_small" : "mismatch", available });
       }
     }
     win.setTimeout(verify, 100);

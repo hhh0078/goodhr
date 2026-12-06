@@ -26,11 +26,13 @@ export function withFixedWindowReport(options: LaunchOptions, report: string): L
   };
 }
 
+type WindowTier = "large" | "compact";
+
 /** 读取可信浏览器界面写入的结果，确保招聘页面只在窗口锁定后打开。 */
-export async function waitForFixedWindow(report: string, context: ActionContext): Promise<{ width: number; height: number } | undefined> {
+export async function waitForFixedWindow(report: string, context: ActionContext): Promise<{ width: number; height: number; tier?: WindowTier } | undefined> {
   if (!report) return undefined;
   const deadline = Date.now() + 4000;
-  let result: { status?: string; width?: number; height?: number; available?: {width: number; height: number} } | undefined;
+  let result: { status?: string; width?: number; height?: number; tier?: WindowTier; available?: {width: number; height: number} } | undefined;
   while (Date.now() < deadline) {
     assertInputAllowed(context);
     try {
@@ -44,13 +46,14 @@ export async function waitForFixedWindow(report: string, context: ActionContext)
   }
   assertInputAllowed(context);
   if (result?.status === "locked" && typeof result.width === "number" && typeof result.height === "number") {
-    return {width: result.width, height: result.height};
+    const tier = result.tier;
+    return {width: result.width, height: result.height, ...(tier === "large" || tier === "compact" ? {tier} : {})};
   }
   const tooSmall = result?.status === "too_small";
   throw new WorkerError({
     code: tooSmall ? "VIEWPORT_TOO_SMALL" : "BROWSER_WINDOW_NOT_READY",
     message: tooSmall
-      ? "这块屏幕放不下 1440 × 810 的窗口，调低显示缩放或换块屏幕后再试"
+      ? "这块屏幕的可用区域放不下浏览器窗口，调低显示缩放或换块屏幕后再试"
       : "浏览器窗口没锁定好，请关闭后重开，或重新检查运行组件",
     action: context.action,
     step: "fixed_window",

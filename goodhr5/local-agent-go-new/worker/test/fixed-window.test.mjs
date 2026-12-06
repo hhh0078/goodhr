@@ -9,14 +9,22 @@ import { withFixedWindowReport, waitForFixedWindow } from '../dist/browser/sessi
 globalThis.Services = {env: {get: () => 'test-report'}};
 const {selectFixedWindow, fixedWindowFeatures, applyFixedWindow} = await import('../../internal/runtime/fixed_window.sys.mjs');
 
-/** 验证两个维度均放得下才可选档，小屏幕拒绝启动。 */
-test('选能完整放下的最大一档', () => {
-  assert.deepEqual(selectFixedWindow(2304, 1296), [1920, 1080]);
-  assert.deepEqual(selectFixedWindow(1920, 1080), [1920, 1080]);
-  assert.deepEqual(selectFixedWindow(1920, 1032), [1440, 810]);
-  assert.deepEqual(selectFixedWindow(1440, 810), [1440, 810]);
-  assert.equal(selectFixedWindow(1440, 809), undefined);
-  assert.equal(selectFixedWindow(1439, 1080), undefined);
+/** 验证小屏和不同宽高比使用同一紧凑档，两个方向分别贴合可用宽高。 */
+test('大档完整放下时启用，其他屏幕使用紧凑档', () => {
+  const examples = [
+    [2304, 1296, 'large', 1920, 1080],
+    [1920, 1080, 'large', 1920, 1080],
+    [1920, 1032, 'compact', 1440, 810],
+    [1440, 810, 'compact', 1440, 810],
+    [1366, 728, 'compact', 1366, 728],
+    [1179, 697, 'compact', 1179, 697],
+    [1600, 720, 'compact', 1440, 720],
+    [900, 1500, 'compact', 900, 810],
+  ];
+  for (const [availableWidth, availableHeight, tier, width, height] of examples) {
+    assert.deepEqual(selectFixedWindow(availableWidth, availableHeight), {tier, width, height});
+  }
+  assert.equal(selectFixedWindow(1280, 0), undefined);
 });
 
 /** 窗口保持标题栏和浏览器工具栏，由 Gecko 创建不可拖边的原生边框。 */
@@ -61,7 +69,7 @@ test('Windows 125% 缩放下选档并核对原生边框', () => {
     setTimeout(callback) { callback(); },
   };
   assert.equal(applyFixedWindow(win), true);
-  assert.deepEqual(report,{status:'locked',width:1920,height:1080,available:{width:2048,height:1113}});
+  assert.deepEqual(report,{status:'locked',tier:'large',width:1920,height:1080,available:{width:2048,height:1113}});
   assert.deepEqual(position,[-2400,0]);
 });
 
@@ -71,10 +79,10 @@ test('报告小屏和锁定失败', async (t) => {
   t.after(() => fs.rm(directory,{recursive:true,force:true}));
   const report = path.join(directory, 'result.json');
   const ctx = {action:'browser.start',trace_id:'fixed-window',request_id:'test',started_at:Date.now()};
-  await fs.writeFile(report, JSON.stringify({status:'too_small',available:{width:1280,height:720}}));
+  await fs.writeFile(report, JSON.stringify({status:'too_small',available:{width:160,height:100}}));
   await assert.rejects(waitForFixedWindow(report,ctx), {code:'VIEWPORT_TOO_SMALL',step:'fixed_window'});
   await fs.writeFile(report, JSON.stringify({status:'unlocked'}));
   await assert.rejects(waitForFixedWindow(report,ctx), {code:'BROWSER_WINDOW_NOT_READY'});
-  await fs.writeFile(report, JSON.stringify({status:'locked',width:1440,height:810}));
-  assert.deepEqual(await waitForFixedWindow(report,ctx), {width:1440,height:810});
+  await fs.writeFile(report, JSON.stringify({status:'locked',tier:'compact',width:1280,height:720}));
+  assert.deepEqual(await waitForFixedWindow(report,ctx), {tier:'compact',width:1280,height:720});
 });
