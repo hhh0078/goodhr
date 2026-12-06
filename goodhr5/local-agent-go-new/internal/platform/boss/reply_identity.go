@@ -83,7 +83,7 @@ func bossInboxPageURL(ctx context.Context, browser model.Browser, cfg model.Conf
 	return page, nil
 }
 
-// restoreBossInboxPage 在初始化和扫描时恢复唯一推荐页。当前仅有已配置的入口页时，保留原页并打开推荐页。
+// restoreBossInboxPage 只选回已存在的唯一推荐页，缺页时交由用户处理，不新开标签。
 func restoreBossInboxPage(ctx context.Context, browser model.Browser, cfg model.Config, pages []contract.PageInfo) (bool, error) {
 	var inbox contract.PageInfo
 	activeSource := false
@@ -111,12 +111,7 @@ func restoreBossInboxPage(ctx context.Context, browser model.Browser, cfg model.
 		}
 		return true, err
 	}
-	if !activeSource || len(pages) != 1 {
-		return false, nil
-	}
-	newTab := true
-	_, err := browser.OpenPage(ctx, contract.PageOpenRequest{URL: cfg.MessagesURL, NewTab: &newTab, WaitUntil: "domcontentloaded", TimeoutMS: 30000})
-	return true, err
+	return false, nil
 }
 
 // ensureBossConversationDrawer 复用全部联系人列表，收起时一次打开并验证；仅扫描允许恢复原推荐页。

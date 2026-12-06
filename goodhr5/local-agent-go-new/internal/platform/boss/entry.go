@@ -31,20 +31,15 @@ func (r *Runtime) InitializeGreetingPage(ctx context.Context, browser model.Brow
 	return common.ClickOptional(ctx, browser, cfg, "entry.dismiss")
 }
 
-// OpenMessagesPage 打开 Boss 消息页面。
+// OpenMessagesPage 右侧消息栏模式只复用已有页面，未配置消息栏的旧版普通入口保留地址兼容。
 func (r *Runtime) OpenMessagesPage(ctx context.Context, browser model.Browser, cfg model.Config) error {
-	if _, configured := cfg.Selectors["message.entry_unread_count"]; configured {
-		pages, err := browser.ListPages(ctx)
-		if err != nil {
-			return err
-		}
-		if page, currentErr := common.UniqueCurrentPageURLFromList(pages); currentErr == nil {
-			if visible, probeErr := bossHasInboxEntry(ctx, browser, cfg, page); visible || probeErr != nil {
-				return probeErr
-			}
-		}
+	_, drawer := cfg.Selectors["message.drawer"]
+	_, badge := cfg.Selectors["message.entry_unread_count"]
+	if !drawer && !badge {
+		return common.OpenVerifiedPage(ctx, browser, r.PlatformID(), cfg.MessagesURL, "消息页", cfg.MessagesURLs...)
 	}
-	return common.OpenVerifiedPage(ctx, browser, r.PlatformID(), cfg.MessagesURL, "消息页", cfg.MessagesURLs...)
+	_, err := bossInboxPageURL(ctx, browser, cfg, true)
+	return err
 }
 
 // InitializeMessagesPage 关闭 Boss 消息页可能出现的提示。

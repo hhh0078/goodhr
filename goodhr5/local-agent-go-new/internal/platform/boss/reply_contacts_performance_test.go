@@ -204,15 +204,9 @@ func (b *restoredInboxBrowser) UsePage(_ context.Context, request contract.PageU
 	return selected, nil
 }
 
-// OpenPage 验证只新增推荐页，并保留原来的独立消息页。
-func (b *restoredInboxBrowser) OpenPage(_ context.Context, req contract.PageOpenRequest) (contract.PageInfo, error) {
-	if req.NewTab == nil || !*req.NewTab || len(b.pages) != 1 {
-		return contract.PageInfo{}, fmt.Errorf("未保留原页")
-	}
-	b.pages[0].Current = false
-	page := contract.PageInfo{PageID: "1", URL: req.URL, Current: true}
-	b.pages = append(b.pages, page)
-	return page, nil
+// OpenPage 任何尝试打开或刷新 BOSS 标签页的行为都应使测试失败。
+func (b *restoredInboxBrowser) OpenPage(context.Context, contract.PageOpenRequest) (contract.PageInfo, error) {
+	panic("自动回复不能打开第二个 BOSS 页面")
 }
 
 // FindAll 模拟动态列表的旧行消失，其余读取转给已有联系人替身。
@@ -256,11 +250,13 @@ func TestBossRestoredInboxAndChangingRows(t *testing.T) {
 		t.Fatal("首页遮住唯一推荐页后未恢复", page, err)
 	}
 	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://example.test/messages", Current: true}}
-	if page, err := bossInboxPageURL(ctx, b, cfg, true); err != nil || page != cfg.MessagesURL || len(b.pages) != 2 {
-		t.Fatal("从独立消息页未进入推荐页", page, err)
-	}
-	if _, err := bossInboxPageURL(ctx, b, cfg, true); err != nil || len(b.pages) != 2 {
-		t.Fatal("第二轮重复打开推荐页", err)
+	for i := 0; i < 2; i++ {
+		if err := r.OpenMessagesPage(ctx, b, cfg); err == nil {
+			t.Fatal("缺少消息入口时不应通过启动核对")
+		}
+		if _, err := r.ScanUnreadConversations(ctx, b, cfg); err == nil || len(b.pages) != 1 || b.selected != 2 || !b.pages[0].Current {
+			t.Fatal("未找到已有推荐页时应停在原页", err)
+		}
 	}
 	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://other.test/", Current: true}, {PageID: "1", URL: cfg.MessagesURL}}
 	if _, err = bossInboxPageURL(ctx, b, cfg, true); err == nil || b.selected != 2 {
