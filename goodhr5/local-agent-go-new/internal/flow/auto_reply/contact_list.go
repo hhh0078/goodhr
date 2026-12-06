@@ -15,7 +15,7 @@ import (
 )
 
 // reviewAllContacts 仅记录任务范围内的联系人摘要，待核对项继续经过原有采集、消息去重与发送回执流程。
-func (f *Flow) reviewAllContacts(ctx context.Context, prepared shared.PreparedTask, rows []model.Conversation) ([]model.Conversation, map[string]cloud.AutoReplyListReview, error) {
+func (f *Flow) reviewAllContacts(ctx context.Context, prepared shared.PreparedTask, rows []model.Conversation, scanner unreadConversationScanner) ([]model.Conversation, map[string]cloud.AutoReplyListReview, error) {
 	if f.Cloud == nil || !f.Cloud.LocalAutoReplyEnabled() {
 		return nil, nil, failurediag.Wrap(fmt.Errorf("消息记录还没有准备好，暂不根据联系人列表回复"), failurediag.Detail{Source: "联系人列表", Operation: "核对变化", Reason: "服务器消息记录尚未准备好", Impact: "本轮没有打开候选人或发送消息"})
 	}
@@ -28,6 +28,9 @@ func (f *Flow) reviewAllContacts(ctx context.Context, prepared shared.PreparedTa
 	if target != nil {
 		scope = target.PlatformThreadID
 	}
+	// BOSS 能回传入口角标时，只按行级未读安排新会话。角标可能先归零，不能压掉仍可见的红点。
+	counter, counted := scanner.(model.AutoReplyUnreadCounter)
+	unreadOnly := prepared.Platform.ID == "boss" && target == nil && counted && counter.AutoReplyInboxUnread() != nil
 	byThread := make(map[string]model.Conversation, len(rows))
 	observations := make([]cloud.AutoReplyListObservation, 0, len(rows))
 	for _, row := range rows {
@@ -39,7 +42,7 @@ func (f *Flow) reviewAllContacts(ctx context.Context, prepared shared.PreparedTa
 		if thread == "" || signature == "" {
 			return nil, nil, failurediag.Wrap(fmt.Errorf("有一条联系人记录的身份或摘要不完整，稍后重新查看"), failurediag.Detail{Source: "联系人列表", Operation: "核对变化", Reason: "联系人稳定编号或变化摘要缺失", Impact: "本轮没有打开候选人或发送消息"})
 		}
-		obs := cloud.AutoReplyListObservation{ThreadID: thread, Signature: signature, Unread: row.Unread}
+		obs := cloud.AutoReplyListObservation{ThreadID: thread, Signature: signature, Unread: row.Unread, UnreadOnly: unreadOnly}
 		if preview := strings.TrimSpace(row.Summary); preview != "" {
 			obs.PreviewDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(preview)))
 		}

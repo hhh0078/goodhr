@@ -73,18 +73,18 @@ func TestBossStartupUnreadIncludesExistingBaseline(t *testing.T) {
 				oldRows := append([]model.Conversation(nil), rows...)
 				oldRows[20].Unread = false
 				oldRows[20].Fields = map[string]string{"contact_list_signature": common.AutoReplyContactListSignature(rows[20].Name, rows[20].Summary, b.rows[20].Text, "")}
-				if pending, _, err := f.reviewAllContacts(context.Background(), prepared, oldRows); err != nil || len(pending) != 0 {
+				if pending, _, err := f.reviewAllContacts(context.Background(), prepared, oldRows, nil); err != nil || len(pending) != 0 {
 					t.Fatal("旧版本基线准备失败", err)
 				}
 			}
-			pending, reviews, err := f.reviewAllContacts(context.Background(), prepared, rows)
+			pending, reviews, err := f.reviewAllContacts(context.Background(), prepared, rows, nil)
 			if err != nil || len(pending) != 1 || pending[0].PlatformThreadID != "1020-0" || !reviews["1020-0"].After.IsZero() {
 				t.Fatalf("启动前未读没有解除监听时间限制：pending=%d reviews=%d err=%v", len(pending), len(reviews), err)
 			}
 			if err = f.Cloud.AckAutoReplyList(context.Background(), credentials(prepared), "boss", prepared.Request.PlatformAccountID, "", reviews["1020-0"]); err != nil {
 				t.Fatal(err)
 			}
-			pending, _, err = f.reviewAllContacts(context.Background(), prepared, rows)
+			pending, _, err = f.reviewAllContacts(context.Background(), prepared, rows, nil)
 			if err != nil || len(pending) != 0 {
 				t.Fatal("相同未读确认后重复进入列表队列", pending, err)
 			}
@@ -115,7 +115,7 @@ func TestBossAllContactsScanToFlowContract(t *testing.T) {
 				t.Fatalf("BOSS扫描违反全部列表合同：%s", row.Key)
 			}
 		}
-		pending, _, err := f.reviewAllContacts(context.Background(), prepared, rows)
+		pending, _, err := f.reviewAllContacts(context.Background(), prepared, rows, nil)
 		if err != nil {
 			t.Fatalf("成功扫描后在Flow列表核对阶段失败：%v", err)
 		}
@@ -152,4 +152,60 @@ func TestAllContactBusinessFailureLogsItsOwnStage(t *testing.T) {
 	if err == nil || logger.step != "review_contact_list" || len(failurediag.Details(logger.err)) != 1 {
 		t.Fatalf("扫描业务失败错报页面初始化：step=%s error=%v", logger.step, err)
 	}
+}
+
+// bossCountedScanner 模拟同一设备回传的本轮消息角标，nil 代表旧设备没有此能力。
+type bossCountedScanner struct {
+	captureUnreadScanner
+	total *int
+}
+
+// AutoReplyInboxUnread 返回测试指定的本轮总未读数。
+func (s bossCountedScanner) AutoReplyInboxUnread() *int { return s.total }
+
+// TestBossCountedInboxOnlyOpensUnread 核对旧轮查、翻页、角标延迟、相同来信重新变未读及旧设备兼容。
+func TestBossCountedInboxOnlyOpensUnread(t *testing.T) {
+	f, prepared := newReliabilityFlow(t, "")
+	b, cfg := bossContractFixture()
+	f.Browser, prepared.Platform = b, cfg
+	ctx := context.Background()
+	runtime := boss.NewRuntime()
+	total := 0
+	scanner := bossCountedScanner{total: &total}
+	// check 用真实的联系人解析和列表事务核对本轮入队结果。
+	check := func(s bossCountedScanner, n, want int) {
+		t.Helper()
+		rows, err := runtime.ScanUnreadConversations(ctx, b, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending, reviews, err := f.reviewAllContacts(ctx, prepared, rows[:n], s)
+		if err != nil || len(pending) != want || (want == 1 && pending[0].PlatformThreadID != "1020-0") {
+			t.Fatalf("入队错误：总角标=%v 期望=%d 实际=%d err=%v", s.total, want, len(pending), err)
+		}
+		if want == 1 && s.total != nil {
+			v := reviews["1020-0"]
+			if !v.After.IsZero() {
+				t.Fatal("未读被旧的列表时间限制")
+			}
+			if err := f.Cloud.AckAutoReplyList(ctx, credentials(prepared), "boss", prepared.Request.PlatformAccountID, "", v); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check(bossCountedScanner{}, 21, 0)
+	b.rows[20].Fields["last_message"] = "内容变化"
+	b.rows[20].Text = "合成人选20 内容变化 今天"
+	check(bossCountedScanner{}, 21, 1)
+	check(scanner, 51, 0)
+	b.rows[20].Fields["unread_count"] = "1"
+	check(scanner, 51, 1)
+	check(scanner, 51, 0)
+	b.rows[20].Fields["unread_count"] = ""
+	check(scanner, 51, 0)
+	total = 2
+	b.rows[22].Fields["last_message"] = "已读回执"
+	b.rows[22].Text = "合成人选22 已读回执 今天"
+	b.rows[20].Fields["unread_count"] = "1"
+	check(scanner, 51, 1)
 }

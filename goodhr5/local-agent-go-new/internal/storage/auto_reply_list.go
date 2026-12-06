@@ -14,6 +14,7 @@ import (
 type AutoReplyListObservation struct {
 	ThreadID, Signature string
 	Unread              bool // 已核实的可见未读；首次扫描允许读取启动前未回复的来信。
+	UnreadOnly          bool // 有独立未读证据时，已读行仅用于更新基线，不产生轮查任务。
 	PreviewDigest       string
 	ActivityTime        *time.Time
 }
@@ -153,6 +154,16 @@ func (t *AutoReplyTx) ObserveAutoReplyList(platform, account, target string, ite
 		old, exists := saved[key]
 		r := old
 		changed := exists && (old.signature != sig || old.preview != preview)
+		// 翻页新加载的旧联系人、已读回执和旧轮查待办都不能触发打开。保留已读基线，以便同文新消息再次变为未读时可识别。
+		if o.UnreadOnly && !o.Unread {
+			if !exists || changed || old.pending {
+				r = autoReplyListRow{signature: sig, preview: preview, revision: max(now.UnixNano(), old.revision+1), checked: now.UnixNano()}
+				if err := t.saveListRow(platform, account, scope, key, r); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
 		if !exists || changed {
 			r.signature, r.preview, r.witness = sig, preview, ""
 			r.revision = max(now.UnixNano(), old.revision+1)
@@ -173,7 +184,7 @@ func (t *AutoReplyTx) ObserveAutoReplyList(platform, account, target string, ite
 			recent := o.ActivityTime != nil && !o.ActivityTime.Before(now.Truncate(time.Minute)) && !o.ActivityTime.After(now)
 			if changed || newThread || known[o.ThreadID] || recent || o.Unread {
 				r.pending = true
-				if !old.pending {
+				if !old.pending || o.UnreadOnly {
 					r.after = previous
 					if known[o.ThreadID] || o.Unread {
 						r.after = 0
@@ -193,7 +204,7 @@ func (t *AutoReplyTx) ObserveAutoReplyList(platform, account, target string, ite
 			}
 		}
 		// 已登记的核对也可能被本地恢复任务挤到下一轮，保留名额必须覆盖它。
-		if known[o.ThreadID] && (!r.pending || reserveTurn) && now.Sub(time.Unix(0, r.checked)) >= time.Minute &&
+		if !o.UnreadOnly && known[o.ThreadID] && (!r.pending || reserveTurn) && now.Sub(time.Unix(0, r.checked)) >= time.Minute &&
 			(probe.ThreadID == "" || r.checked < probeRow.checked) {
 			probe, probeRow = o, r
 		}
