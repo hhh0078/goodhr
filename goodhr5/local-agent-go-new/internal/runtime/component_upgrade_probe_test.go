@@ -58,6 +58,7 @@ func TestCamoufoxUpgradeCompatibilityProbe(t *testing.T) {
 		{name: "bookmark_toolbar", run: EnsureCamoufoxBookmarkToolbar},
 		{name: "bookmark_widget", run: EnsureCamoufoxBookmarkWidget},
 		{name: "native_downloads", run: EnsureCamoufoxNativeDownloads},
+		{name: "fixed_window", run: EnsureCamoufoxFixedWindow},
 		{name: "chinese_language_pack", run: EnsureChineseLanguagePack},
 	}
 	for _, check := range checks {

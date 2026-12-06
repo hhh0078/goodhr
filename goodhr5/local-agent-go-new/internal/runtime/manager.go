@@ -183,6 +183,11 @@ func (m *Manager) EnsureWorker(ctx context.Context) error {
 		if err := EnsureCamoufoxFontRendering(m.CamoufoxDir()); err != nil {
 			return fmt.Errorf("浏览器中文显示设置还没准备好，请重新安装运行组件后再试：%w", err)
 		}
+		if goruntime.GOOS == "darwin" || goruntime.GOOS == "windows" {
+			if err := EnsureCamoufoxFixedWindow(m.CamoufoxDir()); err != nil {
+				return fmt.Errorf("浏览器窗口锁定设置还没准备好，请关闭浏览器后重试：%w", err)
+			}
+		}
 		if err := EnsureBundledUBO(m.CamoufoxDir()); err != nil {
 			return fmt.Errorf("浏览器内置扩展没准备好，请重试：%w", err)
 		}

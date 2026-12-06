@@ -34,6 +34,7 @@ import { pageURLContainsTarget, safeURL } from "./navigation.js";
 import { trackPageDiagnostics } from "./page-diagnostics.js";
 import { BrowserLifecycle } from "./browser-lifecycle.js";
 import { buildLaunchOptions } from "./launch-options.js";
+import { createFixedWindowReport, removeFixedWindowReport, waitForFixedWindow, withFixedWindowReport } from "./fixed-window.js";
 import { nativeInputSafetyDiagnostic } from "./native-input-safety.js";
 import { focusCurrentBrowserWindow, type WindowFocusResult } from "./window-focus.js";
 import { assertInputAllowed } from "../primitives/input-lifecycle.js";
@@ -72,6 +73,7 @@ export class BrowserSession {
     actionContext: ActionContext,
   ): Promise<BrowserStatusResult> {
     const step = "start_browser";
+    let windowReport = "";
     const pageRequest: PageOpenRequest | null = request.url
       ? {
           url: request.url,
@@ -132,6 +134,7 @@ export class BrowserSession {
         this.clearSessionReferences();
       }
 
+      windowReport = await createFixedWindowReport(request.headless);
       await this.downloadManager.prepare(request.downloads_path);
       assertInputAllowed(actionContext);
       this.lifecycle.begin();
@@ -163,7 +166,7 @@ export class BrowserSession {
         this.context = await firefox.launchPersistentContext(
           this.userDataDir,
           {
-            ...options,
+            ...withFixedWindowReport(options, windowReport),
             viewport: null,
           },
         );
@@ -173,18 +176,27 @@ export class BrowserSession {
         const options = await buildLaunchOptions(request, actionContext);
         options.firefoxUserPrefs = { ...options.firefoxUserPrefs, ...nativeDownloadPrefs };
         assertInputAllowed(actionContext);
-        this.browser = await firefox.launch(options);
+        this.browser = await firefox.launch(withFixedWindowReport(options, windowReport));
         this.context = await this.browser.newContext({
           viewport: null,
           ...(request.user_agent ? { userAgent: request.user_agent } : {}),
         });
       }
       this.registerContext(this.context);
+      let windowSize;
+      try {
+        assertInputAllowed(actionContext);
+        this.currentPage =
+          this.context.pages().find((item) => !item.isClosed()) ??
+          (await this.context.newPage());
+        windowSize = await waitForFixedWindow(windowReport, actionContext);
+      } catch (error) {
+        // 本次新窗口尚未打开任务页面，尺寸未就绪时关闭它，避免重试绕过选档。
+        await this.dispose().catch(() => undefined);
+        throw error;
+      }
       await this.downloadManager.waitForReady();
       assertInputAllowed(actionContext);
-      this.currentPage =
-        this.context.pages().find((item) => !item.isClosed()) ??
-        (await this.context.newPage());
       this.registerPage(this.currentPage);
       if (pageRequest) {
         await this.open(
@@ -198,7 +210,7 @@ export class BrowserSession {
         reused: false,
         current_url: status.current_url,
         diagnostic: true,
-        output: { reused: false, current_url: safeURL(status.current_url), native_input_patch: nativeInputSafetyDiagnostic() },
+        output: { reused: false, current_url: safeURL(status.current_url), native_input_patch: nativeInputSafetyDiagnostic(), ...(windowSize ? { window_size: windowSize } : {}) },
       });
       return status;
     } catch (error) {
@@ -211,8 +223,10 @@ export class BrowserSession {
         retryable: true,
       });
       this.logger.failure(actionContext, normalized);
-      // 启动或复用中的错误只记日志；已有窗口留给用户检查，不自动关闭。
+      // 已有窗口留给用户检查，不自动关闭。
       throw normalized;
+    } finally {
+      await removeFixedWindowReport(windowReport).catch(() => undefined);
     }
   }
 
