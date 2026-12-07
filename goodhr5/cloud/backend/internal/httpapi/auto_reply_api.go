@@ -400,5 +400,5 @@ func newAutoReplyErrorID() string {
 
 // publicAutoReplyPosition 返回自动回复配置需要的最小岗位信息。
 func publicAutoReplyPosition(position Position) map[string]any {
-	return map[string]any{"id": position.ID, "name": position.Name, "platform_id": position.PlatformID, "status": position.Status, "output_structured_resume": position.CommonConfig["output_structured_resume"] == true}
+	return map[string]any{"id": position.ID, "name": position.Name, "platform_id": position.PlatformID, "status": position.Status, "output_structured_resume": true}
 }

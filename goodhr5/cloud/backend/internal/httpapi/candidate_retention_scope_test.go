@@ -78,7 +78,7 @@ func TestTemporaryRetentionPreservesUnrelatedLibraryRecords(t *testing.T) {
 	}
 }
 
-// TestTemporaryRetentionProtectsAllActors 验证主档与未入库缓存均保护任一成员的新资料、手机或真实沟通，全部过期才精确清除同源全部成员。
+// TestTemporaryRetentionProtectsAllActors 验证主档按创建时间计龄且跨成员保护手机，旧缓存仍按最近活动计龄。
 func TestTemporaryRetentionProtectsAllActors(t *testing.T) {
 	for _, canonical := range []bool{false, true} {
 		for _, protection := range []string{"phone", "communication", "profile", "expired"} {
@@ -126,7 +126,7 @@ func TestTemporaryRetentionProtectsAllActors(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := 2
-				if protection == "expired" {
+				if protection == "expired" || (canonical && protection != "phone") {
 					want = 0
 				}
 				if count != want {

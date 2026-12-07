@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// agentSaveCandidate 仅在岗位明确开启结构化输出后保存清洗结果，原文和聊天由独立的服务器沟通记录保存。
+// agentSaveCandidate 接收服务器自动回复的结构化资料，旧客户端仍须校验上传权限。
 func (s *AutoReplyService) agentSaveCandidate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeAutoReplyError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "结构化简历这里只支持保存")
@@ -20,7 +20,7 @@ func (s *AutoReplyService) agentSaveCandidate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	requestContext, position, ok := s.positionRequestContext(w, r, payload.PositionID, true, true)
-	if !ok || !allowAutoReplyStructuredResult(w, position) {
+	if !ok || (!authorizedAutoReplyRuntime(r) && !allowAutoReplyStructuredResult(w, position)) {
 		return
 	}
 	if payload.ReopenProof != nil && requestContext.Session.Kind == extensionSessionKind {
@@ -35,12 +35,12 @@ func (s *AutoReplyService) agentSaveCandidate(w http.ResponseWriter, r *http.Req
 		writeAutoReplyError(w, http.StatusBadRequest, "CANDIDATE_SOURCE_REQUIRED", "简历来源还没对上，请稍后重试")
 		return
 	}
-	fields, err := candidateMutationFields(map[string]any{
+	fields, err := autoReplyResumeFields(map[string]any{
 		"candidate_name": payload.CandidateName, "birth_ym": payload.BirthYM,
 		"phone": payload.Phone, "email": payload.Email, "gender": payload.Gender,
 		"wechat": payload.Wechat, "birth_ym_precision": payload.BirthYMPrecision,
 		"avatar_data_url": payload.AvatarDataURL,
-	}, true)
+	}, authorizedAutoReplyRuntime(r))
 	if err != nil {
 		writeAutoReplyError(w, http.StatusBadRequest, "CANDIDATE_VALIDATION_FAILED", err.Error())
 		return
@@ -82,7 +82,19 @@ func (s *AutoReplyService) agentSaveCandidate(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "candidate_id": profile.ID})
 }
 
-// allowAutoReplyStructuredResult 以服务端岗位开关再次确认本地结构化结果的上传权限。
+// autoReplyResumeFields 仅服务器自动回复允许缺手机号，姓名和非空号码仍执行简历库校验。
+func autoReplyResumeFields(values map[string]any, server bool) (map[string]any, error) {
+	if server && strings.TrimSpace(candidateString(values, "phone")) == "" {
+		if strings.TrimSpace(candidateString(values, "candidate_name")) == "" {
+			return nil, errors.New("请先填写候选人姓名")
+		}
+		delete(values, "phone")
+		return candidateMutationFields(values, false)
+	}
+	return candidateMutationFields(values, true)
+}
+
+// allowAutoReplyStructuredResult 仅兼容没有服务器凭证的旧客户端，不能凭岗位编号绕过上传限制。
 func allowAutoReplyStructuredResult(w http.ResponseWriter, position Position) bool {
 	if position.CommonConfig["output_structured_resume"] != true {
 		writeAutoReplyError(w, http.StatusForbidden, "STRUCTURED_RESUME_DISABLED", "这个岗位还没有开启自动整理简历")

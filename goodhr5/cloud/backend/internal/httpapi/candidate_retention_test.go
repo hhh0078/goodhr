@@ -76,17 +76,17 @@ func retentionProfile(t *testing.T, db *sql.DB, tenant, user, source, phone stri
 	return id
 }
 
-// TestTemporaryRetentionRechecksInsideDelete 验证相同简历版本下新沟通或补手机号也可阻止已经选中的过期清理。
+// TestTemporaryRetentionRechecksInsideDelete 验证相同简历版本下补手机号仍可阻止已选中的过期清理。
 func TestTemporaryRetentionRechecksInsideDelete(t *testing.T) {
 	db, store, tenant, user := retentionPostgresFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	cutoff := now.Add(-30 * 24 * time.Hour)
-	for _, kind := range []string{"communication", "phone"} {
+	for _, kind := range []string{"phone", "normalized"} {
 		t.Run(kind, func(t *testing.T) {
 			id := retentionProfile(t, db, tenant, user, kind, "", cutoff.Add(-time.Hour), nil)
-			if kind == "communication" {
-				if _, err := db.Exec(`UPDATE candidate_profiles SET last_communication_at=$2 WHERE id=$1`, id, now); err != nil {
+			if kind == "normalized" {
+				if _, err := db.Exec(`UPDATE candidate_profiles SET normalized_phone='13800000000' WHERE id=$1`, id); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -129,7 +129,7 @@ func TestTemporaryRetentionJobKeepsFreshAndPhone(t *testing.T) {
 	for _, item := range []struct {
 		id   string
 		want int
-	}{{old, 0}, {masked, 0}, {boundary, 1}, {active, 1}, {formal, 1}} {
+	}{{old, 0}, {masked, 1}, {boundary, 1}, {active, 0}, {formal, 1}} {
 		var count int
 		if err := db.QueryRow(`SELECT count(*) FROM candidate_profiles WHERE id=$1`, item.id).Scan(&count); err != nil || count != item.want {
 			t.Fatal("保留边界不符", count, item.want, err)
@@ -325,5 +325,45 @@ func TestTemporaryRetentionCleansCacheWithoutLibrary(t *testing.T) {
 	}
 	if err := db.QueryRow(`SELECT count(*) FROM auto_reply_cloud_entities WHERE tenant_id=$1 AND kind IN ('messages','conversations','identities') AND id LIKE '%expired-cache'`, tenant).Scan(&count); err != nil || count != 0 {
 		t.Fatal("临时聊天和身份残留", count, err)
+	}
+}
+
+// TestNextResumeCleanup 验证容器使用 UTC 时仍按北京时间凌晨两点调度，触发后不重复。
+func TestNextResumeCleanup(t *testing.T) {
+	first := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	if !nextResumeCleanup(first.Add(-time.Second)).Equal(first) || !nextResumeCleanup(first).Equal(first.Add(24*time.Hour)) {
+		t.Fatal("北京时间清理时刻错误")
+	}
+}
+
+// TestTemporaryRetentionAttachmentOnly 验证无在线快照的自动回复附件也能入库，过期时通过原删除事务清理岗位关联。
+func TestTemporaryRetentionAttachmentOnly(t *testing.T) {
+	f := newEditableFactFixture(t)
+	applyCandidatePurgeSchema(t, f.db)
+	store := NewPostgresCandidateStore(f.db)
+	in := CandidateProfileInput{TenantID: f.tenant, UserEmail: "fact-hr@example.test", AutoReplyPositionID: f.pos, PlatformID: "liepin", PlatformCandidateID: "attachment-source", CandidateName: "附件合成人选", Ext: map[string]any{"structured_fields": map[string]any{}}}
+	profile, err := store.SaveCandidateProfile(in)
+	if err != nil || profile.ID == "" {
+		t.Fatal("无号码附件入库失败", err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err = f.db.Exec("UPDATE candidate_profiles SET created_at=$1,updated_at=now() WHERE id=$2", now.Add(-31*24*time.Hour), profile.ID); err != nil {
+		t.Fatal(err)
+	}
+	s := &CandidateRetentionService{store: store}
+	ctx := context.Background()
+	job, err := scanCandidateRetentionJob(s.enqueueDay(ctx, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.Exec("UPDATE candidate_retention_jobs SET status='running' WHERE id=$1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.runJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = f.db.QueryRow("SELECT (SELECT count(*) FROM candidate_profiles WHERE id=$1)+(SELECT count(*) FROM candidate_engagements WHERE candidate_id=$1)+(SELECT count(*) FROM candidate_profile_sources WHERE candidate_id=$1)", profile.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatal("附件简历或关联记录未清理", count, err)
 	}
 }

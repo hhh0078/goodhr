@@ -518,7 +518,7 @@ for (const width of [1366, 390]) {
     await dialog.getByRole("textbox", { name: "自动回复岗位描述", exact: true }).fill("合成新说明，绝不提交真实资料");
     await dialog.getByRole("switch", { name: "开启岗位自动回复", exact: true }).click();
     await expect(dialog.getByRole("switch", { name: "开启岗位自动回复", exact: true })).not.toBeChecked();
-    await expect(dialog.getByText("岗位里将“是否生成简历”选为“需要”，资料和推荐报告才会进简历库。")).toBeVisible();
+    await expect(dialog.getByText("自动回复会生成并复用简历，无需手机号。入库超过 30 天仍无手机号的简历，每晚会自动清理。")).toBeVisible();
     mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, `config-${width}.png`), fullPage: true, animations: "disabled" });
     await dialog.getByRole("button", { name: "保存配置", exact: true }).click();

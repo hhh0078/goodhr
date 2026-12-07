@@ -3,16 +3,26 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"goodhr5/cloud/backend/internal/httpapi"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--backfill-reply-profile" {
+		if err := backfillReplyProfiles(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	logPath, err := setupLogger()
 	if err != nil {
 		log.Fatalf("setup logger failed: %v", err)
@@ -51,4 +61,29 @@ func setupLogger() (string, error) {
 	log.SetOutput(io.MultiWriter(os.Stdout, file))
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	return logPath, nil
+}
+
+// backfillReplyProfiles 仅在运维明确给出运行编号和会话清单时补录，禁止全表操作或打印候选人资料。
+func backfillReplyProfiles(args []string) error {
+	if len(args) < 2 || len(args) > 101 {
+		return errors.New("请提供运行编号和 1 至 100 个会话编号")
+	}
+	dsn := httpapi.LoadConfigFromEnv().PostgresDSN
+	if dsn == "" {
+		return errors.New("缺少数据库连接")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	for i, conversation := range args[1:] {
+		if _, err := httpapi.BackfillReplyProfile(ctx, db, args[0], conversation); err != nil {
+			return fmt.Errorf("第 %d 份补录未通过，已停止，请核对来源和版本（%T）", i+1, err)
+		}
+	}
+	log.Printf("本次已核实 %d 份在线资料", len(args)-1)
+	return nil
 }

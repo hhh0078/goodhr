@@ -161,7 +161,7 @@ func onlineProfileFixture(t *testing.T, platform string) (*Flow, shared.Prepared
 	return f, p, pos, conv, snapshot, state, runtime, responder, calls, canonical
 }
 
-// TestOnlineProfileAIAndCachePromotion 验证Boss确实走服务器图片AI，缓存模式不开正式库，后续开入库只重发文字缓存而不再识别。
+// TestOnlineProfileAIAndCachePromotion 验证Boss确实走服务器图片AI，旧缓存即使关闭打招呼生成简历也必须入库，再次回复直接复用。
 func TestOnlineProfileAIAndCachePromotion(t *testing.T) {
 	f, p, pos, conv, snapshot, state, r, responder, calls, canonical := onlineProfileFixture(t, "boss")
 	ctx := context.Background()
@@ -175,14 +175,14 @@ func TestOnlineProfileAIAndCachePromotion(t *testing.T) {
 	if next.Candidate.OnlineProfile.SourceKey != "image-profile" || len(next.Candidate.OnlineProfile.Profile.Screenshots) != 0 {
 		t.Fatal("实际图源被替换或截图进入缓存")
 	}
-	if _, err = f.prepareOnlineProfile(ctx, p, r, *pos, conv, snapshot, next); err != nil || r.reads != 1 || responder.visionCalls != 1 || *calls != 1 {
-		t.Fatal("普通轮次重复打开或重复AI", err)
-	}
-	pos.Position.OutputStructuredResume = true
+	pos.Position.OutputStructuredResume = false
 	*canonical = "new-canonical-id"
 	latest, err := f.prepareOnlineProfile(ctx, p, r, *pos, conv, snapshot, next)
 	if err != nil || r.reads != 1 || responder.visionCalls != 1 || *calls != 2 || latest.Candidate.OnlineProfile.CandidateID != *canonical {
-		t.Fatal("启用入库没有复用服务器缓存", err)
+		t.Fatal("关闭打招呼生成简历时没有补入自动回复缓存", err)
+	}
+	if _, err = f.prepareOnlineProfile(ctx, p, r, *pos, conv, snapshot, latest); err != nil || r.reads != 1 || responder.visionCalls != 1 || *calls != 2 {
+		t.Fatal("已有简历重复抓取、识别或入库", err)
 	}
 }
 

@@ -22,13 +22,13 @@ type autoReplyOnlineProfileRequest struct {
 type onlineProfileStoreInput struct {
 	Scope             CandidateLibraryScope
 	UserID, MachineID string
-	Structured        bool
+	RequireCache      bool // 仅补录工具要求已核实的当前代缓存，不能凭命令行提供简历内容。
 	Request           autoReplyOnlineProfileRequest
 	cachedProof       bool   // 仅服务端核实同actor/current代缓存后可复用旧设备的真实读取收据。
 	cachedCandidateID string // 缓存已有canonical时不得因换设备改绑为另一份资料。
 }
 
-// autoReplyOnlineProfileResult 区分简历库编号与自动回复缓存；关闭正式入库时编号明确为空。
+// autoReplyOnlineProfileResult 区分简历库编号与自动回复缓存；缺少手机也返回正式编号。
 type autoReplyOnlineProfileResult struct {
 	CandidateID string                   `json:"candidate_id"`
 	MatchStatus string                   `json:"match_status"`
@@ -101,7 +101,7 @@ func (s *AutoReplyService) agentOnlineProfile(w http.ResponseWriter, r *http.Req
 	}
 	result, err := store.saveOnlineProfile(r.Context(), onlineProfileStoreInput{
 		Scope:  CandidateLibraryScope{TenantID: a.Tenant.ID, UserEmail: a.Session.Email, IsAdmin: a.IsAdmin},
-		UserID: userID, MachineID: strings.TrimSpace(r.Header.Get("X-GoodHR-Machine-ID")), Structured: position.CommonConfig["output_structured_resume"] == true, Request: in,
+		UserID: userID, MachineID: strings.TrimSpace(r.Header.Get("X-GoodHR-Machine-ID")), Request: in,
 	})
 	if err != nil {
 		writeAutoReplyStoreError(w, err, "在线资料还没存好，请稍后重试")

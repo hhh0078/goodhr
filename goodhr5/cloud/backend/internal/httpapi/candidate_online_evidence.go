@@ -118,6 +118,7 @@ func verifyOnlineReplyEvidence(ctx context.Context, tx *sql.Tx, in onlineProfile
 	if err != nil {
 		return evidence, err
 	}
+	var firstInbound time.Time
 	for rows.Next() {
 		var raw []byte
 		if err = rows.Scan(&raw); err != nil {
@@ -140,8 +141,16 @@ func verifyOnlineReplyEvidence(ctx context.Context, tx *sql.Tx, in onlineProfile
 		if evidence.DeletionSequence > 0 && (hash != c.ReopenInboundHash || !message.At.Equal(c.ReopenInboundAt)) {
 			continue
 		}
-		evidence.InboundAt, evidence.InboundHash = *message.At, hash
-		break
+		// 已核验的旧缓存可能早于最近一条新消息。保留最新沟通时间，同时要求原读取命令前已有真实来信。
+		if evidence.InboundAt.IsZero() || message.At.After(evidence.InboundAt) {
+			evidence.InboundAt, evidence.InboundHash = *message.At, hash
+		}
+		if firstInbound.IsZero() || message.At.Before(firstInbound) {
+			firstInbound = *message.At
+		}
+		if !in.cachedProof || evidence.DeletionSequence > 0 {
+			break
+		}
 	}
 	err = rows.Err()
 	rows.Close()
@@ -170,7 +179,7 @@ func verifyOnlineReplyEvidence(ctx context.Context, tx *sql.Tx, in onlineProfile
 			At         time.Time `json:"updated_at"`
 			ResultCode string    `json:"result_code"`
 		}
-		if json.Unmarshal(raw, &command) != nil || command.PositionID != request.PositionID || command.MachineID == "" || (command.MachineID != in.MachineID && !in.cachedProof) || command.ThreadID != c.ThreadID || canonicalReplyAccountKey(request.PlatformID, command.AccountID) != canonicalReplyAccountKey(request.PlatformID, request.PlatformAccountID) || command.ResultCode != "" || command.At.IsZero() || command.At.After(now) || command.At.Before(evidence.InboundAt) || (!evidence.DeletedAt.IsZero() && !command.At.After(evidence.DeletedAt)) {
+		if json.Unmarshal(raw, &command) != nil || command.PositionID != request.PositionID || command.MachineID == "" || (command.MachineID != in.MachineID && !in.cachedProof) || command.ThreadID != c.ThreadID || canonicalReplyAccountKey(request.PlatformID, command.AccountID) != canonicalReplyAccountKey(request.PlatformID, request.PlatformAccountID) || command.ResultCode != "" || command.At.IsZero() || command.At.After(now) || command.At.Before(firstInbound) || (!evidence.DeletedAt.IsZero() && !command.At.After(evidence.DeletedAt)) {
 			continue
 		}
 		if command.At.After(evidence.CapturedAt) {

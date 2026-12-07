@@ -2577,7 +2577,7 @@ export default function PositionsPage() {
                               />
                             </Form.Item>
                             <ChoiceCards
-                              label="是否生成简历"
+                              label="打招呼时是否生成简历"
                               value={form.output_structured_resume}
                               onChange={(value) =>
                                 setForm({
@@ -2589,13 +2589,13 @@ export default function PositionsPage() {
                                 {
                                   value: false,
                                   label: "不需要",
-                                  description: "AI消耗少、不会存简历。",
+                                  description: "打招呼时不存简历，自动回复仍会入库。",
                                 },
                                 {
                                   value: true,
                                   label: "需要",
                                   description:
-                                    "AI消耗多，会把信息放到简历库里。",
+                                    "打招呼时也生成简历，AI 消耗会增加。",
                                 },
                               ]}
                             />
