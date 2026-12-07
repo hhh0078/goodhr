@@ -2,7 +2,7 @@
 import { positionDetailMode } from "./position-detail-mode.ts";
 
 export const MINIMUM_POSITION_BALANCE_YUAN = 0.1;
-export const INSUFFICIENT_START_BALANCE_MESSAGE = "余额不足0.1元，请充值后再试。";
+export const INSUFFICIENT_START_BALANCE_MESSAGE = "当前余额不足 0.1 元，请充值余额或订阅后再试。";
 export const POSITION_RECREATE_MESSAGE = "这个岗位还在使用旧版配置，暂时不能启动。请先复制岗位名称和要求，再删除该岗位并重新创建。";
 
 /** positionRequiresRecreate 根据云端原始配置标记判断是否必须重建，兼容旧接口的原始模式字段。 */

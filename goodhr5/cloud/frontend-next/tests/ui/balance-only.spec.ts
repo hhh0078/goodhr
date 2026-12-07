@@ -26,10 +26,13 @@ for (const width of [1366, 390]) {
     await balance.click();
     const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/当前余额不足|套餐可用额度不足/)).toHaveCount(0);
     await expect(dialog.getByText("合成低价模型 (synthetic-a)", { exact: true })).toBeVisible();
-    await dialog.getByLabel("模型名称", { exact: true }).click();
+    await expect(dialog.getByText("输入 ¥0.10 / 输出 ¥0.20 · 每百万 Token", { exact: true })).toBeVisible();
+    await dialog.getByLabel("当前模型", { exact: true }).click();
     await page.locator(".ant-select-item-option").filter({ hasText: "合成视觉模型" }).click();
     await expect(dialog.getByText("合成视觉模型 (synthetic-b)", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("输入 ¥0.30 / 输出 ¥0.40 · 每百万 Token", { exact: true })).toBeVisible();
     await expect.poll(() => writes.length).toBe(1);
     expect(config.model).toBe(models[1].id);
     await expect(dialog.getByRole("button", { name: "去支付", exact: true })).toBeEnabled();
@@ -77,7 +80,7 @@ for (const width of [1366, 390]) {
   });
 }
 
-/** 余额启动回归：用页面已有12元、服务器最新0.0522元验证先读最新余额，充值只打开既有弹框。 */
+/** 余额启动回归：用页面已有12元、服务器最新0.0522元验证两种启动入口直接打开购买弹框。 */
 for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"]) test(`${entry}开始前余额不足直接充值 ${width}`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });
   const state = await mockUniformAdmin(page);
@@ -102,24 +105,26 @@ for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"])
     await page.getByTestId("auto-reply-global").click();
     await page.getByRole("dialog", { name: "自动回复", exact: true }).getByRole("button", { name: "开始自动回复", exact: true }).click();
   }
-  const insufficient = page.getByRole("dialog", { name: "余额不足", exact: true });
-  await expect(insufficient).toBeVisible();
-  await expect(insufficient).toHaveCSS("transform", "none");
-  await expect(insufficient).toContainText("余额不足0.1元，请充值后再试。");
+  const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
+  const notice = recharge.getByRole("alert").filter({ hasText: "当前余额不足 0.1 元，请充值余额或订阅后再试。" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveClass(/ant-typography-danger/);
+  await expect(page.getByRole("dialog", { name: "余额不足", exact: true })).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "岗位还没启动成功", exact: true })).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "开始招聘岗位", exact: true })).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "确认当前招聘账号", exact: true })).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath(`start-balance-${entry}-${width}.png`), animations: "disabled" });
-  await insufficient.getByRole("button", { name: "充值", exact: true }).click();
-  const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
-  await expect(recharge).toBeVisible();
   await expect(recharge.getByRole("button", { name: "去支付", exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`start-balance-${entry}-${width}.png`), animations: "disabled" });
   expect(state.calls.slice(before).filter(call => /\/(?:run|start|page\/open)$/.test(call.path))).toEqual([]);
   expect(state.calls.some(call => call.path === "/api/payment/ai-balance")).toBe(false);
   expect(state.errors).toEqual([]);
   await recharge.getByRole("button", { name: "先等等", exact: true }).click();
   balance = "0.1000";
   if (entry === "岗位") {
+    await page.getByRole("button", { name: "AI余额充值", exact: true }).click();
+    await expect(recharge).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    await recharge.getByRole("button", { name: "先等等", exact: true }).click();
     await page.getByRole("button", { name: "开始", exact: true }).first().click();
     await expect(page.getByRole("dialog", { name: "开始招聘岗位", exact: true })).toBeVisible();
   } else {

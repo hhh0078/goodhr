@@ -17,8 +17,9 @@ type PendingRecharge = {
 } & ({ mode: "time"; planID: string } | { mode: "balance"; amount: string });
 
 /** AIRechargeFlow 保留现有支付校验和退款说明，重复点击不会创建多笔订单。 */
-export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPaid, notify, onModelSaved }: {
+export default function AIRechargeFlow({ open, notice, wallet, agentBase, onClose, onPaid, notify, onModelSaved }: {
   open: boolean;
+  notice?: string;
   wallet: { recharge_promotions?: unknown; time_package?: { active?: boolean } };
   agentBase: string;
   onClose: () => void;
@@ -26,7 +27,7 @@ export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPai
   notify: (message: string, severity?: "success" | "error" | "warning" | "info") => void;
   onModelSaved?: (config: Record<string, unknown>) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ amount: string; custom: boolean } | null>(null);
   const [loading, setLoading] = useState(false);
   const [payment, setPayment] = useState<WechatPaymentState | null>(null);
   const [pending, setPending] = useState<PendingRecharge | null>(null);
@@ -36,7 +37,7 @@ export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPai
   const [plans, setPlans] = useState<Array<{ id: string; name: string; duration_days: number; price_cents: number; balance_cents: number }>>([]);
   const [selectedPlan, setSelectedPlan] = useState("");
   const [plansError, setPlansError] = useState("");
-  const [plansLoading, setPlansLoading] = useState(false);
+  const [plansLoading, setPlansLoading] = useState(true);
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
@@ -46,13 +47,12 @@ export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPai
       if (controller.signal.aborted || owner !== getToken()) return;
       if (!Array.isArray(data?.plans)) throw new Error("套餐信息没读完整，请稍后再试。");
       setPlans(data.plans);
-      setSelectedPlan(current => data.plans.some((plan: {id: string}) => plan.id === current) ? current : data.plans[0]?.id || "");
     }).catch(cause => { if (!controller.signal.aborted && owner === getToken()) setPlansError(cause instanceof Error ? cause.message : "套餐暂时没读到。"); })
       .finally(() => { if (!controller.signal.aborted) setPlansLoading(false); });
     return () => controller.abort();
   }, [open]);
   const busy = useRef(false);
-  const amount = draft ?? defaultAIRechargeAmount(wallet.recharge_promotions);
+  const amount = draft?.amount ?? defaultAIRechargeAmount(wallet.recharge_promotions);
   /** requestPayment 核对充值选项和连接，打开本次订单独立的支付协议。 */
   async function requestPayment() {
     if (busy.current) return;
@@ -102,10 +102,11 @@ export default function AIRechargeFlow({ open, wallet, agentBase, onClose, onPai
     finally { busy.current = false; setLoading(false); }
   }
   return <>
-    <AIRechargeDialog mode={mode} onModeChange={setMode} timePlans={plans} selectedPlan={selectedPlan}
-      onPlanChange={setSelectedPlan} plansError={plansError} plansLoading={plansLoading}
+    <AIRechargeDialog notice={notice} mode={mode} customRecharge={draft?.custom ?? false} timePlans={plans} selectedPlan={selectedPlan}
+      onPlanChange={id => { setSelectedPlan(id); setMode("time"); }} plansError={plansError} plansLoading={plansLoading}
       activePackage={Boolean(wallet.time_package?.active)} open={open && !pending && !auxiliary}
-      amount={amount} promotions={wallet.recharge_promotions} loading={loading} onAmountChange={setDraft}
+      amount={amount} promotions={wallet.recharge_promotions} loading={loading}
+      onAmountChange={(value, custom) => { setDraft({ amount: value, custom }); setMode("balance"); }}
       onClose={onClose} onConfirm={() => void requestPayment()} onModelSaved={onModelSaved}
       onRefund={() => setAuxiliary("refund")} onRecords={() => setAuxiliary("records")} />
     <AdminDialog open={open && pending !== null} title="支付前请确认" maxWidth="xs"

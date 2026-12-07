@@ -62,6 +62,8 @@ async function mockRecharge(page: Page, options: { noActivities?: boolean; refun
     else if (path.startsWith("/api/payment/orders/")) data = { order: { status: "pending" } };
     else if (path === "/api/payment/time-plans") data = { plans: [
       { id: "test-month", name: "合成月套餐", duration_days: 30, price_cents: 2900, balance_cents: 100000 },
+      { id: "test-quarter", name: "合成季套餐", duration_days: 90, price_cents: 7900, balance_cents: 100000 },
+      { id: "test-year", name: "合成年套餐", duration_days: 365, price_cents: 29900, balance_cents: 100000 },
     ] };
     else if (path === "/api/payment/time-plan") data = {
       order: { order_no: "test-time", plan_name: "合成月套餐", amount: "29.00", amount_cents: 2900 },
@@ -91,24 +93,35 @@ async function mockRecharge(page: Page, options: { noActivities?: boolean; refun
 }
 
 for (const [name, path] of [["会员页", "/admin/subscription"]]) {
-  test(`${name}选择活动并自定义 150 元时赠送 20 元，订单只提交实付金额`, async ({ page }, testInfo) => {
+  test(`${name}可直接选择充值和订阅，自定义 150 元下单仍赠送 20 元`, async ({ page }, testInfo) => {
     const state = await mockRecharge(page);
     await page.goto(`${previewOrigin}${path}`, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: /^充\s*值$/ }).click();
     const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
     await expect(dialog.getByText(policy, { exact: true })).toBeVisible();
+    const amount = dialog.getByLabel("充值金额（元）", { exact: true });
+    await expect(dialog.getByRole("radio", { name: /充值 50 元/ })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: /30 天合成月套餐 · ￥29.00/ })).toBeVisible();
+    await expect(dialog.getByText("额度无限 · 约￥0.97/天", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/预计到账|按最高达标档赠送/)).toHaveCount(0);
+    await expect(amount).toHaveCount(0);
     await dialog.getByRole("radio", { name: /充值 100 元/ }).check();
-    await expect(dialog.getByLabel("充值金额（元）", { exact: true })).toHaveValue("100.00");
-    await expect(dialog.getByTestId("ai-recharge-estimate")).toContainText("预计到账 ￥120.00");
+    await expect(amount).toHaveCount(0);
     await dialog.getByRole("radio", { name: /自定义金额/ }).check();
-    await dialog.getByLabel("充值金额（元）", { exact: true }).fill("150");
-    await dialog.getByLabel("充值金额（元）", { exact: true }).press("Tab");
-    await expect(dialog.getByTestId("ai-recharge-estimate")).toContainText("赠送 ￥20.00");
-    await expect(dialog.getByTestId("ai-recharge-estimate")).toContainText("预计到账 ￥170.00");
+    await amount.fill("100");
+    await amount.press("Tab");
+    await expect(amount).toHaveValue("100.00");
+    await expect(dialog.getByRole("radio", { name: /自定义金额/ })).toBeChecked();
+    await amount.fill("150");
+    await amount.press("Tab");
+    await dialog.getByRole("radio", { name: /30 天合成月套餐/ }).check();
+    await expect(amount).toHaveCount(0);
+    await dialog.getByRole("radio", { name: /自定义金额/ }).check();
+    await expect(amount).toHaveValue(/150(?:\.00)?/);
     await page.screenshot({ path: testInfo.outputPath(`${name}-recharge.png`), animations: "disabled" });
     await dialog.getByRole("button", { name: "先等等", exact: true }).click();
     await page.getByRole("button", { name: /^充\s*值$/ }).click();
-    await expect(dialog.getByLabel("充值金额（元）", { exact: true })).toHaveValue(/150(?:\.00)?/);
+    await expect(amount).toHaveValue(/150(?:\.00)?/);
     await dialog.getByRole("button", { name: "去支付", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: "支付前请确认", exact: true });
     await expect(confirmation).toBeVisible();
@@ -140,7 +153,8 @@ test("无活动时保留 10 元默认金额和自定义充值，手机弹框完�
   await dialog.getByLabel("充值金额（元）", { exact: true }).fill("12.34");
   await expect(dialog.getByRole("button", { name: "去支付", exact: true })).toBeEnabled();
   await expect(dialog.getByText(policy, { exact: true })).toBeVisible();
-  await expect(dialog.getByText(/退款会收回该笔充值剩余的赠送余额|选好即保存|每百万 Token/)).toHaveCount(0);
+  await expect(dialog.getByText(/退款会收回该笔充值剩余的赠送余额|选好即保存/)).toHaveCount(0);
+  await expect(dialog.getByText("输入 ¥0.50 / 输出 ¥0.70 · 每百万 Token", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("recharge-mobile.png"), animations: "disabled" });
   expect(state.errors).toEqual([]);
 });
@@ -150,7 +164,9 @@ test("时间套餐也要勾选协议，取消重开后重新确认", async ({ pa
   await page.goto("/admin/subscription");
   await page.getByRole("button", { name: "AI余额充值", exact: true }).click();
   const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
-  await recharge.getByText("时间套餐", { exact: true }).click();
+  const plan = recharge.getByRole("radio", { name: /30 天合成月套餐/ });
+  await plan.check();
+  await expect(recharge.getByRole("radio", { name: /充值 50 元/ })).not.toBeChecked();
   const start = recharge.getByRole("button", { name: "去支付", exact: true });
   await start.click();
   const confirmation = page.getByRole("dialog", { name: "支付前请确认", exact: true });
@@ -160,7 +176,7 @@ test("时间套餐也要勾选协议，取消重开后重新确认", async ({ pa
   await expect(submit).toBeDisabled();
   await agreement.check();
   await confirmation.getByRole("button", { name: "我再想想" }).click();
-  await expect(recharge.getByRole("radio", { name: "时间套餐", exact: true })).toBeChecked();
+  await expect(plan).toBeChecked();
   await start.click();
   await expect(agreement).not.toBeChecked();
   await expect(submit).toBeDisabled();
@@ -172,6 +188,24 @@ test("时间套餐也要勾选协议，取消重开后重新确认", async ({ pa
 });
 
 for (const width of [1366, 390]) {
+  test(`多个订阅套餐在 ${width}px 矮窗口内可滚动，支付按钮始终可见`, async ({ page }, testInfo) => {
+    await mockRecharge(page);
+    await page.setViewportSize({ width, height: 580 });
+    await page.goto("/admin/subscription");
+    await page.getByRole("button", { name: "AI余额充值", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
+    const pay = dialog.getByRole("button", { name: "去支付", exact: true });
+    await expect(pay).toBeInViewport({ ratio: 1 });
+    const plans = dialog.getByRole("radiogroup", { name: "订阅套餐" });
+    await expect(plans.getByRole("radio")).toHaveCount(3);
+    await plans.getByRole("radio", { name: /合成年套餐/ }).check();
+    await expect(pay).toBeInViewport({ ratio: 1 });
+    await expect(pay).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath(`短屏充值-${width}.png`), animations: "disabled" });
+    await pay.click();
+    await expect(page.getByRole("dialog", { name: "支付前请确认" })).toContainText("合成年套餐，实付 ￥299.00");
+  });
+
   test(`充值弹框的退款和消费记录入口可以使用 ${width}px`, async ({ page }, testInfo) => {
     const state = await mockRecharge(page);
     const requests: URLSearchParams[] = [];
@@ -194,11 +228,16 @@ for (const width of [1366, 390]) {
     await page.getByRole("button", { name: "AI余额充值", exact: true }).click();
     const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
     await expect(recharge.getByText("测试模型 (qwen-test)", { exact: true })).toBeVisible();
+    await expect(recharge.getByText("输入 ¥0.50 / 输出 ¥0.70 · 每百万 Token", { exact: true })).toBeVisible();
+    await expect(recharge.getByRole("radio", { name: /30 天合成月套餐/ })).toBeVisible();
     await expect(recharge.getByText("千问旗下顶级模型", { exact: true })).toHaveCount(0);
+    const rechargeBox = await recharge.boundingBox();
+    expect(rechargeBox && rechargeBox.x >= 0 && rechargeBox.x + rechargeBox.width <= width).toBeTruthy();
+    await page.screenshot({ path: testInfo.outputPath(`充值-${width}.png`), animations: "disabled" });
+    await recharge.getByRole("radio", { name: /自定义金额/ }).check();
     const amount = recharge.getByLabel("充值金额（元）", { exact: true });
     await amount.fill("66");
     await amount.press("Tab");
-    await page.screenshot({ path: testInfo.outputPath(`充值-${width}.png`), animations: "disabled" });
     await recharge.getByRole("button", { name: "退款", exact: true }).click();
     const refund = page.getByRole("dialog", { name: "申请退款", exact: true });
     await expect(refund.getByText("AI 余额退款", { exact: true })).toBeVisible();

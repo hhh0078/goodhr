@@ -231,8 +231,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
   const [subscription, setSubscription] =
     useState<SubscriptionStatus>(EMPTY_SUBSCRIPTION);
   const [aiWallet, setAIWallet] = useState<any>({});
-  const [rechargeOpen, setRechargeOpen] = useState(false);
-  const [insufficientBalanceOpen, setInsufficientBalanceOpen] = useState(false);
+  const [rechargeEntry, setRechargeEntry] = useState<"balance" | "insufficient" | null>(null);
   const startBalanceRequest = useRef<Promise<boolean> | null>(null);
   const startBalanceController = useRef<AbortController | null>(null);
   const [appConfig, setAppConfig] = useState<any>({});
@@ -396,8 +395,8 @@ export default function AdminApp({ children }: { children: ReactNode }) {
     [],
   );
 
-  /** showInsufficientBalance 统一显示启动余额提示，充值复用顶部余额入口的原有弹框。 */
-  const showInsufficientBalance = useCallback(() => setInsufficientBalanceOpen(true), []);
+  /** showInsufficientBalance 直接打开购买弹框，并标记这次打开是因为启动余额不足。 */
+  const showInsufficientBalance = useCallback(() => setRechargeEntry("insufficient"), []);
 
   useEffect(() => {
     const expiry = Date.parse(String(aiWallet.time_package?.expires_at || ""));
@@ -448,7 +447,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
   }, [notify, showInsufficientBalance]);
 
   useEffect(() => {
-    setInsufficientBalanceOpen(false);
+    setRechargeEntry(null);
     return () => { const controller = startBalanceController.current; startBalanceController.current = null; controller?.abort(); };
   }, [user?.id, user?.email]);
 
@@ -866,7 +865,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
               </Tooltip>
               <Button
                 aria-label={aiWallet.time_package?.active ? "查看套餐或充值" : "AI余额充值"}
-                onClick={() => setRechargeOpen(true)}
+                onClick={() => setRechargeEntry("balance")}
               >
                 {/* 会员限制暂停，天数展示保留以便恢复：subscription.active
                   ? `剩${subscription.remaining_days}天 · AI余额 ${formatAIBalance(aiWallet)}`
@@ -913,11 +912,11 @@ export default function AdminApp({ children }: { children: ReactNode }) {
               {children}
             </Card>
           </Layout.Content>
-          <AIRechargeFlow key={`recharge:${user?.id || user?.email || ""}`} open={rechargeOpen} wallet={aiWallet} agentBase={agentBase} onClose={() => setRechargeOpen(false)} onPaid={refreshSession} notify={notify} />
-          <AdminDialog open={insufficientBalanceOpen} title="余额不足" maxWidth="xs" cancelText="取消" confirmText={aiWallet.time_package?.active ? "查看套餐" : "充值"} onClose={() => setInsufficientBalanceOpen(false)}
-            onConfirm={() => { setInsufficientBalanceOpen(false); setRechargeOpen(true); }}>
-            <Typography.Paragraph style={{ marginBottom: 0 }}>{aiWallet.time_package?.active ? "套餐可用额度不足，请联系作者补充额度，或续费后再试。" : INSUFFICIENT_START_BALANCE_MESSAGE}</Typography.Paragraph>
-          </AdminDialog>
+          <AIRechargeFlow key={`recharge:${user?.id || user?.email || ""}`} open={rechargeEntry !== null}
+            notice={rechargeEntry === "insufficient"
+              ? (aiWallet.time_package?.active ? "套餐可用额度不足，请联系作者补充额度，或续费后再试。" : INSUFFICIENT_START_BALANCE_MESSAGE)
+              : undefined}
+            wallet={aiWallet} agentBase={agentBase} onClose={() => setRechargeEntry(null)} onPaid={refreshSession} notify={notify} />
           <AdminDialog
             open={trialWelcomeOpen && teamInvitations.length === 0 && !onboardingActivity.engaged}
             title={`${subscription.member_name || "Max 全能体验版"}已到账`}
