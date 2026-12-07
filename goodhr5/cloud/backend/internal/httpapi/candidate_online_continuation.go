@@ -69,7 +69,7 @@ func verifyOnlineCandidateContinuation(ctx context.Context, tx *sql.Tx, scope Ca
 	if count != 1 || cached.Profile.SourceKey == "" || onlineProfileFingerprint(cached.Profile) != input.OnlineProfileKey {
 		return errCandidateDeleted
 	}
-	witness, err := verifyOnlineReplyEvidence(ctx, tx, onlineProfileStoreInput{Scope: scope, UserID: userID, MachineID: input.OnlineProfileMachineID, Structured: true, cachedProof: true, Request: autoReplyOnlineProfileRequest{PositionID: input.AutoReplyPositionID, ConversationID: conversation, PlatformID: input.PlatformID, PlatformAccountID: input.ReopenPlatformAccount, PlatformCandidateID: input.PlatformCandidateID, Profile: cached.Profile}})
+	witness, err := verifyOnlineReplyEvidence(ctx, tx, onlineProfileStoreInput{Scope: scope, UserID: userID, MachineID: input.OnlineProfileMachineID, cachedProof: true, Request: autoReplyOnlineProfileRequest{PositionID: input.AutoReplyPositionID, ConversationID: conversation, PlatformID: input.PlatformID, PlatformAccountID: input.ReopenPlatformAccount, PlatformCandidateID: input.PlatformCandidateID, Profile: cached.Profile}})
 	if err != nil {
 		return err
 	}

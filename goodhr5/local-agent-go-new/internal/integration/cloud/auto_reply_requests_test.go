@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,7 +90,7 @@ func TestAutoReplyLegacyWireRetry(t *testing.T) {
 		"candidate_name": "合成候选人", "phone": "13800000001", "gender": "男", "birth_ym": "1990-10", "birth_ym_precision": "month",
 		"work_experiences": []any{map[string]any{"company_name": "合成公司", "position_name": "", "content": "", "start_ym": "", "end_ym": ""}}}
 	noticeWire := map[string]any{"id": noticeID, "position_id": "position", "platform_id": "platform", "candidate_name": "合成候选人", "gender": "男",
-		"based_on_message_key": autoReplyDigest(messageKey), "reason_key": autoReplyDigest(reasonKey), "reason": "需要人工协助，请在本地运行记录查看详情。"}
+		"based_on_message_key": autoReplyDigest(messageKey), "reason_key": autoReplyDigest(reasonKey), "reason": "AI 无法确定该如何答复，已暂停这条消息。请查看最新对话并手动回复。"}
 	var sentCandidates, sentNotices atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/me" {
@@ -198,5 +199,15 @@ func TestAutoReplyLegacyWireRetry(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestHandoffReasonExplainsReceipt 用真实回执类型核验建议，并确保异常和聊天原文不进入邮件。
+func TestHandoffReasonExplainsReceipt(t *testing.T) {
+	for _, key := range []string{"goal_send_unknown", "send_unknown"} {
+		out := noticeCloudRequest("notice", AutoReplyNotification{ReasonKey: key, Reason: "敏感原始错误", LatestMessage: "聊天正文"})
+		if !strings.Contains(out.Reason, "确认没发出再补发") || strings.Contains(out.Reason, "敏感") || strings.Contains(out.Reason, "聊天正文") {
+			t.Fatal("回执原因不准确或泄露原文")
+		}
 	}
 }

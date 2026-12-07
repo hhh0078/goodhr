@@ -561,7 +561,7 @@ func (c *Client) doBody(ctx context.Context, method string, path string, token s
 		request.Header.Set("X-GoodHR-Machine-ID", strings.TrimSpace(machineID))
 	}
 	withSupplement := request.URL.Path == autoReplyAgentBasePath+"/notifications" && request.URL.Query().Has("question_id")
-	if strings.HasPrefix(path, autoReplyAgentBasePath+"/questions/") || (path == autoReplyAgentBasePath+"/candidates" || path == autoReplyAgentBasePath+"/online-profile" || withSupplement) && c.localAutoStore.UsesAutoReplyAuthority() {
+	if strings.HasPrefix(path, autoReplyAgentBasePath+"/questions/") || (path == autoReplyAgentBasePath+"/candidates" || path == autoReplyAgentBasePath+"/online-profile" || path == autoReplyAgentBasePath+"/recommendations/completed" || withSupplement) && c.localAutoStore.UsesAutoReplyAuthority() {
 		request.Header.Set("X-GoodHR-Runtime-Service", os.Getenv("GOODHR_AUTO_REPLY_SERVICE_TOKEN"))
 	}
 	started := time.Now()

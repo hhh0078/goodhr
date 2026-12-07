@@ -16,7 +16,7 @@ func onlineProfileFixture(t *testing.T) (editableFactFixture, *PostgresCandidate
 	store := NewPostgresCandidateStore(f.db)
 	age, work, school := 28, 2015, 2012
 	p := OnlineCandidateProfile{CandidateName: "邓云川", Age: &age, EducationLevel: "大专", EarliestCompanyName: "甲公司", EarliestCompanyYear: &work, EarliestSchoolName: "乙学校", EarliestSchoolYear: &school, RawText: "邓云川 28岁 大专；2015年甲公司；2012年乙学校", SourceKey: "online-image:synthetic-source", WorkExperiences: []CandidateWorkExperience{{CompanyName: "甲公司", StartYM: "2015-01"}}, Educations: []CandidateEducation{{SchoolName: "乙学校", StartYM: "2012-09"}}}
-	in := onlineProfileStoreInput{Scope: CandidateLibraryScope{TenantID: f.tenant, UserEmail: "fact-hr@example.test", IsAdmin: true}, UserID: f.user, MachineID: "synthetic-machine", Structured: true, Request: autoReplyOnlineProfileRequest{PositionID: f.pos, ConversationID: "online-thread", PlatformID: "boss", PlatformAccountID: "郭星", PlatformCandidateID: "754299372", Profile: p}}
+	in := onlineProfileStoreInput{Scope: CandidateLibraryScope{TenantID: f.tenant, UserEmail: "fact-hr@example.test", IsAdmin: true}, UserID: f.user, MachineID: "synthetic-machine", Request: autoReplyOnlineProfileRequest{PositionID: f.pos, ConversationID: "online-thread", PlatformID: "boss", PlatformAccountID: "郭星", PlatformCandidateID: "754299372", Profile: p}}
 	f.entity(t, "candidates", "online-local", map[string]any{"ID": "online-local", "CandidateName": p.CandidateName})
 	f.entity(t, "identities", "online-identity", map[string]any{"candidate_id": "online-local", "platform_id": "boss", "platform_account_id": "郭星", "platform_candidate_id": "754299372"})
 	f.entity(t, "conversations", "online-thread", map[string]any{"candidate_id": "online-local", "platform_identity_id": "online-identity", "position_id": f.pos, "platform_id": "boss", "platform_account_id": "郭星", "platform_thread_id": "754299372-0", "candidate_name": p.CandidateName})
@@ -93,17 +93,21 @@ func TestOnlineProfilePGIdempotentAndPhoneContinuation(t *testing.T) {
 	}
 }
 
-// TestOnlineProfilePGStructuredSwitchIsRespected 验证岗位关闭正式入库时只返回服务器缓存指纹，不创建简历库记录。
-func TestOnlineProfilePGStructuredSwitchIsRespected(t *testing.T) {
+// TestOnlineProfilePGIgnoresGreetingSwitch 验证关闭打招呼生成简历仍能生成并复用无手机号档案。
+func TestOnlineProfilePGIgnoresGreetingSwitch(t *testing.T) {
 	f, store, in := onlineProfileFixture(t)
-	in.Structured = false
-	result, err := store.saveOnlineProfile(context.Background(), in)
-	if err != nil || result.CandidateID != "" || result.ProfileKey == "" || result.MatchStatus != "temporary" {
-		t.Fatalf("缓存结果不正确：%+v %v", result, err)
+	if publicAutoReplyPosition(Position{CommonConfig: map[string]any{"output_structured_resume": false}})["output_structured_resume"] != true {
+		t.Fatal("打招呼开关影响了自动回复")
 	}
-	var count int
-	if err = f.db.QueryRow("SELECT count(*) FROM candidate_profiles WHERE tenant_id=$1", f.tenant).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("关闭结构化开关仍然入库：%d %v", count, err)
+	first, err := store.saveOnlineProfile(context.Background(), in)
+	if err != nil || first.CandidateID == "" {
+		t.Fatal("缺少手机号未能入库", err)
+	}
+	cacheOnlineFixture(t, f, in, first)
+	f.entity(t, "messages", "later-inbound", map[string]any{"conversation_id": "online-thread", "direction": "candidate", "fingerprint": "newer", "platform_sent_at": time.Now().UTC().Add(-time.Second)})
+	again, err := store.saveOnlineProfile(context.Background(), in)
+	if err != nil || again.CandidateID != first.CandidateID {
+		t.Fatal("再次来信未复用同一份档案", err)
 	}
 }
 
@@ -172,5 +176,37 @@ func TestOnlineProfileStrictAllFieldsAndUnique(t *testing.T) {
 	conflict.EducationLevel = "本科"
 	if onlineProfilesMatch(base, conflict) {
 		t.Fatal("最高学历冲突被关联")
+	}
+}
+
+// TestOnlineProfilePGBackfill 确认旧缓存跨次补录只入库一次，且没有凭据的另一会话不能被顺带处理。
+func TestOnlineProfilePGBackfill(t *testing.T) {
+	f, _, in := onlineProfileFixture(t)
+	ctx := context.Background()
+	f.entity(t, "runtime_runs", "run:old", map[string]any{"id": "old", "machine_id": in.MachineID})
+	cacheOnlineFixture(t, f, in, autoReplyOnlineProfileResult{ProfileKey: onlineProfileFingerprint(in.Request.Profile)})
+	if _, err := BackfillReplyProfile(ctx, f.db, "old", "thread"); err == nil {
+		t.Fatal("错误会话通过补录")
+	}
+	id, err := BackfillReplyProfile(ctx, f.db, "old", in.Request.ConversationID)
+	if err != nil || id == "" {
+		t.Fatal("已核实的历史资料未入库", err)
+	}
+	again, err := BackfillReplyProfile(ctx, f.db, "old", in.Request.ConversationID)
+	if err != nil || id != again {
+		t.Fatal("重复入库", err)
+	}
+	var count int
+	if err = f.db.QueryRow("SELECT count(*) FROM candidate_profiles WHERE tenant_id=$1 AND phone=''", f.tenant).Scan(&count); err != nil || count != 1 {
+		t.Fatal("无手机号简历没有正确生成", err, count)
+	}
+	if _, err = f.db.Exec("UPDATE auto_reply_cloud_entities SET payload=jsonb_set(payload,'{Phone}',to_jsonb('13900001111'::text)) WHERE kind='candidates' AND id='online-local'"); err != nil {
+		t.Fatal(err)
+	}
+	if again, err = BackfillReplyProfile(ctx, f.db, "old", in.Request.ConversationID); err != nil || again != id {
+		t.Fatal("补手机号错误", err)
+	}
+	if err = f.db.QueryRow("SELECT count(*) FROM candidate_profiles WHERE id=$1 AND phone='13900001111'", id).Scan(&count); err != nil || count != 1 {
+		t.Fatal("手机号没有补到原档", err, count)
 	}
 }

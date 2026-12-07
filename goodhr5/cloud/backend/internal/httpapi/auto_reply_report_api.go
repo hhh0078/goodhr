@@ -32,7 +32,7 @@ func (s *AutoReplyService) agentSaveRecommendation(w http.ResponseWriter, r *htt
 		return
 	}
 	requestContext, position, ok := s.positionRequestContext(w, r, payload.PositionID, true, true)
-	if !ok || !allowAutoReplyStructuredResult(w, position) {
+	if !ok || (!authorizedAutoReplyRuntime(r) && !allowAutoReplyStructuredResult(w, position)) {
 		return
 	}
 	candidate, err := s.candidates.GetPositionCandidate(requestContext.Tenant.ID, payload.CandidateID, "", requestContext.Session.Email, requestContext.IsAdmin)

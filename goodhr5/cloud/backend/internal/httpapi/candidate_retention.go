@@ -7,14 +7,16 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
-var errCandidateRetentionChanged = errors.New("临时简历已有新的资料、手机号或沟通，已跳过本次清理")
+var errCandidateRetentionChanged = errors.New("简历创建时间、来源或手机号不再符合清理条件")
 
 // CandidateRetentionJob 是不含候选人信息的持久化清理进度。
 type CandidateRetentionJob struct {
@@ -27,24 +29,79 @@ type CandidateRetentionJob struct {
 	Error        string    `json:"error,omitempty"`
 }
 
-// CandidateRetentionService 仅维护已明确请求的数据库任务，不在设备执行数据清理。
+// CandidateRetentionService 在服务器按北京时间调度，复用数据库当天任务与删除事务。
 type CandidateRetentionService struct {
 	store     *PostgresCandidateStore
+	once      sync.Once
 	running   atomic.Bool
 	requested atomic.Bool
 	now       func() time.Time
 }
 
-// NewCandidateRetentionService 复用正式简历存储；配置专用密钥后才恢复以前已经请求的任务。
+// NewCandidateRetentionService 复用正式简历存储，内部调度不依赖外部维护接口密钥。
 func NewCandidateRetentionService(store CandidateStore) *CandidateRetentionService {
 	pg, _ := store.(*PostgresCandidateStore)
 	s := &CandidateRetentionService{store: pg, now: time.Now}
-	if pg != nil && len(strings.TrimSpace(os.Getenv("GOODHR_TEMP_RESUME_CLEANUP_TOKEN"))) >= 32 {
-		s.launch()
-		// 崩溃前留下的短租约到期后再检查一次，不把恢复旧任务变成未经请求的每日定时删除。
-		time.AfterFunc(2*time.Minute, s.launch)
-	}
 	return s
+}
+
+// enqueueDay 让夜间调度与维护请求共用同一日期和固定截止时间，多实例只登记一次。
+func (s *CandidateRetentionService) enqueueDay(ctx context.Context, now time.Time) *sql.Row {
+
+	day := now.In(chinaLocation()).Format("2006-01-02")
+	return s.store.db.QueryRowContext(ctx, `INSERT INTO candidate_retention_jobs(request_day,cutoff) VALUES($1,$2)
+ ON CONFLICT(request_day) DO UPDATE SET status=CASE WHEN candidate_retention_jobs.status='failed' THEN 'pending' ELSE candidate_retention_jobs.status END,error=CASE WHEN candidate_retention_jobs.status='failed' THEN '' ELSE candidate_retention_jobs.error END
+ RETURNING id::text,cutoff,status,deleted_count,skipped_count,updated_at,error`, day, now.Add(-30*24*time.Hour))
+}
+
+// nextResumeCleanup 返回下一个北京时间凌晨两点，避免受服务器所在时区影响。
+func nextResumeCleanup(now time.Time) time.Time {
+	local := now.In(chinaLocation())
+	next := time.Date(local.Year(), local.Month(), local.Day(), 2, 0, 0, 0, local.Location())
+	if !next.After(local) {
+		next = next.AddDate(0, 0, 1)
+	}
+	return next
+}
+
+// Start 只在正式服务启动时运行一个定时器，重启后恢复未完成的任务，服务退出时停止调度。
+func (s *CandidateRetentionService) Start(ctx context.Context) {
+	if s == nil || s.store == nil || s.store.db == nil || ctx == nil || ctx.Err() != nil {
+		return
+	}
+	s.once.Do(func() {
+		s.launch()
+		time.AfterFunc(2*time.Minute, func() {
+			if ctx.Err() == nil {
+				s.launch()
+			}
+		})
+		go func() {
+			for ctx.Err() == nil {
+				now := s.now()
+				next := nextResumeCleanup(now)
+				if now.In(chinaLocation()).Hour() == 2 {
+					jobCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					job, err := scanCandidateRetentionJob(s.enqueueDay(jobCtx, now))
+					cancel()
+					if err != nil {
+						log.Printf("自动回复简历清理登记失败：%v", err)
+						next = now.Add(time.Minute)
+					} else if job.Status != "completed" {
+						s.launch()
+					}
+				}
+				log.Printf("自动回复简历清理下次执行时间 %s", next.In(chinaLocation()).Format(time.RFC3339))
+				timer := time.NewTimer(time.Until(next))
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}()
+	})
 }
 
 // Cleanup 的POST登记当天任务、GET只读进度；密钥只能放请求头，登录态与URL参数不能代替维护权限。
@@ -76,11 +133,7 @@ func (s *CandidateRetentionService) Cleanup(w http.ResponseWriter, r *http.Reque
 	defer cancel()
 	var row *sql.Row
 	if r.Method == http.MethodPost {
-		now := s.now()
-		day := now.In(chinaLocation()).Format("2006-01-02")
-		row = s.store.db.QueryRowContext(ctx, `INSERT INTO candidate_retention_jobs(request_day,cutoff) VALUES($1,$2)
- ON CONFLICT(request_day) DO UPDATE SET status=CASE WHEN candidate_retention_jobs.status='failed' THEN 'pending' ELSE candidate_retention_jobs.status END,error=CASE WHEN candidate_retention_jobs.status='failed' THEN '' ELSE candidate_retention_jobs.error END
- RETURNING id::text,cutoff,status,deleted_count,skipped_count,updated_at,error`, day, now.Add(-30*24*time.Hour))
+		row = s.enqueueDay(ctx, s.now())
 	} else {
 		row = s.store.db.QueryRowContext(ctx, `SELECT id::text,cutoff,status,deleted_count,skipped_count,updated_at,error FROM candidate_retention_jobs ORDER BY created_at DESC LIMIT 1`)
 	}
@@ -150,9 +203,8 @@ func (s *CandidateRetentionService) expiredCandidates(ctx context.Context, cutof
 	Version    int64
 }, error) {
 	rows, err := s.store.db.QueryContext(ctx, `SELECT tenant_id::text,id::text,row_version FROM candidate_profiles cp
- WHERE normalized_phone='' AND regexp_replace(phone,'[[:space:]()（）-]','','g') !~ '^(1[3-9][0-9]{9}|(\+|00)[1-9][0-9]{7,14}|861[3-9][0-9]{9})$'
-	 AND greatest(updated_at,coalesce(last_communication_at,created_at))<$1 AND id::text<>$2 AND `+retentionOnlineTemporarySQL+` AND NOT `+retentionProtectedActorSQL+`
- ORDER BY greatest(updated_at,coalesce(last_communication_at,created_at)),id LIMIT 100`, cutoff, builtinCandidateID)
+ WHERE `+retentionEligibleSQL+` AND cp.id::text<>$2
+ ORDER BY cp.created_at,cp.id LIMIT 100`, cutoff, builtinCandidateID)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +226,7 @@ func (s *CandidateRetentionService) expiredCandidates(ctx context.Context, cutof
 	return items, rows.Err()
 }
 
-// runJob 在每份完整删除事务内再次核对活动和手机号，数据被补齐或并发更新时保留并跳过。
+// runJob 在每份完整删除事务内再次核对创建时间、来源和手机号，数据被补齐或并发更新时保留并跳过。
 func (s *CandidateRetentionService) runJob(ctx context.Context, job CandidateRetentionJob) error {
 	for ctx.Err() == nil {
 		items, err := s.expiredCandidates(ctx, job.Cutoff)

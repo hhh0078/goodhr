@@ -78,12 +78,12 @@ func (c *Client) enqueueAutoReplyOutbox(ctx context.Context, credentials AgentCr
 	})
 }
 
-// SyncAutoReplyStructuredCandidate 只登记有手机号的授权结构化结果，失败后由持久待办重试。
+// SyncAutoReplyStructuredCandidate 登记已授权的结构化结果，服务器可在未取得手机号时先入库，失败后由持久待办重试。
 func (c *Client) SyncAutoReplyStructuredCandidate(ctx context.Context, credentials AgentCredentials, localCandidateID string, input AutoReplyCandidateInput) error {
 	if !c.LocalAutoReplyEnabled() {
 		return nil
 	}
-	if input.Phone == "" {
+	if input.Phone == "" && !c.localAutoStore.UsesAutoReplyAuthority() {
 		return nil
 	}
 	safe := input
@@ -132,7 +132,7 @@ func (c *Client) SyncAutoReplyStructuredCandidate(ctx context.Context, credentia
 	}); err != nil {
 		return err
 	}
-	if safe.Phone == "" {
+	if safe.Phone == "" && !c.localAutoStore.UsesAutoReplyAuthority() {
 		return nil
 	}
 	safe.RawText = ""

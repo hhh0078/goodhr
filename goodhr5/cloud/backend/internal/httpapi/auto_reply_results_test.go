@@ -210,3 +210,16 @@ func TestAutoReplyPostgresConfigurationAndReports(t *testing.T) {
 		t.Fatalf("manual recommendation table was overwritten: %v", names)
 	}
 }
+
+// TestAutoReplyResumeWithoutPhone 验证只放宽服务器自动回复的缺号场景，空姓名、错误号码仍拒绝。
+func TestAutoReplyResumeWithoutPhone(t *testing.T) {
+	for _, tc := range []struct {
+		name, phone string
+		server, ok  bool
+	}{{"测试", "", true, true}, {"测试", "", false, false}, {"", "", true, false}, {"测试", "123", true, false}, {"测试", "13900001111", true, true}} {
+		_, err := autoReplyResumeFields(map[string]any{"candidate_name": tc.name, "phone": tc.phone}, tc.server)
+		if (err == nil) != tc.ok {
+			t.Fatal("姓名或号码校验错误", tc, err)
+		}
+	}
+}

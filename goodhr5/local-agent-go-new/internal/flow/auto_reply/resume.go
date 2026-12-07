@@ -20,7 +20,7 @@ var errAutoReplyResumeDeferred = errors.New("简历暂未处理完成")
 // 独立补处理预算覆盖冷历史定位、下载及关闭后的聊天恢复；消息问答已在前轮完成。
 const autoReplyResumeCollectTimeout = 90 * time.Second
 
-// ensureResume 收集页面已有简历；缺少附件或手机号时保留临时状态，不阻断岗位问答。
+// ensureResume 收集页面已有简历；有附件即整理入库，手机号可以稍后补齐，不阻断岗位问答。
 // handled 保留旧接口形状，索要简历改为固定流程在回答之后执行。
 func (f *Flow) ensureResume(ctx context.Context, prepared shared.PreparedTask, runtime model.AutoReplyRuntime, position cloud.AutoReplyPositionSnapshot, conversation *cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, state cloud.AutoReplyCandidateState, basedOnMessageKey string, stats *shared.Stats) (*model.AutoReplyResumeBundle, bool, error) {
 	if f.Cloud != nil && f.Cloud.LocalAutoReplyEnabled() && snapshot.ResumeSourceMessageID != "" {
@@ -159,10 +159,6 @@ func (f *Flow) ensureResume(ctx context.Context, prepared shared.PreparedTask, r
 	structured.RawText = firstNonEmpty(structuredResult.RawText, bundle.OnlineResumeText)
 	if structureErr != nil {
 		return nil, false, fmt.Errorf("%w：整理候选人正式简历失败，附件已保留：%w", errAutoReplyResumeDeferred, structureErr)
-	}
-	if strings.TrimSpace(bundle.Phone) == "" {
-		f.log(prepared.Request.TaskID, "resume_waiting_phone", "warning", time.Now(), fmt.Errorf("简历已保留，手机号待确认，先继续回答岗位问题"))
-		// 先在服务器保存本次整理的候选人资料，写入简历库前再核对手机号。
 	}
 	candidateID := ""
 	if state.Candidate != nil {
@@ -443,14 +439,10 @@ func normalizeAutoReplyEmail(value string) string {
 
 // queueStructuredCandidateSync 在岗位授权后后台同步去原文的结构化资料，重复内容由持久收据去重。
 func (f *Flow) queueStructuredCandidateSync(ctx context.Context, prepared shared.PreparedTask, position cloud.AutoReplyPositionSnapshot, candidateID string, input cloud.AutoReplyCandidateInput) {
-	if !position.Position.OutputStructuredResume || !f.Cloud.LocalAutoReplyEnabled() {
+	if !f.Cloud.LocalAutoReplyEnabled() || (f.serverAnswers == nil && !position.Position.OutputStructuredResume) {
 		return
 	}
 	if f.serverAnswers != nil {
-		if input.Phone == "" {
-			f.reportResumeStage(prepared, position, input.CandidateName, "resume_waiting_phone", "result", "资料已保存，确认手机号后可写入简历库", false)
-			return
-		}
 		startedAt := time.Now()
 		syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

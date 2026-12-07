@@ -66,11 +66,30 @@ func autoReplyNoticeID(in AutoReplyNotification) string {
 	return "notice:" + autoReplyDigest(in.ConversationID+"\x00"+in.BasedOnMessageKey+"\x00"+in.ReasonKey)
 }
 
+// handoffNoticeReason 根据实际业务原因说明处理建议，不向邮件转发原始异常和聊天正文。
+func handoffNoticeReason(in AutoReplyNotification) string {
+	switch in.ReasonKey {
+	case "goal_send_unknown", "send_unknown":
+		return "已尝试发送回复，但平台没有及时确认。请先查看聊天末条，确认没发出再补发，避免重复。"
+	case "candidate_message_keeps_changing":
+		return "候选人连续发来消息，原回复已暂停。请查看最新消息后回复。"
+	case "ai_tool_arguments", "ai_tool_limit":
+		return "AI 多次尝试后仍未生成可用回复。请查看候选人最新问题并手动回复。"
+	case "missing_recruitment_info":
+		return "岗位资料不足，无法准确回答候选人的问题。请打开待补充消息填写答案。"
+	case "personal_attribute_review":
+		return "这次判断涉及个人属性，未自动发送拒绝消息。请按岗位实际要求核对。"
+	case "position_unresolved":
+		return "聊天中的职位没有匹配到已开启自动回复的岗位。请核对职位和岗位设置。"
+	}
+	return "AI 无法确定该如何答复，已暂停这条消息。请查看最新对话并手动回复。"
+}
+
 // noticeCloudRequest 按云端契约构造提醒，隐藏聊天正文、原始原因、来源消息编号和本地投递记录。
 func noticeCloudRequest(id string, in AutoReplyNotification) autoReplyNoticeRequest {
 	return autoReplyNoticeRequest{
 		ID: id, PositionID: in.PositionID, BasedOnMessageKey: autoReplyDigest(in.BasedOnMessageKey), ReasonKey: autoReplyDigest(in.ReasonKey),
-		CandidateName: in.CandidateName, Gender: in.Gender, PlatformID: in.PlatformID, Reason: "需要人工协助，请在本地运行记录查看详情。",
+		CandidateName: in.CandidateName, Gender: in.Gender, PlatformID: in.PlatformID, Reason: handoffNoticeReason(in),
 	}
 }
 

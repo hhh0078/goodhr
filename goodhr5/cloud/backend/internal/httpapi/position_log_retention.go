@@ -52,6 +52,7 @@ func nextPositionLogCleanupAt(now time.Time) time.Time {
 func (s *Server) StartDailyMaintenance(ctx context.Context) {
 	if s != nil {
 		s.positionLogRetention.Start(ctx)
+		s.candidateRetention.Start(ctx)
 		s.goodTalent.Start(ctx)
 	}
 }

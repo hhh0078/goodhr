@@ -73,7 +73,7 @@ func (s *AutoReplyService) agentSendNotification(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": true, "email_sent": existingStatus == "sent", "warning": warning})
 		return
 	}
-	plain := strings.Join([]string{"我小声提醒一下，这位候选人需要你接手。", "岗位：" + position.Name, "候选人：" + item.CandidateName, "原因：" + item.Reason, "可以在岗位待确认问题或简历详情里查看沟通记录。"}, "\n")
+	plain := strings.Join([]string{"我小声提醒一下，这位候选人需要你接手。", "岗位：" + position.Name, "候选人：" + item.CandidateName, "原因：" + item.Reason, "可在自动回复运行日志或简历详情里核对沟通记录。"}, "\n")
 	status := "failed"
 	if s.mailer != nil {
 		supplementSent := false
@@ -94,7 +94,7 @@ func (s *AutoReplyService) agentSendNotification(w http.ResponseWriter, r *http.
 	}
 	warning := ""
 	if status != "sent" {
-		warning = "接手提醒邮件暂时没发出去，已保留待重试；你也可以先查看本地运行记录。"
+		warning = "接手提醒邮件暂时没发出去，已保留待重试；你也可以先查看自动回复运行日志。"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "email_sent": status == "sent", "warning": warning, "notification": map[string]any{"id": id, "status": status}})
 }

@@ -18,7 +18,7 @@ type unlinkedRetentionCandidate struct {
 const unlinkedRetentionSQL = `WITH identities AS (
  SELECT i.tenant_id,i.user_id,i.payload->>'platform_id' AS platform,i.payload->>'platform_candidate_id' AS source,c.id AS candidate,
  coalesce(nullif(c.payload#>>'{online_profile,updated_at}','')::timestamptz,nullif(c.updated_at,'')::timestamptz) AS profile_at,
- regexp_replace(coalesce(nullif(c.payload->>'Phone',''),c.payload->>'phone',''),'[[:space:]()（）-]','','g') ~ '^(1[3-9][0-9]{9}|(\+|00)[1-9][0-9]{7,14}|861[3-9][0-9]{9})$' AS has_phone,
+ (btrim(coalesce(c.payload->>'Phone',''))<>'' OR btrim(coalesce(c.payload->>'phone',''))<>'') AS has_phone,
  (jsonb_typeof(c.payload->'online_profile')='object' AND c.payload->'online_profile'<>'{}'::jsonb) AS has_online
  FROM auto_reply_cloud_entities i JOIN auto_reply_cloud_entities c ON c.tenant_id=i.tenant_id AND c.user_id=i.user_id AND c.kind='candidates' AND c.id=i.payload->>'candidate_id'
  WHERE i.kind='identities' AND coalesce(i.payload->>'platform_candidate_id','')<>''
@@ -77,7 +77,8 @@ func (s *CandidateRetentionService) purgeUnlinkedCandidate(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	scope := CandidateLibraryScope{TenantID: current.Tenant, IsAdmin: true, retentionCutoff: &job.Cutoff, retentionJobID: job.ID}
+	// 上面已在同一删除锁内按未入库缓存规则核实，此事务临时主档没有正式来源行。
+	scope := CandidateLibraryScope{TenantID: current.Tenant, IsAdmin: true, retentionJobID: job.ID}
 	if err = s.store.purgeCandidateLockedTx(ctx, tx, scope, id, version); err != nil {
 		return err
 	}

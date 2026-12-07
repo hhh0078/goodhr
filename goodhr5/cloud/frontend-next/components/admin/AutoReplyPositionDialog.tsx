@@ -102,7 +102,7 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
           presets={config.condition_options} onChange={conditions => setConfig(current => ({ ...current, conditions }))} />
         <PositionReplyPhrases config={config} onChange={phrase_overrides => setConfig(current => ({ ...current, phrase_overrides }))}
           onLegacyChange={resume_request_message => setConfig(current => ({ ...current, resume_request_message }))} />
-        <p className={styles.foot}>岗位里将“是否生成简历”选为“需要”，资料和推荐报告才会进简历库。</p>
+        <p className={styles.foot}>自动回复会生成并复用简历，无需手机号。入库超过 30 天仍无手机号的简历，每晚会自动清理。</p>
       </Form>}
   </AdminDialog>;
 }

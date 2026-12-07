@@ -34,10 +34,10 @@ func (r *AIResponder) RecognizeOnlineProfile(ctx context.Context, input ReplyCon
 func (f *Flow) prepareOnlineProfile(ctx context.Context, prepared shared.PreparedTask, runtime model.AutoReplyRuntime, position cloud.AutoReplyPositionSnapshot, conversation cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, state cloud.AutoReplyCandidateState) (cloud.AutoReplyCandidateState, error) {
 	if state.Candidate != nil && state.Candidate.OnlineProfile != nil && state.Candidate.OnlineProfile.SourceKey != "" {
 		cache := state.Candidate.OnlineProfile
-		if !position.Position.OutputStructuredResume || cache.CandidateID != "" {
+		if cache.CandidateID != "" {
 			return state, nil
 		}
-		// 岗位后来开启入库时重用同代服务器缓存，避免再次打开平台和再次调用图片AI。
+		// 旧版未入库的资料重用同代服务器缓存，避免再次打开平台和再次调用图片AI。
 		if _, err := f.Cloud.SaveAutoReplyOnlineProfile(ctx, credentials(prepared), cloud.AutoReplyOnlineProfileInput{PositionID: position.Position.ID, ConversationID: conversation.ID, PlatformID: prepared.Platform.ID, PlatformCandidateID: snapshot.PlatformCandidateID, PlatformAccountID: snapshot.PlatformAccountID, Profile: cache.Profile}); err != nil {
 			return state, onlineProfileStageError(err, "保存在线资料", "服务器未接受在线资料保存")
 		}
@@ -117,7 +117,7 @@ func onlineProfileStageError(cause error, phase, reason string) error {
 
 // publishOnlineCandidateIfPhoneReady 在在线资料已建立且取得真实手机号后续写同一服务器简历，不强制再等附件，也不把缺手机号临时资料冒充正式资料。
 func (f *Flow) publishOnlineCandidateIfPhoneReady(ctx context.Context, prepared shared.PreparedTask, position cloud.AutoReplyPositionSnapshot, conversation cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, state cloud.AutoReplyCandidateState) error {
-	if state.Candidate == nil || state.Candidate.OnlineProfile == nil || !position.Position.OutputStructuredResume {
+	if state.Candidate == nil || state.Candidate.OnlineProfile == nil {
 		return nil
 	}
 	current, err := f.Cloud.AutoReplyCandidateState(ctx, credentials(prepared), cloud.AutoReplyCandidateLookup{PlatformID: prepared.Platform.ID, PlatformAccountID: snapshot.PlatformAccountID, PlatformCandidateID: snapshot.PlatformCandidateID, PlatformThreadID: snapshot.PlatformThreadID})

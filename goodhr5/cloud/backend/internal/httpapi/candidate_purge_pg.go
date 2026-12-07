@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 )
 
 // lockCandidateDeletion 以团队共享锁保护并行上传，排他锁保证删除、事件序号及提交顺序一致。
@@ -94,12 +93,11 @@ func (s *PostgresCandidateStore) purgeCandidateLockedTx(ctx context.Context, tx 
 		return ErrCandidateVersion
 	}
 	if scope.retentionCutoff != nil {
-		var touched time.Time
-		var temporary, protected bool
-		if err = tx.QueryRowContext(ctx, `SELECT greatest(updated_at,coalesce(last_communication_at,created_at)),`+retentionOnlineTemporarySQL+`,`+retentionProtectedActorSQL+` FROM candidate_profiles cp WHERE tenant_id=$2 AND id=$3`, *scope.retentionCutoff, scope.TenantID, id).Scan(&touched, &temporary, &protected); err != nil {
+		var eligible bool
+		if err = tx.QueryRowContext(ctx, "SELECT "+retentionEligibleSQL+" FROM candidate_profiles cp WHERE tenant_id=$2 AND id=$3", *scope.retentionCutoff, scope.TenantID, id).Scan(&eligible); err != nil {
 			return err
 		}
-		if normalizeCandidatePhone(item.Phone) != "" || !temporary || protected || !touched.Before(*scope.retentionCutoff) {
+		if !eligible {
 			return errCandidateRetentionChanged
 		}
 	}

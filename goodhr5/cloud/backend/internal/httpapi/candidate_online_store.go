@@ -52,8 +52,8 @@ func (s *PostgresCandidateStore) saveOnlineProfile(ctx context.Context, in onlin
 	if err != nil {
 		return result, err
 	}
-	if !in.Structured {
-		return result, tx.Commit()
+	if in.RequireCache && !in.cachedProof {
+		return result, ErrAutoReplyForbidden
 	}
 	for _, lock := range []string{"online-match:" + onlineProfileMatchKey(p), "source:" + in.Request.PlatformID + ":" + in.Request.PlatformCandidateID} {
 		if strings.HasSuffix(lock, ":") {
