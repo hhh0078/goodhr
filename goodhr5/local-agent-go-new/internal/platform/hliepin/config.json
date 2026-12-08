@@ -334,18 +334,66 @@
       "timeout_ms": 5000,
       "description": "猎聘猎头端开聊职位列表"
     },
+    "candidate.greet_job_content": {
+      "_comment": "内部撑高区域覆盖完整虚拟列表，用它相对可见滚动区域的坐标确认首尾和同名行位置。",
+      "target": {
+        "_comment": "优先读取滚动内容的全高，兼容没有虚拟列表的下拉菜单。",
+        "selectors": [
+          { "_comment": "虚拟列表的撑高层。", "type": "css", "value": ".ant-select-dropdown:not(.ant-select-dropdown-hidden):has(.hpublic-job-select-option) .rc-virtual-list-holder > div:first-child" },
+          { "_comment": "没有虚拟滚动时使用整个下拉菜单。", "type": "css", "value": ".ant-select-dropdown:not(.ant-select-dropdown-hidden):has(.hpublic-job-select-option):not(:has(.rc-virtual-list-holder))" }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 1200,
+      "description": "猎聘猎头端开聊职位列表内容"
+    },
+    "candidate.greet_job_empty": {
+      "_comment": "下拉菜单明确显示无数据时确认没有可选岗位。",
+      "target": {
+        "_comment": "当前显示的下拉菜单内的空状态。",
+        "selectors": [
+          { "_comment": "Ant Design 空选项。", "type": "css", "value": ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-empty" }
+        ]
+      },
+      "state": "visible",
+      "description": "猎聘猎头端开聊职位空列表"
+    },
     "candidate.greet_job_name": {
       "_comment": "开聊职位选项中的职位标题，只读取标题以排除公司、经验、薪资和城市。",
       "parents": [],
       "target": {
         "_comment": "相对于单个职位选项读取加粗的职位名称。",
         "selectors": [
-          { "_comment": "相对已找到的职位内容区域读取标题。", "type": "css", "value": "strong" }
+          { "_comment": "相对已找到的职位内容区域读取标题。", "type": "css", "value": "strong" },
+          { "_comment": "兼容使用 b 标签的职位标题。", "type": "css", "value": "b" },
+          { "_comment": "兼容职位内容第一个独立文本标签。", "type": "css", "value": ":scope > span:first-child:not(:has(*))" }
         ]
       },
       "state": "visible",
       "timeout_ms": 1000,
       "description": "猎聘猎头端开聊职位名称"
+    },
+    "candidate.greet_job_click_title": {
+      "_comment": "用下拉列表中的准确标题点击同一行，通过平台原生事件选中职位。",
+      "parents": [
+        {
+          "_comment": "当前显示的职位下拉菜单。",
+          "selectors": [
+            { "_comment": "仅限定在含开聊职位选项的下拉菜单内。", "type": "css", "value": ".ant-select-dropdown:not(.ant-select-dropdown-hidden):has(.hpublic-job-select-option)" }
+          ]
+        }
+      ],
+      "target": {
+        "_comment": "实际职位标题，点击时按已匹配的文字精准定位。",
+        "selectors": [
+          { "_comment": "标准加粗标题。", "type": "css", "value": ".ant-select-item-option .hpublic-job-select-option strong" },
+          { "_comment": "兼容 b 标签标题。", "type": "css", "value": ".ant-select-item-option .hpublic-job-select-option b" },
+          { "_comment": "兼容第一个独立文本标签。", "type": "css", "value": ".ant-select-item-option .hpublic-job-select-option > span:first-child:not(:has(*))" }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 2200,
+      "description": "猎聘猎头端点击开聊职位标题"
     },
     "candidate.greet_job_selected_name": {
       "_comment": "读取开聊弹框当前已经选中的职位标题，用于确认岗位点击的实际结果。",
@@ -360,38 +408,16 @@
       "target": {
         "_comment": "兼容猎聘把已选职位渲染为完整选项、加粗标题或纯文本标签。",
         "selectors": [
-          { "_comment": "完整选项中的职位标题。", "type": "css", "value": ".ant-select-selection-item .hpublic-job-select-option strong" },
-          { "_comment": "已选标签中的加粗职位标题。", "type": "css", "value": ".ant-form-item:has([id='jobId']) .ant-select-selection-item strong" },
-          { "_comment": "已选标签纯文本。", "type": "css", "value": ".ant-form-item:has([id='jobId']) .ant-select-selection-item" }
+          { "_comment": "完整选项中的职位标题。", "type": "css", "value": ".ant-form-item:has([id='jobId']) .ant-select-selection-item:visible .hpublic-job-select-option strong" },
+          { "_comment": "已选标签中的加粗职位标题。", "type": "css", "value": ".ant-form-item:has([id='jobId']) .ant-select-selection-item:visible strong" },
+          { "_comment": "兼容使用 b 标签的已选标题。", "type": "css", "value": ".ant-form-item:has([id='jobId']) .ant-select-selection-item:visible b" },
+          { "_comment": "兼容职位内容第一个独立文本标签。", "type": "css", "value": ".ant-form-item:has([id='jobId']) .ant-select-selection-item:visible .hpublic-job-select-option > span:first-child:not(:has(*))" },
+          { "_comment": "纯文本标签才直接读整个标签。", "type": "css", "value": ".ant-form-item:has([id='jobId']) .ant-select-selection-item:visible:not(:has(*))" }
         ]
       },
       "state": "visible",
       "timeout_ms": 600,
       "description": "猎聘猎头端当前已选开聊职位"
-    },
-    "candidate.greet_without_job": {
-      "_comment": "不选择职位直接开聊按钮。",
-      "parents": [
-        {
-          "_comment": "限定在当前开聊弹框内。",
-          "selectors": [
-            { "_comment": "猎聘开聊职位弹框。", "type": "css", "value": ".ant-modal:has(.ant-form-item [id='jobId'])" }
-          ]
-        }
-      ],
-      "target": {
-        "_comment": "不选择职位开聊按钮。",
-        "text": "不选择职位开聊",
-        "_comment_text": "用于开聊弹框中没有匹配到后端岗位时。",
-        "exact_text": true,
-        "_comment_exact_text": "按钮文字必须完整一致。",
-        "selectors": [
-          { "_comment": "猎聘直接开聊按钮。", "type": "css", "value": ".directly-open-chat-btn" }
-        ]
-      },
-      "state": "enabled",
-      "timeout_ms": 5000,
-      "description": "猎聘猎头端不选择职位开聊"
     },
     "candidate.greet_submit": {
       "_comment": "选择职位后的立即开聊按钮。",

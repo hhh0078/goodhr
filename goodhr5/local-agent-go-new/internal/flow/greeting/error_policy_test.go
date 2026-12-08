@@ -25,6 +25,7 @@ func TestShouldStopImmediately(t *testing.T) {
 	cases := []error{
 		context.Canceled,
 		model.ErrCandidateDetailCleanupFailed,
+		errors.Join(errors.New("岗位名称有多个匹配项"), model.ErrGreetingPositionUnresolved),
 		&ocr.Error{Code: ocr.ErrorUnavailable, Message: "组件不可用"},
 		&contract.WorkerError{Body: contract.WorkerErrorBody{Code: "BROWSER_NOT_RUNNING"}},
 		&contract.WorkerError{Body: contract.WorkerErrorBody{Code: "BROWSER_WINDOW_NOT_READY"}},
