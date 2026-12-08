@@ -1,4 +1,4 @@
-// 本文件统一服务器向 AI 上游的请求、JSON 格式检查和三次重试；客户端只接收最终结果，不承担上游重发。
+// 本文件统一服务器向 AI 上游的请求、结果检查、主备切换和重试预算；客户端只接收最终结果。
 package httpapi
 
 import (
@@ -50,6 +50,7 @@ type serverAIRequestOptions struct {
 	Before          func(int) error
 	Failed          func(int, *http.Response, []byte) error
 	Fallback        *BuiltinAIFallbackConfig
+	PrimaryCooldown *aiPrimaryCooldown
 	ClientRequestID string
 	AnalysisGroupID string
 	Model           string
@@ -265,6 +266,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 	if option.Model == "" {
 		option.Model = aiModelFromBody(payload, "")
 	}
+	hasFallback := usableAIFallback(option.Fallback)
 	for attempt := 1; attempt <= serverAIMaxAttempts; attempt++ {
 		if err = request.Context().Err(); err != nil {
 			return nil, err
@@ -285,7 +287,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			return nil, err
 		}
 		provider, actualModel := "primary", option.Model
-		if attempt > 1 && usableAIFallback(option.Fallback) {
+		usePrimary := attempt == 1
+		var primaryRevision uint64
+		if usePrimary && hasFallback && option.PrimaryCooldown != nil {
+			primaryRevision, usePrimary = option.PrimaryCooldown.reserve(time.Now())
+		}
+		if hasFallback && !usePrimary {
 			cloned, err = prepareAIFallbackRequest(cloned, payload, option.Fallback)
 			if err != nil {
 				return nil, err
@@ -355,7 +362,8 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			timing.stamp(&timing.timeline.HeadersAt)
 			timing.mu.Unlock()
 			timing.source = response.Body
-			raw, err = readAIResponse(timing, chat && strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream"))
+			stream := chat && strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream")
+			raw, err = readAIResponse(timing, stream)
 			response.Body.Close()
 			if option.ProfileTrace != nil {
 				original = raw
@@ -378,7 +386,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 				reason = "response_too_large"
 			}
 			if callErr == nil && (status < 200 || status >= 300) {
-				if status != 408 && status != 429 && status < 500 {
+				if !(hasFallback && usePrimary) && status != 408 && status != 429 && status < 500 {
 					response.Header.Set("X-GoodHR-Upstream-Attempts", strconv.Itoa(attempt))
 					finish(response, "http_status", "", false, 0)
 					return response, nil
@@ -388,6 +396,10 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			}
 			if callErr == nil {
 				callErr = validateAIWire(raw, mode, chat)
+				if callErr == nil && hasFallback && stream && !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) &&
+					timing.timeline.DoneAt == "" && timing.timeline.FinishReasonAt == "" {
+					callErr = errors.New("stream_incomplete")
+				}
 				if callErr == nil && option.ProfileTrace != nil {
 					result, _ := readAIWire(raw)
 					if !strings.HasPrefix(strings.TrimSpace(result.Content), "{") {
@@ -405,6 +417,13 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			}
 		}
 		completed = time.Now()
+		if hasFallback && usePrimary {
+			if option.PrimaryCooldown != nil {
+				option.PrimaryCooldown.finish(primaryRevision, completed, callErr == nil)
+			}
+			// 主 AI 的 Retry-After 只适用于主 AI，当前请求立即切换备用。
+			delay = 0
+		}
 		if callErr == nil {
 			response.Header.Set("X-GoodHR-Upstream-Attempts", strconv.Itoa(attempt))
 			finish(response, "success", "", false, 0)
@@ -432,6 +451,9 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			return nil, &serverAIRequestError{Attempts: attempt, Status: status, Reason: reason, Cause: callErr, Detail: event.ErrorDetail}
 		}
 		finish(response, observedReason, "", true, delay)
+		if delay == 0 {
+			continue
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-request.Context().Done():

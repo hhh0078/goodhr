@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,9 +32,9 @@ func aiAttemptResponseForTest(status int, content string) *http.Response {
 	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {"provider-safe-id"}}, Body: io.NopCloser(strings.NewReader(serverAIEnvelope(content, false)))}
 }
 
-// TestServerFallbackSwitchesAllRequestFields 验证可重试错误之后同时切换备用地址、模型及密钥，并保留原请求合同。
+// TestServerFallbackSwitchesAllRequestFields 验证不同上游失败都立即切换备用地址、模型和密钥，并保留请求合同。
 func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
-	for _, kind := range []string{"429", "503", "invalid-json", "error-block"} {
+	for _, kind := range []string{"400", "401", "402", "403", "404", "408", "422", "429", "503", "timeout", "invalid-json", "empty", "error-block", "stream-incomplete"} {
 		t.Run(kind, func(t *testing.T) {
 			calls := 0
 			var events []serverAIAttemptEvent
@@ -52,16 +53,24 @@ func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
 						t.Fatal("主用三项不一致")
 					}
 					switch kind {
-					case "429":
-						return aiAttemptResponseForTest(429, `{}`), nil
-					case "503":
-						return aiAttemptResponseForTest(503, `{}`), nil
+					case "timeout":
+						return nil, context.DeadlineExceeded
+					case "empty":
+						return aiAttemptResponseForTest(200, ""), nil
+					case "stream-incomplete":
+						return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}},
+							Body: io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"{}\"}}]}\n\n"))}, nil
 					case "error-block":
 						response := aiAttemptResponseForTest(200, `{}`)
 						response.Body = io.NopCloser(strings.NewReader(`{"error":{"message":"private-error-value"}}`))
 						return response, nil
-					default:
+					case "invalid-json":
 						return aiAttemptResponseForTest(200, `{broken`), nil
+					default:
+						status, _ := strconv.Atoi(kind)
+						response := aiAttemptResponseForTest(status, `{}`)
+						response.Header.Set("Retry-After", "3600")
+						return response, nil
 					}
 				}
 				if req.URL.String() != "https://fallback.example.com/v1/chat/completions" || req.Header.Get("Authorization") != "Bearer fallback-secret" || body.Model != "fallback-model" || req.ContentLength <= 0 {
@@ -70,13 +79,16 @@ func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
 				return aiAttemptResponseForTest(200, `{"score":80,"reason":"ok"}`), nil
 			})}
 			fallback := &BuiltinAIFallbackConfig{Enabled: true, BaseURL: " https://fallback.example.com/v1 ", APIKey: " fallback-secret ", Model: " fallback-model "}
-			response, err := doServerAIRequest(client, aiAttemptRequestForTest(t, context.Background()), serverAIRequestOptions{Fallback: fallback, ClientRequestID: "client-1", AnalysisGroupID: "group-1", Observe: func(e serverAIAttemptEvent) { events = append(events, e) }})
+			var cooldown aiPrimaryCooldown
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			response, err := doServerAIRequest(client, aiAttemptRequestForTest(t, ctx), serverAIRequestOptions{Fallback: fallback, PrimaryCooldown: &cooldown, ClientRequestID: "client-1", AnalysisGroupID: "group-1", Observe: func(e serverAIAttemptEvent) { events = append(events, e) }})
 			if err != nil || response == nil || calls != 2 || len(events) != 4 {
 				t.Fatalf("calls=%d events=%d err=%v", calls, len(events), err)
 			}
 			response.Body.Close()
 			first, last := events[1], events[3]
-			if first.Event != "end" || first.Provider != "primary" || !first.WillRetry || first.BackoffMS != 500 || first.Result != "failed" || last.Provider != "fallback" || last.Model != "fallback-model" || last.ServerAttempt != 2 || last.Result != "success" || last.WillRetry {
+			if first.Event != "end" || first.Provider != "primary" || !first.WillRetry || first.BackoffMS != 0 || first.Result != "failed" || last.Provider != "fallback" || last.Model != "fallback-model" || last.ServerAttempt != 2 || last.Result != "success" || last.WillRetry {
 				t.Fatalf("重试证据错误：%+v %+v", first, last)
 			}
 			for _, e := range events {
@@ -84,14 +96,17 @@ func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
 					t.Fatal("关联或次数丢失")
 				}
 			}
-			if first.ProviderRequestID != "provider-safe-id" || first.FinishedAt == "" || first.StartedAt == "" || first.ElapsedMS < 0 {
+			if kind != "timeout" && kind != "stream-incomplete" && first.ProviderRequestID != "provider-safe-id" || first.FinishedAt == "" || first.StartedAt == "" || first.ElapsedMS < 0 {
 				t.Fatal("开始结束或平台ID丢失")
+			}
+			if _, usePrimary := cooldown.reserve(time.Now()); usePrimary {
+				t.Fatal("主 AI 失败后未进入冷却")
 			}
 		})
 	}
 }
 
-// TestServerFallbackKeepsLegacyAndStopping 验证未配置、关闭、缺项和非重试状态不会改变旧主用或取消行为。
+// TestServerFallbackKeepsLegacyAndStopping 验证不可用的备用、备用的终止错误及取消仍按原边界处理。
 func TestServerFallbackKeepsLegacyAndStopping(t *testing.T) {
 	for _, fallback := range []*BuiltinAIFallbackConfig{nil, {Enabled: false, BaseURL: "https://fallback.example.com", APIKey: "backup", Model: "backup"}, {Enabled: true, BaseURL: "https://fallback.example.com", APIKey: "", Model: "backup"}, {Enabled: true, BaseURL: "https://fallback.example.com?key=secret", APIKey: "backup", Model: "backup"}} {
 		t.Run("legacy", func(t *testing.T) {
@@ -122,7 +137,7 @@ func TestServerFallbackKeepsLegacyAndStopping(t *testing.T) {
 				return aiAttemptResponseForTest(status, `{}`), nil
 			})}
 			resp, err := doServerAIRequest(client, aiAttemptRequestForTest(t, context.Background()), serverAIRequestOptions{Fallback: fallback})
-			if err != nil || calls != 1 || resp.StatusCode != status {
+			if err != nil || calls != 2 || resp.StatusCode != status {
 				t.Fatalf("calls=%d err=%v", calls, err)
 			}
 			resp.Body.Close()

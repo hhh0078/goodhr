@@ -130,7 +130,7 @@ func (s *AssistantService) recommendationJSON(ctx context.Context, scope Candida
 		}
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Authorization", "Bearer "+platform.UpstreamAPIKey)
-		response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Before: func(attempt int) error {
+		response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Fallback: platform.Fallback, PrimaryCooldown: &s.wallet.primaryCooldown, Before: func(attempt int) error {
 			if attempt > 1 {
 				if budget.Calls >= 120 || budget.PromptTokens >= 300000 || budget.CompletionTokens >= 100000 {
 					return fmt.Errorf("%w: %w", assistantFatalError{errRecommendationBudget.Error()}, errRecommendationBudget)

@@ -133,7 +133,7 @@ func (s *AssistantService) callModel(ctx context.Context, scope CandidateLibrary
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+platform.UpstreamAPIKey)
-	response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Before: func(_ int) error {
+	response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Fallback: platform.Fallback, PrimaryCooldown: &s.wallet.primaryCooldown, Before: func(_ int) error {
 		balance, balanceErr := balanceForFunding(s.wallet.wallet, scope.UserEmail, funding)
 		if balanceErr != nil {
 			return assistantFatalError{"AI额度暂时没查清楚，请稍后再试"}

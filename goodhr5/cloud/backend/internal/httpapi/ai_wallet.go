@@ -110,11 +110,12 @@ type builtinAIModel struct {
 
 // AIWalletService 处理内置 AI 钱包、充值和 OpenAI 兼容中转请求。
 type AIWalletService struct {
-	auth          *AuthService
-	wallet        AIWalletStore
-	aiConfigs     AIConfigStore
-	systemConfigs SystemConfigStore
-	httpClient    *http.Client
+	auth            *AuthService
+	wallet          AIWalletStore
+	aiConfigs       AIConfigStore
+	systemConfigs   SystemConfigStore
+	httpClient      *http.Client
+	primaryCooldown aiPrimaryCooldown
 }
 
 // NewAIWalletService 创建内置 AI 钱包服务。
@@ -380,7 +381,7 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 	var retryCost int64
 	retryUnknown := false
 	resp, err := doServerAIRequest(s.httpClient, req, serverAIRequestOptions{
-		ProfileTrace: profileTrace, Fallback: cfg.Fallback, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
+		ProfileTrace: profileTrace, Fallback: cfg.Fallback, PrimaryCooldown: &s.primaryCooldown, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
 		Before: func(attempt int) error {
 			balance, balanceErr := balanceForFunding(s.wallet, email, funding)
 			if balanceErr != nil {
