@@ -17,6 +17,8 @@ var (
 	ErrCandidateDetailUnavailable = errors.New("候选人详情暂时不可用")
 	// ErrCandidateDetailCleanupFailed 表示已出现的详情弹窗未能确认关闭，任务必须停止以免操作被遮挡的列表。
 	ErrCandidateDetailCleanupFailed = errors.New("详情弹窗未关闭")
+	// ErrGreetingPositionUnresolved 表示发送前无法确认开聊岗位，任务需要停止并提示修改岗位。
+	ErrGreetingPositionUnresolved = errors.New("开聊岗位未确认")
 	// ErrGreetingUnconfirmed 表示点击后未获得发送成功证据，必须停止以免重复发送或虚增计数。
 	ErrGreetingUnconfirmed = errors.New("尚未确认招呼发送成功，请检查平台权益或提示后再继续")
 	// ErrAutoReplyConversationNotOpen 仅表示平台明确未找到当前聊天，不代表身份冲突或浏览器读取失败。

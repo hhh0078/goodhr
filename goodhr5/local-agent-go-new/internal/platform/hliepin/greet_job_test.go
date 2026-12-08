@@ -1,0 +1,259 @@
+// Package hliepin 文件作用：验证猎聘猎头端虚拟职位列表从首到尾的唯一匹配和开聊保护。
+package hliepin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"goodhr5/local-agent-go-new/internal/browser/client"
+	"goodhr5/local-agent-go-new/internal/browser/contract"
+	"goodhr5/local-agent-go-new/internal/platform/model"
+)
+
+// greetingJobBrowser 模拟每行 40px、视口 120px 的职位列表，列表项序号随滚动改变。
+type greetingJobBrowser struct {
+	model.Browser
+	titles        []string
+	offset        int
+	selectedName  string
+	itemClickErr  error
+	skipSelection bool
+	stallOnce     bool
+	stalled       bool
+	modalOpen     bool
+	listOpen      bool
+	clicks        []contract.ElementClickRequest
+	scrolls       []contract.ScrollRequest
+}
+
+// greetingJobTestConfig 复用开聊弹框测试并补齐职位相关的选择器。
+func greetingJobTestConfig() model.Config {
+	cfg := recoveryConfig()
+	for _, key := range []string{"candidate.greet_job_open", "candidate.greet_job_item", "candidate.greet_job_name",
+		"candidate.greet_job_list", "candidate.greet_job_content", "candidate.greet_job_empty",
+		"candidate.greet_job_selected_name", "candidate.greet_job_click_title", "candidate.greet_submit"} {
+		cfg.Selectors[key] = selectorForGreetingTest(key)
+	}
+	cfg.Selectors["candidate.greet_modal_close"] = selectorForGreetingTest("关闭开聊弹框")
+	return cfg
+}
+
+// Find 返回列表、撑高内容或当前位置的行几何。
+func (b *greetingJobBrowser) Find(_ context.Context, req contract.ElementFindRequest) (contract.FindResult, error) {
+	box := contract.ElementBox{Height: 120}
+	if len(b.titles) == 0 {
+		return contract.FindResult{}, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ELEMENT_NOT_FOUND"}}
+	}
+	switch req.Selector.Description {
+	case "candidate.greet_job_content":
+		box.Y, box.Height = float64(-b.offset), float64(max(120, len(b.titles)*40))
+	case "candidate.greet_job_item":
+		box.Y, box.Height = float64((b.offset/40+*req.Selector.Target.Index)*40-b.offset), 40
+	}
+	return contract.FindResult{View: contract.ElementView{Box: box}}, nil
+}
+
+// FindAll 返回当前渲染的岗位行和打开的弹层。
+func (b *greetingJobBrowser) FindAll(_ context.Context, req contract.ElementFindAllRequest) ([]contract.FindAllItem, error) {
+	switch req.Selector.Description {
+	case "开聊弹框", "candidate.greet_modal":
+		if b.modalOpen {
+			return []contract.FindAllItem{{}}, nil
+		}
+	case "candidate.greet_job_empty":
+		if len(b.titles) == 0 {
+			return []contract.FindAllItem{{}}, nil
+		}
+	case "candidate.greet_job_item":
+		var items []contract.FindAllItem
+		start, end := b.offset/40, min(len(b.titles), (b.offset+159)/40)
+		for index := start; index < end; index++ {
+			items = append(items, contract.FindAllItem{
+				Index: index - start, Fields: map[string]string{"position_name": b.titles[index]},
+				Text: "WEB前端工程师-四... 某公司 | 1-3年 | 6-8k | 成都",
+			})
+		}
+		return items, nil
+	}
+	return nil, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ELEMENT_NOT_FOUND"}}
+}
+
+// Scroll 模拟真实滚轮移到下一屏，偶尔一轮原地不动。
+func (b *greetingJobBrowser) Scroll(_ context.Context, req contract.ScrollRequest) (contract.ScrollResult, error) {
+	b.scrolls = append(b.scrolls, req)
+	if b.stallOnce && !b.stalled && req.Distance > 0 {
+		b.stalled = true
+		return contract.ScrollResult{}, nil
+	}
+	end := max(0, len(b.titles)*40-120)
+	b.offset = min(end, max(0, b.offset+req.Distance))
+	edge := (req.Distance < 0 && b.offset == 0) || (req.Distance > 0 && b.offset == end)
+	return contract.ScrollResult{ProgressTargetVisible: &edge}, nil
+}
+
+// Click 记录鼠标操作，并模拟点击标题后平台选中对应职位。
+func (b *greetingJobBrowser) Click(_ context.Context, req contract.ElementClickRequest) (contract.ClickResult, error) {
+	b.clicks = append(b.clicks, req)
+	switch req.Selector.Description {
+	case "candidate.greet":
+		b.modalOpen = true
+	case "candidate.greet_job_open":
+		b.listOpen = true
+	case "关闭开聊弹框", "candidate.greet_submit":
+		b.modalOpen, b.listOpen = false, false
+	case "candidate.greet_job_click_title":
+		if req.Selector.Target.ExactText == nil || !*req.Selector.Target.ExactText || req.WheelAnchor == nil {
+			return contract.ClickResult{}, errors.New("岗位点击缺少准确标题或下拉列表作用域")
+		}
+		if !b.skipSelection && slices.Contains(b.titles[b.offset/40:min(len(b.titles), (b.offset+159)/40)], req.Selector.Target.Text) {
+			b.selectedName = req.Selector.Target.Text
+			b.listOpen = false
+		}
+		return contract.ClickResult{Clicked: b.itemClickErr == nil}, b.itemClickErr
+	}
+	return contract.ClickResult{Clicked: true}, nil
+}
+
+// Read 回显当前实际选中的标题。
+func (b *greetingJobBrowser) Read(context.Context, contract.ElementReadRequest) (contract.ReadResult, error) {
+	return contract.ReadResult{Value: b.selectedName}, nil
+}
+
+// TestGreetingJobMatches 验证普通标题全文、两种省略号前缀、全半角及编号规则。
+func TestGreetingJobMatches(t *testing.T) {
+	for _, tc := range []struct {
+		title, target string
+		want          bool
+	}{
+		{"WEB前端工程师-四...", "ＷＥＢ 前端工程师-四川", true},
+		{"０１ 测…", "01 测试工程师", true},
+		{"测...", "测试工程师", true},
+		{"01 测…", "02 测试工程师", false},
+		{"测试工程师", "高级测试工程师", false},
+		{"测试工程师（甲）", "测试工程师（乙）", false},
+		{"工程师...", "前端工程师", false},
+		{"…", "测试", false},
+	} {
+		if got := greetingJobMatches(tc.title, normalizeGreetingJob(tc.target)); got != tc.want {
+			t.Errorf("%q 匹配 %q 得到 %v，期望 %v", tc.title, tc.target, got, tc.want)
+		}
+	}
+}
+
+// TestSelectGreetingJobScansWholeList 验证跨屏扫描、相邻窗口重叠、预选位置回顶和唯一选中。
+func TestSelectGreetingJobScansWholeList(t *testing.T) {
+	b := &greetingJobBrowser{
+		titles: []string{"高级前端", "后端", "WEB前端工程师-四...", "产品", "运营", "设计", "架构", "数据", "测试"},
+		offset: 200, stallOnce: true, itemClickErr: errors.New("鼠标回执延迟"),
+	}
+	err := selectGreetingJob(context.Background(), b, greetingJobTestConfig(), "WEB前端工程师-四川")
+	if err != nil || b.selectedName != "WEB前端工程师-四..." || len(b.clicks) != 2 {
+		t.Fatalf("应滚完列表后选中唯一的职位：%v %+v", err, b)
+	}
+	if len(b.scrolls) < 4 || b.scrolls[0].Distance >= 0 || b.scrolls[len(b.scrolls)-1].Distance >= 0 {
+		t.Fatalf("应先回顶，读到底后再滚回匹配项：%+v", b.scrolls)
+	}
+}
+
+// TestGreetCandidateStopsBeforeSubmitting 验证同名、未匹配、空列表和未选中时都收尾并返回能立即停止任务的错误。
+func TestGreetCandidateStopsBeforeSubmitting(t *testing.T) {
+	for _, tc := range []struct {
+		name, want    string
+		titles        []string
+		skipSelection bool
+	}{
+		{name: "跨屏同名", want: "当前匹配到多个岗位，请在岗位前加上数字进行区分", titles: []string{"测试工程师", "产品", "运营", "设计", "前端", "数据", "测试工程师"}},
+		{name: "完整与省略都命中", want: "当前匹配到多个岗位", titles: []string{"测试工程师", "测试…"}},
+		{name: "多个不同长度的省略前缀", want: "当前匹配到多个岗位", titles: []string{"测试…", "测试工程…"}},
+		{name: "没有匹配", want: "没有匹配到岗位“测试工程师”", titles: []string{"高级测试工程师", "前端"}},
+		{name: "明确空列表", want: "没有可选岗位"},
+		{name: "标题缺失", want: "有岗位标题没读到", titles: []string{"测试工程师", ""}},
+		{name: "选择无回显", want: "没有回显目标岗位", titles: []string{"测试工程师"}, skipSelection: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &greetingJobBrowser{titles: tc.titles, skipSelection: tc.skipSelection}
+			r := NewRuntime()
+			r.positionName = "测试工程师"
+			err := r.GreetCandidate(context.Background(), b, greetingJobTestConfig(), model.Candidate{Index: 0}, model.GreetRequest{})
+			if !errors.Is(err, model.ErrGreetingPositionUnresolved) || !strings.Contains(err.Error(), tc.want) || b.modalOpen || b.listOpen {
+				t.Fatalf("应关闭弹框并立即停止：%v %+v", err, b)
+			}
+			for _, click := range b.clicks {
+				switch click.Selector.Description {
+				case "candidate.greet", "candidate.greet_job_open", "candidate.greet_job_click_title", "关闭开聊弹框":
+				default:
+					t.Fatalf("无法确认岗位时不应提交开聊：%+v", click)
+				}
+			}
+		})
+	}
+}
+
+// serveGreetingJobs 提供本机无脚本的滚动列表，使用原生标签点击选择合成岗位。
+func serveGreetingJobs(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>选岗验证</title>
+<style>body{margin:80px;font:16px sans-serif}.ant-select-selector{display:block;width:340px;padding:12px;border:1px solid}.ant-select-selection-item,.ant-select-dropdown,input{display:none}
+body:has(#open:checked) .ant-select-dropdown{display:block}
+.rc-virtual-list-holder{width:350px;max-height:120px;overflow:auto;border:0}.hpublic-job-select-option{display:flex;gap:8px;align-items:center;height:40px}</style>
+<div class="ant-modal"><div class="ant-form-item"><input id="jobId"><input id="open" type="checkbox"><label class="ant-select-selector" for="open">职位</label><div class="fixture-selected">`)
+	titles := []string{"职位甲", "WEB前端工程师-四...", "职位乙", "职位丙", "职位丁", "职位戊", "职位己", "职位庚"}
+	for i, title := range titles {
+		fmt.Fprintf(w, `<style>body:has(#job-%d:checked) [data-selected="%d"]{display:block} body:has(#job-%d:checked) .rc-virtual-list-holder{visibility:hidden}</style><span class="ant-select-selection-item" data-selected="%d"><strong>%s</strong><span>合成公司</span></span>`, i, i, i, i, html.EscapeString(title))
+	}
+	fmt.Fprint(w, `</div></div></div><div class="ant-select-dropdown"><div class="rc-virtual-list-holder"><div>`)
+	for i, title := range titles {
+		fmt.Fprintf(w, `<div class="ant-select-item-option"><label class="hpublic-job-select-option"><input type="radio" name="job" id="job-%d"><strong>%s</strong><span>合成公司</span></label></div>`, i, html.EscapeString(title))
+	}
+	fmt.Fprint(w, `</div></div></div></html>`)
+}
+
+// TestGreetingJobIsolatedBrowser 使用正式选择器和独立 Camoufox 验证真实滚轮、选择和回显。
+func TestGreetingJobIsolatedBrowser(t *testing.T) {
+	base := strings.TrimSpace(os.Getenv("GOODHR_HLIEPIN_JOB_TEST_WORKER_URL"))
+	if base == "" {
+		t.Skip("只在指定本机独立 Worker 时运行")
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Port() == "39881" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		t.Fatal("只能连接本机独立 Worker")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	browser := client.New(base)
+	status, err := browser.BrowserStatus(ctx)
+	if err != nil || status.Running {
+		t.Fatalf("测试 Worker 必须无现存会话：running=%t err=%v", status.Running, err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(serveGreetingJobs))
+	defer server.Close()
+	headless := true
+	profile, downloads := t.TempDir(), t.TempDir()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if _, err := browser.StopBrowser(ctx); err != nil {
+			t.Errorf("关闭独立测试浏览器失败：%v", err)
+		}
+	})
+	if _, err := browser.StartBrowser(ctx, contract.BrowserStartRequest{
+		Headless: &headless, UserDataDir: profile, DownloadsPath: downloads,
+		URL: server.URL, WaitUntil: "domcontentloaded",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := selectGreetingJob(ctx, browser, pagingConfig(t), "WEB前端工程师-四川"); err != nil {
+		t.Fatalf("真实滚轮扫描和选岗失败：%v", err)
+	}
+}

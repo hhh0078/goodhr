@@ -48,8 +48,8 @@ func TestConfirmGreetingRecoversWithoutClickingAgain(t *testing.T) {
 	for _, contacted := range []bool{false, true} {
 		b := &confirmationBrowser{hideAfter: 2, contacted: contacted, clickError: &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "CLICK_VERIFICATION_FAILED"}}}
 		cfg := recoveryConfig()
-		cfg.Selectors["candidate.greet_without_job"] = selectorForGreetingTest("candidate.greet_without_job")
-		if err := confirmGreeting(context.Background(), b, cfg, model.Candidate{Index: 2}, "candidate.greet_without_job", "不选择职位开聊"); err != nil {
+		cfg.Selectors["candidate.greet_submit"] = selectorForGreetingTest("candidate.greet_submit")
+		if err := confirmGreeting(context.Background(), b, cfg, model.Candidate{Index: 2}); err != nil {
 			t.Fatal(err)
 		}
 		if b.clicks != 1 {
@@ -62,10 +62,10 @@ func TestConfirmGreetingRecoversWithoutClickingAgain(t *testing.T) {
 func TestConfirmGreetingKeepsUncertainResult(t *testing.T) {
 	b := &confirmationBrowser{clickError: &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "CLICK_VERIFICATION_FAILED"}}}
 	cfg := recoveryConfig()
-	cfg.Selectors["candidate.greet_without_job"] = selectorForGreetingTest("candidate.greet_without_job")
+	cfg.Selectors["candidate.greet_submit"] = selectorForGreetingTest("candidate.greet_submit")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	err := confirmGreeting(ctx, b, cfg, model.Candidate{Index: 0}, "candidate.greet_without_job", "不选择职位开聊")
+	err := confirmGreeting(ctx, b, cfg, model.Candidate{Index: 0})
 	if err == nil || !strings.Contains(err.Error(), "开聊结果尚未确认") || b.clicks != 1 {
 		t.Fatalf("%v clicks=%d", err, b.clicks)
 	}
@@ -76,8 +76,8 @@ func TestConfirmGreetingPreservesClickFailure(t *testing.T) {
 	original := errors.New("mouse failed")
 	b := &confirmationBrowser{clickError: original}
 	cfg := recoveryConfig()
-	cfg.Selectors["candidate.greet_without_job"] = selectorForGreetingTest("candidate.greet_without_job")
-	err := confirmGreeting(context.Background(), b, cfg, model.Candidate{}, "candidate.greet_without_job", "不选择职位开聊")
+	cfg.Selectors["candidate.greet_submit"] = selectorForGreetingTest("candidate.greet_submit")
+	err := confirmGreeting(context.Background(), b, cfg, model.Candidate{})
 	if !errors.Is(err, original) || b.clicks != 1 || b.probes != 0 {
 		t.Fatalf("%v %+v", err, b)
 	}
