@@ -62,25 +62,34 @@ type gtAdmin struct {
 	VerificationID string `json:"verification_id,omitempty"`
 }
 type gtPrepare struct {
-	Version  int             `json:"schema_version"`
-	Instance string          `json:"source_instance_id"`
-	Tenant   string          `json:"source_tenant_id"`
-	Admin    gtAdmin         `json:"source_admin"`
-	Email    string          `json:"target_email"`
-	Snapshot string          `json:"snapshot_id"`
-	Digest   string          `json:"snapshot_sha256"`
-	Manifest json.RawMessage `json:"manifest"`
+	PhonePolicy string          `json:"candidate_phone_conflict_policy,omitempty"`
+	Version     int             `json:"schema_version"`
+	Instance    string          `json:"source_instance_id"`
+	Tenant      string          `json:"source_tenant_id"`
+	Admin       gtAdmin         `json:"source_admin"`
+	Email       string          `json:"target_email"`
+	Snapshot    string          `json:"snapshot_id"`
+	Digest      string          `json:"snapshot_sha256"`
+	Manifest    json.RawMessage `json:"manifest"`
 }
 type gtBatch struct {
 	ID, Integration, Instance, SourceTenant, Actor, Tenant, User, Email, Snapshot, Digest, Status string
 	Manifest                                                                                      gtManifest
 	Approved                                                                                      sql.NullString
-	ErrorCode, ErrorMessage                                                                       string
+	ErrorCode, ErrorMessage, PhonePolicy                                                          string
+}
+type gtCustomerPlan struct {
+	Action string `json:"resolution,omitempty"`
+	Name   string `json:"customer_name,omitempty"`
+	Code   string `json:"customer_code,omitempty"`
+	Source string `json:"target_source_id,omitempty"`
 }
 type gtItem struct {
 	gtRecord
+	CustomerPlan                                                           gtCustomerPlan
 	Payload                                                                map[string]any
 	State, Table, Target, Fingerprint, Resolution, ErrorCode, ErrorMessage string
+	PhoneTarget                                                            string
 	Created                                                                bool
 }
 type gtError struct {
@@ -141,11 +150,11 @@ func (s *GoodTalentService) available() error {
 func (s *GoodTalentService) loadBatch(ctx context.Context, tx *sql.Tx, id string, lock bool) (gtBatch, error) {
 	b := gtBatch{}
 	var raw []byte
-	query := `SELECT id::text,integration_id,source_instance,source_tenant,source_actor,target_tenant::text,target_user::text,target_email,snapshot_id,snapshot_hash,status,manifest,approved_by::text,error_code,error_message FROM goodtalent_batches WHERE id::text=$1`
+	query := `SELECT id::text,integration_id,source_instance,source_tenant,source_actor,target_tenant::text,target_user::text,target_email,snapshot_id,snapshot_hash,status,manifest,approved_by::text,error_code,error_message,candidate_phone_conflict_policy FROM goodtalent_batches WHERE id::text=$1`
 	if lock {
 		query += " FOR UPDATE"
 	}
-	err := tx.QueryRowContext(ctx, query, id).Scan(&b.ID, &b.Integration, &b.Instance, &b.SourceTenant, &b.Actor, &b.Tenant, &b.User, &b.Email, &b.Snapshot, &b.Digest, &b.Status, &raw, &b.Approved, &b.ErrorCode, &b.ErrorMessage)
+	err := tx.QueryRowContext(ctx, query, id).Scan(&b.ID, &b.Integration, &b.Instance, &b.SourceTenant, &b.Actor, &b.Tenant, &b.User, &b.Email, &b.Snapshot, &b.Digest, &b.Status, &raw, &b.Approved, &b.ErrorCode, &b.ErrorMessage, &b.PhonePolicy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, gtFail(404, "BATCH_NOT_FOUND", "这次迁移批次暂时找不到")
 	}

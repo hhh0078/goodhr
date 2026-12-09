@@ -68,6 +68,9 @@ func gtSortItems(items []gtItem) {
 		if ranks[a.Kind] != ranks[b.Kind] {
 			return ranks[a.Kind] < ranks[b.Kind]
 		}
+		if a.Kind == "customers" && (a.CustomerPlan.Action == "merge_customer") != (b.CustomerPlan.Action == "merge_customer") {
+			return a.CustomerPlan.Action != "merge_customer"
+		}
 		if a.Kind == "recommendation_events" {
 			ar, br := gtText(a.Payload, "recommendationId"), gtText(b.Payload, "recommendationId")
 			if ar != br {
@@ -151,12 +154,16 @@ func (s *GoodTalentService) stop(ctx context.Context, tx *sql.Tx, b gtBatch, ite
 	if errors.As(cause, &known) {
 		issue = known
 	}
+	state, status := "failed", "partial_failed"
+	if item != nil && item.Kind == "customers" && issue.Code == "DUPLICATE_CONFLICT" {
+		state, status = "conflict", "needs_resolution"
+	}
 	if item != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE goodtalent_items SET state='failed',error_code=$4,error_message=$5 WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, item.Kind, item.ID, issue.Code, issue.Message); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE goodtalent_items SET state=$6,error_code=$4,error_message=$5 WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, item.Kind, item.ID, issue.Code, issue.Message, state); err != nil {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE goodtalent_batches SET status='partial_failed',lease_until=NULL,error_code=$2,error_message=$3,updated_at=now() WHERE id=$1`, b.ID, issue.Code, issue.Message)
+	_, err := tx.ExecContext(ctx, `UPDATE goodtalent_batches SET status=$4,lease_until=NULL,error_code=$2,error_message=$3,updated_at=now() WHERE id=$1`, b.ID, issue.Code, issue.Message, status)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -165,20 +172,46 @@ func (s *GoodTalentService) stop(ctx context.Context, tx *sql.Tx, b gtBatch, ite
 
 // apply 先核对跨批次来源映射，再新增真实业务，复用不会覆盖既有行的阶段或作者。
 func (s *GoodTalentService) apply(ctx context.Context, tx *sql.Tx, b gtBatch, item *gtItem) error {
+	if item.Kind == "candidates" && b.PhonePolicy != "manual" {
+		if err := gtCandidateImportAllowed(ctx, tx, b, *item); err != nil {
+			return err
+		}
+		if phone := gtConflictPhone(gtText(item.Payload, "phone")); phone != "" {
+			// 人工入口对国际号码保留加号，按固定顺序同时锁两种键，沿用既有手机号互斥约定。
+			for _, key := range []string{"+" + phone, phone} {
+				if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, b.Tenant+":phone:"+key); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	table := gtTable(item.Kind)
 	target := ""
+	if item.Kind == "customers" && item.CustomerPlan.Action == "merge_customer" {
+		var err error
+		target, err = gtMapped(ctx, tx, b, "customers", item.CustomerPlan.Source)
+		if err != nil {
+			return gtFail(409, "CUSTOMER_PLAN_CHANGED", "本批新建客户尚未成功写入，请先核对")
+		}
+	}
 	created := false
+	overwrite := false
 	if table != "" {
 		var priorTable, priorID, digest string
 		err := tx.QueryRowContext(ctx, `SELECT target_table,target_id,digest FROM goodtalent_mappings WHERE integration_id=$1 AND source_instance=$2 AND source_tenant=$3 AND target_tenant=$4 AND entity_type=$5 AND source_id=$6 AND active FOR UPDATE`, b.Integration, b.Instance, b.SourceTenant, b.Tenant, item.Kind, item.ID).Scan(&priorTable, &priorID, &digest)
 		if err == nil {
 			table = priorTable
-			if digest != item.Digest && item.Resolution != priorID {
+			if digest != item.Digest && item.Resolution != priorID && item.PhoneTarget != priorID {
 				return gtFail(409, "DUPLICATE_CONFLICT", "来源内容已有变化，请重新核对复用决定")
 			}
 			target = priorID
+			overwrite = digest != item.Digest && item.PhoneTarget == target && b.PhonePolicy == "overwrite"
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		if target == "" && item.PhoneTarget != "" {
+			target = item.PhoneTarget
+			overwrite = b.PhonePolicy == "overwrite"
 		}
 		if target == "" && item.Resolution != "" && item.Resolution != "!separate" {
 			target = item.Resolution
@@ -187,6 +220,20 @@ func (s *GoodTalentService) apply(ctx context.Context, tx *sql.Tx, b gtBatch, it
 			if _, err = gtFingerprint(ctx, tx, b.Tenant, table, target, true); err != nil {
 				return gtFail(409, "SOURCE_TARGET_CHANGED", "已确认的目标记录发生变化，请重新核对")
 			}
+		}
+	}
+	if item.PhoneTarget != "" {
+		unique, err := s.uniquePhoneTarget(ctx, tx, b, *item)
+		if err != nil {
+			return err
+		}
+		if unique != target {
+			return gtFail(409, "DUPLICATE_CONFLICT", "手机号匹配已变化，请重新校验后继续")
+		}
+	}
+	if overwrite {
+		if err := s.overwriteCandidate(ctx, tx, b, *item, target); err != nil {
+			return err
 		}
 	}
 	if target == "" {
@@ -199,6 +246,9 @@ func (s *GoodTalentService) apply(ctx context.Context, tx *sql.Tx, b gtBatch, it
 		}
 		table, target, created, err = s.insert(ctx, tx, b, *item)
 		if err != nil {
+			if item.Kind == "customers" && errors.Is(headhunterPGError(err), ErrHeadhunterDuplicate) {
+				return gtFail(409, "DUPLICATE_CONFLICT", "客户名称或编码刚被使用，请重新校验并调整")
+			}
 			return err
 		}
 	}
@@ -218,6 +268,9 @@ func (s *GoodTalentService) apply(ctx context.Context, tx *sql.Tx, b gtBatch, it
 	if created {
 		state = "created"
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE goodtalent_items SET state=$4,target_table=$5,target_id=$6,created_here=$7,target_fingerprint=$8,error_code='',error_message='' WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, item.Kind, item.ID, state, table, target, created, fingerprint)
+	if overwrite {
+		state = "overwritten"
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE goodtalent_items SET state=$4,target_table=$5,target_id=$6,created_here=$7,target_fingerprint=$8,error_code='',error_message='',committed_at=clock_timestamp() WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, item.Kind, item.ID, state, table, target, created, fingerprint)
 	return err
 }

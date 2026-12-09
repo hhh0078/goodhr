@@ -1,4 +1,4 @@
-// 本文件校验冻结来源关联和真实重复项，所有复用必须明确选择，不以姓名猜测或自动覆盖原有资料。
+// 本文件校验冻结来源关联和真实重复项，复用与覆盖只按冻结策略及精确身份，不以姓名猜测。
 package httpapi
 
 import (
@@ -67,13 +67,16 @@ func (s *GoodTalentService) validate(ctx context.Context, tx *sql.Tx, b gtBatch)
 		index[gtKey(item.Kind, item.ID)] = item
 		counts[item.Kind]++
 		if item.Kind == "customers" {
-			customerNames[strings.ToLower(strings.TrimSpace(gtText(item.Payload, "name")))]++
-			if code := strings.ToLower(strings.TrimSpace(gtText(item.Payload, "code"))); code != "" {
-				customerCodes[code]++
+			if item.CustomerPlan.Action != "merge_customer" {
+				cp := gtCustomerPayload(item)
+				customerNames[strings.ToLower(strings.TrimSpace(gtText(cp, "name")))]++
+				if code := strings.ToLower(strings.TrimSpace(gtText(cp, "code"))); code != "" {
+					customerCodes[code]++
+				}
 			}
 		}
 		if item.Kind == "candidates" {
-			if phone := gtPhone(gtText(item.Payload, "phone")); phone != "" {
+			if phone := gtBatchPhone(b, gtText(item.Payload, "phone")); phone != "" {
 				phones[phone]++
 			}
 		}
@@ -88,7 +91,7 @@ func (s *GoodTalentService) validate(ctx context.Context, tx *sql.Tx, b gtBatch)
 	}
 	conflicts := 0
 	for _, item := range items {
-		if item.State == "created" || item.State == "reused" {
+		if item.State == "created" || item.State == "reused" || item.State == "overwritten" {
 			continue
 		}
 		var issue error
@@ -111,6 +114,7 @@ func (s *GoodTalentService) validate(ctx context.Context, tx *sql.Tx, b gtBatch)
 			}
 		}
 		targets := []string{}
+		phoneTarget := ""
 		if strings.ContainsRune(item.ID, 0) || len(item.Raw) > gtJSONLimit {
 			issue = gtFail(422, "FIELD_TOO_LARGE", "这条记录超出接收范围")
 		}
@@ -147,18 +151,30 @@ func (s *GoodTalentService) validate(ctx context.Context, tx *sql.Tx, b gtBatch)
 				issue = gtFail(422, "FILE_HASH_MISMATCH", "附件记录与已上传文件清单不一致")
 			}
 		}
+		if issue == nil && item.Kind == "customers" {
+			issue = gtCheckCustomerPlan(item, index)
+		}
 		if issue == nil {
 			targets, err = s.duplicates(ctx, tx, b, item)
 			if err != nil {
 				return err
 			}
-			if len(targets) > 0 && item.Resolution != "!separate" && !gtContains(targets, item.Resolution) {
+			if item.Kind == "candidates" && b.PhonePolicy != "manual" && item.Resolution == "" && len(targets) == 1 {
+				phoneTarget, err = s.uniquePhoneTarget(ctx, tx, b, item)
+				if err != nil {
+					return err
+				}
+				if phoneTarget != targets[0] {
+					phoneTarget = ""
+				}
+			}
+			if len(targets) > 0 && item.CustomerPlan.Action != "merge_customer" && phoneTarget == "" && item.Resolution != "!separate" && !gtContains(targets, item.Resolution) {
 				issue = gtFail(409, "DUPLICATE_CONFLICT", "找到已存在或已迁入的记录，请明确选择复用或独立保留")
 			}
-			if item.Kind == "customers" && item.Resolution == "" && (customerNames[strings.ToLower(strings.TrimSpace(gtText(item.Payload, "name")))] > 1 || customerCodes[strings.ToLower(strings.TrimSpace(gtText(item.Payload, "code")))] > 1) {
-				issue = gtFail(409, "DUPLICATE_CONFLICT", "源快照有同名或同编码客户，请先由接收管理员预建客户，再对两条来源明确复用")
+			if item.Kind == "customers" && item.CustomerPlan.Action != "merge_customer" && item.Resolution == "" && (customerNames[strings.ToLower(strings.TrimSpace(gtText(gtCustomerPayload(item), "name")))] > 1 || customerCodes[strings.ToLower(strings.TrimSpace(gtText(gtCustomerPayload(item), "code")))] > 1) {
+				issue = gtFail(409, "DUPLICATE_CONFLICT", "源快照有同名或同编码客户，请选择合并新建、分别新建或复用已有客户")
 			}
-			if item.Kind == "candidates" && phones[gtPhone(gtText(item.Payload, "phone"))] > 1 && item.Resolution == "" {
+			if item.Kind == "candidates" && phones[gtBatchPhone(b, gtText(item.Payload, "phone"))] > 1 && item.Resolution == "" {
 				issue = gtFail(409, "DUPLICATE_CONFLICT", "源快照里有同手机号简历，请明确确认处理方式")
 			}
 			if item.Resolution == "!separate" && item.Kind != "candidates" {
@@ -177,7 +193,7 @@ func (s *GoodTalentService) validate(ctx context.Context, tx *sql.Tx, b gtBatch)
 			conflicts++
 		}
 		rawTargets, _ := json.Marshal(targets)
-		if _, err = tx.ExecContext(ctx, `UPDATE goodtalent_items SET state=$4,error_code=$5,error_message=$6,conflict_targets=$7 WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, item.Kind, item.ID, state, code, message, string(rawTargets)); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE goodtalent_items SET state=$4,error_code=$5,error_message=$6,conflict_targets=$7,phone_target_id=$8 WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, item.Kind, item.ID, state, code, message, string(rawTargets), phoneTarget); err != nil {
 			return err
 		}
 	}
@@ -250,6 +266,9 @@ func gtReferences(item gtItem, index map[string]gtItem, nodes map[string]bool) e
 
 // duplicates 查来源映射及目标团队精确身份，不按姓名模糊合并，也不向其他团队泄露存在性。
 func (s *GoodTalentService) duplicates(ctx context.Context, tx *sql.Tx, b gtBatch, item gtItem) ([]string, error) {
+	if item.Kind == "customers" && item.CustomerPlan.Action == "merge_customer" {
+		return []string{}, nil
+	}
 	var table, id, digest string
 	err := tx.QueryRowContext(ctx, `SELECT target_table,target_id,digest FROM goodtalent_mappings WHERE integration_id=$1 AND source_instance=$2 AND source_tenant=$3 AND target_tenant=$4 AND entity_type=$5 AND source_id=$6 AND active`, b.Integration, b.Instance, b.SourceTenant, b.Tenant, item.Kind, item.ID).Scan(&table, &id, &digest)
 	if err == nil {
@@ -269,14 +288,10 @@ func (s *GoodTalentService) duplicates(ctx context.Context, tx *sql.Tx, b gtBatc
 	}
 	var query string
 	args := []any{b.Tenant}
-	p := item.Payload
+	p := gtCustomerPayload(item)
 	switch item.Kind {
 	case "candidates":
-		phone := gtPhone(gtText(p, "phone"))
-		if phone != "" {
-			query = `SELECT id::text FROM candidate_profiles WHERE tenant_id=$1 AND (normalized_phone=$2 OR phone=$2)`
-			args = append(args, phone)
-		}
+		return s.phoneTargets(ctx, tx, b.Tenant, gtBatchPhone(b, gtText(p, "phone")), b.PhonePolicy != "manual")
 	case "customers":
 		query = `SELECT id FROM headhunter_customers WHERE tenant_id=$1 AND (lower(name)=lower($2) OR ($3<>'' AND lower(code)=lower($3)))`
 		args = append(args, gtText(p, "name"), gtText(p, "code"))
@@ -326,25 +341,44 @@ func (s *GoodTalentService) resolve(ctx context.Context, tx *sql.Tx, b gtBatch, 
 		return gtFail(409, "BATCH_STATE_CONFLICT", "请先完成预检，再处理重复项")
 	}
 	var req struct {
-		Resolutions []struct {
-			Kind   string `json:"entity_type"`
-			ID     string `json:"source_id"`
-			Action string `json:"resolution"`
-			Target string `json:"target_id"`
-		} `json:"resolutions"`
+		Resolutions []gtResolution `json:"resolutions"`
 	}
+
 	if json.Unmarshal(raw, &req) != nil || len(req.Resolutions) == 0 || len(req.Resolutions) > 200 {
 		return gtFail(422, "INVALID_RESOLUTION", "请明确选择需要处理的来源记录")
 	}
+	creates := map[string]bool{}
+	seen := map[string]bool{}
+	for _, resolution := range req.Resolutions {
+		key := gtKey(resolution.Kind, resolution.ID)
+		if seen[key] {
+			return gtFail(422, "INVALID_RESOLUTION", "同一条来源请只选择一种处理方式")
+		}
+		seen[key] = true
+		if resolution.Kind == "customers" && resolution.Action == "create_customer" {
+			creates[resolution.ID] = true
+		}
+	}
 	for _, resolution := range req.Resolutions {
 		var targets []byte
-		var p []byte
-		err := tx.QueryRowContext(ctx, `SELECT conflict_targets,payload FROM goodtalent_items WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3 AND state IN ('conflict','validated','failed') FOR UPDATE`, b.ID, resolution.Kind, resolution.ID).Scan(&targets, &p)
+		var p, planRaw []byte
+		var code string
+		err := tx.QueryRowContext(ctx, `SELECT conflict_targets,payload,error_code,customer_plan FROM goodtalent_items WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3 AND state IN ('conflict','validated','failed') FOR UPDATE`, b.ID, resolution.Kind, resolution.ID).Scan(&targets, &p, &code, &planRaw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return gtFail(404, "INVALID_RESOLUTION", "这条待处理记录不存在")
 		}
 		if err != nil {
 			return err
+		}
+		if resolution.Action == "create_customer" || resolution.Action == "merge_customer" {
+			var old gtCustomerPlan
+			if err = json.Unmarshal(planRaw, &old); err != nil {
+				return err
+			}
+			if err = s.saveCustomerPlan(ctx, tx, b, resolution, creates, p, code, old); err != nil {
+				return err
+			}
+			continue
 		}
 		var allowed []string
 		_ = json.Unmarshal(targets, &allowed)
@@ -354,7 +388,7 @@ func (s *GoodTalentService) resolve(ctx context.Context, tx *sql.Tx, b gtBatch, 
 		} else if resolution.Action != "reuse" || !gtContains(allowed, target) {
 			return gtFail(422, "INVALID_RESOLUTION", "只能复用本次预检明确找到的同团队记录")
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE goodtalent_items SET resolution_id=$4 WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, resolution.Kind, resolution.ID, target); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE goodtalent_items SET resolution_id=$4,customer_plan='{}' WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, resolution.Kind, resolution.ID, target); err != nil {
 			return err
 		}
 	}

@@ -14,7 +14,7 @@ import (
 func (s *GoodTalentService) rollbackStep(ctx context.Context, tx *sql.Tx, b gtBatch, items []gtItem) (bool, error) {
 	var item *gtItem
 	for i := len(items) - 1; i >= 0; i-- {
-		if !gtContains([]string{"rolled_back", "preserved"}, items[i].State) {
+		if !gtContains([]string{"rolled_back", "restored", "preserved"}, items[i].State) {
 			item = &items[i]
 			break
 		}
@@ -38,6 +38,17 @@ func (s *GoodTalentService) rollbackStep(ctx context.Context, tx *sql.Tx, b gtBa
 	state, code, message := "rolled_back", "", ""
 	var removePath string
 	deleted := false
+	if item.State == "overwritten" {
+		restored, err := s.restoreCandidate(ctx, tx, b, *item)
+		if err != nil {
+			return true, err
+		}
+		if restored {
+			state = "restored"
+		} else {
+			state, code, message = "preserved", "ROLLBACK_EDIT_CONFLICT", "覆盖后的简历已被编辑或再次使用，已保留，请人工核对"
+		}
+	}
 	if item.Created && item.Table != "" {
 		fingerprint, err := gtFingerprint(ctx, tx, b.Tenant, item.Table, item.Target, true)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -46,7 +57,7 @@ func (s *GoodTalentService) rollbackStep(ctx context.Context, tx *sql.Tx, b gtBa
 		if err == nil {
 			protected := fingerprint != item.Fingerprint
 			var used bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM goodtalent_items WHERE batch_id<>$1 AND target_table=$2 AND target_id=$3 AND state IN ('created','reused','preserved'))`, b.ID, item.Table, item.Target).Scan(&used); err != nil {
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM goodtalent_items WHERE batch_id<>$1 AND target_table=$2 AND target_id=$3 AND state IN ('created','reused','overwritten','preserved'))`, b.ID, item.Table, item.Target).Scan(&used); err != nil {
 				return true, err
 			}
 			protected = protected || used

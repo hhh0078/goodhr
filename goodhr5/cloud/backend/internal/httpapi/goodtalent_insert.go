@@ -9,7 +9,7 @@ import (
 
 // insert 仅新增受限业务表，所有业务外键先从本团队来源映射解析，账号快照永不创建登录账号。
 func (s *GoodTalentService) insert(ctx context.Context, tx *sql.Tx, b gtBatch, item gtItem) (table, id string, created bool, err error) {
-	p := item.Payload
+	p := gtCustomerPayload(item)
 	table = gtTable(item.Kind)
 	created = true
 	if table == "" {
@@ -67,19 +67,8 @@ func (s *GoodTalentService) insert(ctx context.Context, tx *sql.Tx, b gtBatch, i
 			fields := gtSourceFields(p)
 			fields["platform_id"] = "goodtalent"
 			fields["platform_candidate_id"] = b.Instance + ":" + b.SourceTenant + ":" + item.ID
-			err = lockCandidateDeletion(ctx, tx, b.Tenant, false)
-			if err != nil {
+			if err = gtCandidateImportAllowed(ctx, tx, b, item); err != nil {
 				return
-			}
-			err = rejectPurgedKey(ctx, tx, b.Tenant, "source", purgeSourceHash("goodtalent", fields["platform_candidate_id"].(string)))
-			if err != nil {
-				return
-			}
-			if phone := gtPhone(gtText(p, "phone")); phone != "" {
-				err = rejectPurgedKey(ctx, tx, b.Tenant, "phone", purgeDigest(b.Tenant, phone))
-				if err != nil {
-					return
-				}
 			}
 			err = candidateWriteTx(ctx, tx, CandidateLibraryScope{TenantID: b.Tenant, UserEmail: email, IsAdmin: true}, ownerID, id, PositionCandidate{}, fields, true)
 			if err != nil {

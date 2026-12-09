@@ -31,23 +31,23 @@ func (s *GoodTalentService) status(ctx context.Context, id string) (map[string]a
 	}
 	counts := map[string]map[string]int64{}
 	for kind, expected := range b.Manifest.Counts {
-		counts[kind] = map[string]int64{"expected": int64(expected), "received": 0, "validated": 0, "created": 0, "reused": 0, "conflict": 0, "failed": 0}
+		counts[kind] = map[string]int64{"expected": int64(expected), "received": 0, "validated": 0, "created": 0, "reused": 0, "overwritten": 0, "conflict": 0, "failed": 0}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT entity_type,count(*),count(*) FILTER(WHERE state NOT IN ('staged','conflict','failed')),count(*) FILTER(WHERE state='created'),count(*) FILTER(WHERE state='reused'),count(*) FILTER(WHERE state IN ('conflict','preserved')),count(*) FILTER(WHERE state='failed') FROM goodtalent_items WHERE batch_id=$1 GROUP BY entity_type`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT entity_type,count(*),count(*) FILTER(WHERE state NOT IN ('staged','conflict','failed')),count(*) FILTER(WHERE state='created'),count(*) FILTER(WHERE state='reused'),count(*) FILTER(WHERE state='overwritten'),count(*) FILTER(WHERE state IN ('conflict','preserved')),count(*) FILTER(WHERE state='failed') FROM goodtalent_items WHERE batch_id=$1 GROUP BY entity_type`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var kind string
-		var received, validated, created, reused, conflicts, failed int64
-		if err = rows.Scan(&kind, &received, &validated, &created, &reused, &conflicts, &failed); err != nil {
+		var received, validated, created, reused, overwritten, conflicts, failed int64
+		if err = rows.Scan(&kind, &received, &validated, &created, &reused, &overwritten, &conflicts, &failed); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if counts[kind] == nil {
 			counts[kind] = map[string]int64{}
 		}
-		for key, value := range map[string]int64{"received": received, "validated": validated, "created": created, "reused": reused, "conflict": conflicts, "failed": failed} {
+		for key, value := range map[string]int64{"received": received, "validated": validated, "created": created, "reused": reused, "overwritten": overwritten, "conflict": conflicts, "failed": failed} {
 			counts[kind][key] = value
 		}
 	}
@@ -58,7 +58,7 @@ func (s *GoodTalentService) status(ctx context.Context, id string) (map[string]a
 	rows.Close()
 	receipts := []map[string]any{}
 	lastAccepted, lastCommitted := 0, 0
-	rows, err = tx.QueryContext(ctx, `SELECT c.seq,c.digest,c.record_count,NOT EXISTS(SELECT 1 FROM goodtalent_items i WHERE i.batch_id=c.batch_id AND i.seq=c.seq AND i.state NOT IN ('created','reused')) FROM goodtalent_chunks c WHERE c.batch_id=$1 ORDER BY c.seq`, id)
+	rows, err = tx.QueryContext(ctx, `SELECT c.seq,c.digest,c.record_count,NOT EXISTS(SELECT 1 FROM goodtalent_items i WHERE i.batch_id=c.batch_id AND i.seq=c.seq AND i.state NOT IN ('created','reused','overwritten')) FROM goodtalent_chunks c WHERE c.batch_id=$1 ORDER BY c.seq`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -111,12 +111,15 @@ func (s *GoodTalentService) status(ctx context.Context, id string) (map[string]a
 		return nil, err
 	}
 	rows.Close()
+	if err = customerConflictDetails(ctx, tx, id, conflicts); err != nil {
+		return nil, err
+	}
 	var fileCount, verified, bytes int64
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE verified),count(*) FILTER(WHERE verified),coalesce(sum(size_bytes) FILTER(WHERE verified),0) FROM goodtalent_files WHERE batch_id=$1`, id).Scan(&fileCount, &verified, &bytes); err != nil {
 		return nil, err
 	}
-	var deleted, preserved, discarded int64
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE rollback_deleted),count(*) FILTER(WHERE state='preserved'),count(*) FILTER(WHERE state='rolled_back' AND NOT rollback_deleted) FROM goodtalent_items WHERE batch_id=$1`, id).Scan(&deleted, &preserved, &discarded); err != nil {
+	var deleted, preserved, discarded, restored int64
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE rollback_deleted),count(*) FILTER(WHERE state='preserved'),count(*) FILTER(WHERE state='rolled_back' AND NOT rollback_deleted),count(*) FILTER(WHERE state='restored') FROM goodtalent_items WHERE batch_id=$1`, id).Scan(&deleted, &preserved, &discarded, &restored); err != nil {
 		return nil, err
 	}
 	var approve any
@@ -126,12 +129,12 @@ func (s *GoodTalentService) status(ctx context.Context, id string) (map[string]a
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return map[string]any{"batch_id": b.ID, "status": b.Status, "target_email": b.Email, "target_tenant_id": b.Tenant, "snapshot_id": b.Snapshot, "approve_url": approve, "counts": counts, "files": map[string]any{"expected": len(b.Manifest.Files), "received": fileCount, "verified": verified, "bytes_expected": b.Manifest.Bytes, "bytes_received": bytes, "bytes_verified": bytes}, "receipts": receipts, "last_accepted_seq": lastAccepted, "last_committed_seq": lastCommitted, "conflicts": conflicts, "error_count": errorCount, "error_code": b.ErrorCode, "message": b.ErrorMessage, "rollback": map[string]int64{"deleted": deleted, "discarded_records": discarded, "preserved_conflicts": preserved}, "limits": map[string]any{"max_records_per_chunk": 50, "max_chunk_bytes": gtJSONLimit, "max_file_bytes": s.maxFile}}, nil
+	return map[string]any{"batch_id": b.ID, "candidate_phone_conflict_policy": b.PhonePolicy, "status": b.Status, "target_email": b.Email, "target_tenant_id": b.Tenant, "snapshot_id": b.Snapshot, "approve_url": approve, "counts": counts, "files": map[string]any{"expected": len(b.Manifest.Files), "received": fileCount, "verified": verified, "bytes_expected": b.Manifest.Bytes, "bytes_received": bytes, "bytes_verified": bytes}, "receipts": receipts, "last_accepted_seq": lastAccepted, "last_committed_seq": lastCommitted, "conflicts": conflicts, "error_count": errorCount, "error_code": b.ErrorCode, "message": b.ErrorMessage, "rollback": map[string]int64{"deleted": deleted, "restored": restored, "discarded_records": discarded, "preserved_conflicts": preserved}, "limits": map[string]any{"max_records_per_chunk": 50, "max_chunk_bytes": gtJSONLimit, "max_file_bytes": s.maxFile}}, nil
 }
 
 // loadItems 只读取指定批次，并保留来源字段快照及逐项提交证据。
 func gtLoadItems(ctx context.Context, tx *sql.Tx, id string) ([]gtItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT entity_type,source_id,seq,source_revision,digest,payload,state,target_table,target_id,created_here,target_fingerprint,resolution_id,error_code,error_message FROM goodtalent_items WHERE batch_id=$1 ORDER BY entity_type,source_id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT entity_type,source_id,seq,source_revision,digest,payload,state,target_table,target_id,created_here,target_fingerprint,resolution_id,error_code,error_message,phone_target_id,customer_plan FROM goodtalent_items WHERE batch_id=$1 ORDER BY entity_type,source_id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +143,11 @@ func gtLoadItems(ctx context.Context, tx *sql.Tx, id string) ([]gtItem, error) {
 	for rows.Next() {
 		item := gtItem{}
 		var seq int
-		if err = rows.Scan(&item.Kind, &item.ID, &seq, &item.Revision, &item.Digest, &item.Raw, &item.State, &item.Table, &item.Target, &item.Created, &item.Fingerprint, &item.Resolution, &item.ErrorCode, &item.ErrorMessage); err != nil {
+		var plan []byte
+		if err = rows.Scan(&item.Kind, &item.ID, &seq, &item.Revision, &item.Digest, &item.Raw, &item.State, &item.Table, &item.Target, &item.Created, &item.Fingerprint, &item.Resolution, &item.ErrorCode, &item.ErrorMessage, &item.PhoneTarget, &plan); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(plan, &item.CustomerPlan); err != nil {
 			return nil, err
 		}
 		if item.Payload, err = gtPayload(item.Raw); err != nil {

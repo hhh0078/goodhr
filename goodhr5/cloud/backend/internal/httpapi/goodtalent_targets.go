@@ -47,7 +47,7 @@ func gtFingerprint(ctx context.Context, tx *sql.Tx, tenant, table, id string, lo
 // gtMapped 将来源编号解析为本批提交或明确复用的真实目标，跨批次仍限制集成、部署和团队。
 func gtMapped(ctx context.Context, tx *sql.Tx, b gtBatch, kind, source string) (string, error) {
 	var id string
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(nullif(target_id,''),nullif(resolution_id,''),'') FROM goodtalent_items WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, kind, source).Scan(&id)
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(nullif(target_id,''),nullif(resolution_id,''),nullif(phone_target_id,''),'') FROM goodtalent_items WHERE batch_id=$1 AND entity_type=$2 AND source_id=$3`, b.ID, kind, source).Scan(&id)
 	if err == nil && id != "" && id != "!separate" {
 		if _, err = gtFingerprint(ctx, tx, b.Tenant, gtTable(kind), id, true); err != nil {
 			return "", err

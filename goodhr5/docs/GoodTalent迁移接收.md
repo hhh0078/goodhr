@@ -16,11 +16,11 @@
 
 ## 进度、重复项与撤回
 
-状态包括awaiting_approval、uploading、needs_resolution、ready、importing、completed、partial_failed、rolling_back、rolled_back、rollback_conflict。counts按实体列expected/received/validated/created/reused/conflict/failed；last_accepted_seq、last_committed_seq及receipts支持恢复。created/reused也包含独立留档的成员和节点，不等于业务表新增行数。
+状态包括awaiting_approval、uploading、needs_resolution、ready、importing、completed、partial_failed、rolling_back、rolled_back、rollback_conflict。counts按实体列expected/received/validated/created/reused/overwritten/conflict/failed；last_accepted_seq、last_committed_seq及receipts支持恢复。created/reused也包含独立留档的成员和节点，不等于业务表新增行数。
 
-来源映射跨批次限定集成、源部署、源团队和目标团队。重复项仅允许明确reuse；候选人还可明确keep_separate。同名客户须接收管理员先按已批准冻结资料预建目标，两条来源各自明确reuse同一target_id，岗位继续通过各自source_id关联。目标已有规模、作者、阶段等不覆盖。源同名客户预检会阻断，不通过故意写失败建立映射。
+来源映射跨批次限定集成、源部署、源团队和目标团队。旧发送端省略candidate_phone_conflict_policy时保留manual人工确认；新发送端明确overwrite或skip并在prepare/status回显，同快照不能改策略（409 SOURCE_SNAPSHOT_CHANGED），不支持的值400 INVALID_CONFLICT_POLICY。只有同接收团队中源与目标清洗号码各自唯一才自动处理；比较键与GoodTalent一致：去全部加号、Unicode空白和一次开头86，保留余下数字及前导零，拒绝其他字符。歧义仍needs_resolution。覆盖复用原简历主体，仅写来源提供的简历字段，保留原备注、推荐、附件及平台身份；跳过不改原字段，关联仍接到原主体。其余重复项明确reuse；候选人仍可keep_separate。
 
-逐项业务写入、映射和新增账本在同一事务提交。撤回先锁批次并封住后续写入，逆依赖顺序逐项检查完整行摘要、真实外键及其他批次复用。后来编辑或引用的数据保留并报告；不使用会级联或写删除封印的普通简历清除接口。rollback.deleted只计算本次撤回事务确实删除的业务行；discarded_records是未落库、留档或复用来源的处置数。附件有存续业务引用时保留。预建客户为管理员明确创建的复用目标，撤回保留。
+逐项业务写入、映射和新增账本在同一事务提交。撤回先锁批次并封住后续写入，逆依赖顺序逐项检查完整行摘要、真实外键及其他批次复用。后来编辑或引用的数据保留并报告；不使用会级联或写删除封印的普通简历清除接口。rollback.deleted只计算本次撤回事务确实删除的业务行；discarded_records是未落库、留档或复用来源的处置数。附件有存续业务引用时保留。预建客户为管理员明确创建的复用目标，撤回保留。覆盖项另存私有overwrite_before及写后完整摘要；撤回未被后来修改或其他批次后来使用的主体时恢复原字段和来源映射，row_version继续递增，记rollback.restored。后来变化的主体保留并报告preserved_conflicts；不把恢复计作deleted或discarded_records。0133数据库保护会拒绝旧程序把尚未恢复的overwritten直接标为rolled_back，覆盖恢复须运行支持0133的接收端。
 
 ## 服务器配置及正式发布
 
@@ -39,3 +39,16 @@ scripts/goodtalent_receiver_setup.py的prepare只从既有唯一0600密钥文件
 双边实际HTTP联调完成23条首批成功，第二批故意岗位写入失败，源端正常请求撤回。修正回执后真实删除1个新增客户、处置24条来源，原首批简历、客户、岗位、项目、推荐与附件保留。旧联调服务的标签颜色/顺序为空不冒充已验证；最新候选另有明确颜色及顺序断言。
 
 前端类型检查、193项单测及生产构建通过；已查看1366px桌面及390px手机的批次、岗位表单、项目、客户、简历、推荐与企业招聘。以上均为本机合成验证，正式部署和真实630份简历迁移必须另记录实际版本、目的测试团队、附件哈希和抽样结果。
+
+
+## 2026-12-09 客户原批次新建与合并
+
+原needs_resolution批次可直接POST resolutions，不重传快照。客户冲突返回customer_name、customer_code、related_customer_source_ids；关联列表仅包含同批原名或非空编码精确相同的其他来源编号。
+
+- create_customer：entity_type=customers、source_id、resolution=create_customer，必须明确传customer_name（去首尾空白后1–160字）和customer_code（字符串，可空，最多64字）。仅投影替换原客户名称和编码，其余字段取该来源原快照。
+- merge_customer：传target_source_id，必须指向同次请求明确create_customer的另一条相关客户，不允许自引用、循环、跨批或未来目标。选择合并根决定保留谁的规模等业务字段。
+- 原reuse仍可选预检找到的同团队target_id。已有活跃来源映射不能冒充本批新建。
+
+选择持久保存在customer_plan，不改payload、manifest或摘要。validate检查计划内和目标团队名称、非空编码唯一性；没有重复的普通客户照常自动创建。finalize先写所有新建根再写合并别名，岗位与推荐分别经各自源ID映射到同一真实客户。真实行、映射、账本同事务，新增根created一次，合并别名reused；撤回只物理删除新增根一次。执行前发生竞争则回到原needs_resolution，可重新校验和改选。
+
+本轮隔离验证包括实际发送端skip/overwrite两个批次，以及旧版先上传、接收端冷更新后同ID重校验的5客户批次。真PG验证原关系保留、覆盖恢复、人工后改保护、删除封印、旧映射恢复、唯一匹配与歧义、计划非法引用、写前竞争、原快照不变和合并撤回。桌面1366与手机390以真实审批组件和合成回执检查。生产真实旧批次未被本轮测试写入。

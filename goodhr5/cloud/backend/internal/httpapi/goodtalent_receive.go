@@ -39,6 +39,13 @@ func (s *GoodTalentService) prepare(w http.ResponseWriter, r *http.Request, raw 
 		gtWriteError(w, gtFail(422, "INVALID_MANIFEST", "快照清单或源身份没核对完整"))
 		return
 	}
+	if p.PhonePolicy == "" {
+		p.PhonePolicy = "manual"
+	}
+	if !gtContains([]string{"manual", "overwrite", "skip"}, p.PhonePolicy) {
+		gtWriteError(w, gtFail(400, "INVALID_CONFLICT_POLICY", "请选择手机号重复时覆盖或跳过"))
+		return
+	}
 	total := 0
 	files := map[string]bool{}
 	var size int64
@@ -90,7 +97,7 @@ func (s *GoodTalentService) prepare(w http.ResponseWriter, r *http.Request, raw 
 	}
 	admin, _ := json.Marshal(p.Admin)
 	var id string
-	err = tx.QueryRowContext(r.Context(), `INSERT INTO goodtalent_batches(integration_id,source_instance,source_tenant,source_actor,target_tenant,target_user,target_email,snapshot_id,snapshot_hash,manifest,source_admin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING id::text`, s.keyID, p.Instance, p.Tenant, p.Admin.ID, tenant, user, gtEmail(p.Email), p.Snapshot, p.Digest, string(p.Manifest), string(admin)).Scan(&id)
+	err = tx.QueryRowContext(r.Context(), `INSERT INTO goodtalent_batches(integration_id,source_instance,source_tenant,source_actor,target_tenant,target_user,target_email,snapshot_id,snapshot_hash,manifest,source_admin,candidate_phone_conflict_policy) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING RETURNING id::text`, s.keyID, p.Instance, p.Tenant, p.Admin.ID, tenant, user, gtEmail(p.Email), p.Snapshot, p.Digest, string(p.Manifest), string(admin), p.PhonePolicy).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = tx.QueryRowContext(r.Context(), `SELECT id::text FROM goodtalent_batches WHERE integration_id=$1 AND source_instance=$2 AND source_tenant=$3 AND snapshot_id=$4 AND target_tenant=$5`, s.keyID, p.Instance, p.Tenant, p.Snapshot, tenant).Scan(&id)
 	}
@@ -99,7 +106,7 @@ func (s *GoodTalentService) prepare(w http.ResponseWriter, r *http.Request, raw 
 		return
 	}
 	b, err := s.loadBatch(r.Context(), tx, id, true)
-	if err == nil && (b.Digest != p.Digest || b.Actor != p.Admin.ID || b.User != user) {
+	if err == nil && (b.Digest != p.Digest || b.Actor != p.Admin.ID || b.User != user || b.PhonePolicy != p.PhonePolicy) {
 		err = gtFail(409, "SOURCE_SNAPSHOT_CHANGED", "这个快照编号已绑定其他内容，请保留原批次或创建新快照")
 	}
 	if err != nil {
