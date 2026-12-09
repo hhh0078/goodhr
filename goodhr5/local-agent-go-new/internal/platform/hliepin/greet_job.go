@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"golang.org/x/text/width"
 	"goodhr5/local-agent-go-new/internal/browser/contract"
@@ -57,11 +58,15 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 		return fmt.Errorf("读取猎聘开聊岗位列表失败：%w", err)
 	}
 	scroll := contract.ScrollRequest{WheelAnchor: &list, ProgressTarget: &content, StopWhenProgressVisible: true, WaitMS: 180}
-	match, err := scanGreetingJobs(ctx, browser, cfg, scroll, frame.View.Box, target, positionName)
+	listBox, contentBox, err := waitForGreetingJobLayout(ctx, browser, scroll, frame.View.Box)
 	if err != nil {
 		return err
 	}
-	if err := returnToGreetingJob(ctx, browser, scroll, frame.View.Box, match.y); err != nil {
+	match, err := scanGreetingJobs(ctx, browser, cfg, scroll, listBox, contentBox, target, positionName)
+	if err != nil {
+		return err
+	}
+	if err := returnToGreetingJob(ctx, browser, scroll, listBox, match.y); err != nil {
 		return fmt.Errorf("返回猎聘开聊岗位“%s”失败：%w", positionName, err)
 	}
 	clickSelector, err := common.RequiredSelector(cfg, "candidate.greet_job_click_title")
@@ -90,17 +95,45 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 	return fmt.Errorf("猎聘开聊弹框没有回显目标岗位“%s”，请检查当前选中的岗位", positionName)
 }
 
+// waitForGreetingJobLayout 复核下拉视口和内容连续两次尺寸与位置一致，再用同一轮边界判断首尾。
+func waitForGreetingJobLayout(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, previousFrame contract.ElementBox) (contract.ElementBox, contract.ElementBox, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	previousBounds, err := greetingJobContentBox(ctx, browser, scroll)
+	if err != nil {
+		return contract.ElementBox{}, contract.ElementBox{}, err
+	}
+	for {
+		timer := time.NewTimer(120 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return contract.ElementBox{}, contract.ElementBox{}, fmt.Errorf("猎聘开聊岗位列表还没稳定，请重新打开开聊弹框再试：%w", ctx.Err())
+		case <-timer.C:
+		}
+		frame, err := browser.Find(ctx, contract.ElementFindRequest{Selector: *scroll.WheelAnchor})
+		if err != nil {
+			return contract.ElementBox{}, contract.ElementBox{}, fmt.Errorf("复核猎聘开聊岗位列表失败：%w", err)
+		}
+		bounds, err := greetingJobContentBox(ctx, browser, scroll)
+		if err != nil {
+			return contract.ElementBox{}, contract.ElementBox{}, err
+		}
+		if box := frame.View.Box; box == previousFrame && bounds == previousBounds &&
+			box.Width > 0 && box.Height > 0 && bounds.Width > 0 && bounds.Height > 0 {
+			return box, bounds, nil
+		}
+		previousFrame, previousBounds = frame.View.Box, bounds
+	}
+}
+
 // scanGreetingJobs 从顶部逐屏读取职位，按列表坐标区分同名的不同选项，用内容底边确认扫描完成。
-func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Config, scroll contract.ScrollRequest, frame contract.ElementBox, target, positionName string) (greetingJobMatch, error) {
+func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Config, scroll contract.ScrollRequest, frame, bounds contract.ElementBox, target, positionName string) (greetingJobMatch, error) {
 	row, err := common.RequiredSelector(cfg, "candidate.greet_job_item")
 	if err != nil {
 		return greetingJobMatch{}, err
 	}
 	title, err := common.RequiredSelector(cfg, "candidate.greet_job_name")
-	if err != nil {
-		return greetingJobMatch{}, err
-	}
-	bounds, err := greetingJobContentBox(ctx, browser, scroll)
 	if err != nil {
 		return greetingJobMatch{}, err
 	}
