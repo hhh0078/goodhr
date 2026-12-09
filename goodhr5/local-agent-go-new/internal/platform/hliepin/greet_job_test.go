@@ -25,6 +25,7 @@ type greetingJobBrowser struct {
 	model.Browser
 	titles        []string
 	offset        int
+	openingFrames []contract.ElementBox
 	selectedName  string
 	itemClickErr  error
 	skipSelection bool
@@ -50,11 +51,15 @@ func greetingJobTestConfig() model.Config {
 
 // Find 返回列表、撑高内容或当前位置的行几何。
 func (b *greetingJobBrowser) Find(_ context.Context, req contract.ElementFindRequest) (contract.FindResult, error) {
-	box := contract.ElementBox{Height: 120}
+	box := contract.ElementBox{Width: 350, Height: 120}
 	if len(b.titles) == 0 {
 		return contract.FindResult{}, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ELEMENT_NOT_FOUND"}}
 	}
 	switch req.Selector.Description {
+	case "candidate.greet_job_list":
+		if len(b.openingFrames) > 0 {
+			box, b.openingFrames = b.openingFrames[0], b.openingFrames[1:]
+		}
 	case "candidate.greet_job_content":
 		box.Y, box.Height = float64(-b.offset), float64(max(120, len(b.titles)*40))
 	case "candidate.greet_job_item":
@@ -162,6 +167,29 @@ func TestSelectGreetingJobScansWholeList(t *testing.T) {
 	}
 	if len(b.scrolls) < 4 || b.scrolls[0].Distance >= 0 || b.scrolls[len(b.scrolls)-1].Distance >= 0 {
 		t.Fatalf("应先回顶，读到底后再滚回匹配项：%+v", b.scrolls)
+	}
+}
+
+// TestSelectGreetingJobWaitsForDropdownLayout 复现实际页面的展开动画缩小首个列表视口，短列表应等稳定后再匹配。
+func TestSelectGreetingJobWaitsForDropdownLayout(t *testing.T) {
+	for _, target := range []string{"测试工程师", "测试工程"} {
+		t.Run(target, func(t *testing.T) {
+			b := &greetingJobBrowser{
+				titles:        []string{"测试工程师", "小程序产品经理"},
+				openingFrames: []contract.ElementBox{{Width: 350, Y: -1, Height: 96}},
+			}
+			err := selectGreetingJob(context.Background(), b, greetingJobTestConfig(), target)
+			if target == "测试工程师" {
+				if err != nil || b.selectedName != target {
+					t.Fatalf("列表展开后应按完整名称选中岗位，实际选中 %q，错误 %v", b.selectedName, err)
+				}
+			} else if !errors.Is(err, model.ErrGreetingPositionUnresolved) || !strings.Contains(err.Error(), "没有匹配到岗位") || b.selectedName != "" {
+				t.Fatalf("列表展开后应拒绝部分名称，实际选中 %q，错误 %v", b.selectedName, err)
+			}
+			if len(b.scrolls) != 0 {
+				t.Fatalf("两行岗位已全部可见，实际滚动 %d 次", len(b.scrolls))
+			}
+		})
 	}
 }
 
