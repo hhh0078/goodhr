@@ -179,43 +179,20 @@ func TestPositionStartAllowsOnlyOneRunningPosition(t *testing.T) {
 	}
 }
 
-// TestPositionStartRequiresBoundStableDevice 验证没有稳定设备绑定时云端不会允许岗位启动。
-func TestPositionStartRequiresBoundStableDevice(t *testing.T) {
-	server := mustNewServer(t)
-	routes := server.Routes()
-	token := loginForTest(t, routes, "position-device-required@example.com")
-	positionID := createPositionWithConfigForTest(t, routes, token, "设备校验岗位", `{"mode_default":"keyword"}`)
-	response := postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", `{"task_type":"greeting"}`)
-	if response.Code != http.StatusForbidden || positionStartErrorCodeForTest(t, response) != "DEVICE_BINDING_REQUIRED" {
-		t.Fatalf("start status = %d, body = %s", response.Code, response.Body.String())
-	}
-}
-
-// TestPositionStartAllowsAnyDeviceOwnedByAccount 验证同一账号较早绑定的电脑也可以启动岗位。
-func TestPositionStartAllowsAnyDeviceOwnedByAccount(t *testing.T) {
+// TestPositionStartRejectsRunningAccountAcrossDevices 验证旧客户端与新客户端使用同一账号时只能启动一个岗位。
+func TestPositionStartRejectsRunningAccountAcrossDevices(t *testing.T) {
 	server := mustNewServer(t)
 	routes := server.Routes()
 	token := loginForTest(t, routes, "position-multi-device@example.com")
-	for _, machineID := range []string{"goodhr-device-v1-earlier", "goodhr-device-v1-latest"} {
-		request := httptest.NewRequest(
-			http.MethodPost,
-			"/api/agents/bind",
-			bytes.NewBufferString(`{"machine_id":"`+machineID+`","agent_version":"6","local_port":43129}`),
-		)
-		request.Header.Set("Authorization", "Bearer "+token)
-		response := httptest.NewRecorder()
-		routes.ServeHTTP(response, request)
-		if response.Code != http.StatusOK {
-			t.Fatalf("bind %s status = %d, body = %s", machineID, response.Code, response.Body.String())
-		}
+	first := createPositionWithConfigForTest(t, routes, token, "第一台电脑岗位", `{"mode_default":"keyword"}`)
+	second := createPositionWithConfigForTest(t, routes, token, "第二台电脑岗位", `{"mode_default":"keyword"}`)
+	start := postPositionExecutionForTest(t, routes, token, "/api/positions/"+first+"/start", `{"task_type":"greeting"}`)
+	if start.Code != http.StatusOK {
+		t.Fatalf("没有登记设备也应正常启动：%d %s", start.Code, start.Body.String())
 	}
-	positionID := createPositionWithConfigForTest(t, routes, token, "多设备岗位", `{"mode_default":"keyword"}`)
-	response := postPositionExecutionForTest(
-		t, routes, token, "/api/positions/"+positionID+"/start",
-		`{"task_type":"greeting","machine_id":"goodhr-device-v1-earlier"}`,
-	)
-	if response.Code != http.StatusOK {
-		t.Fatalf("start status = %d, body = %s", response.Code, response.Body.String())
+	conflict := postPositionExecutionForTest(t, routes, token, "/api/positions/"+second+"/start", `{"task_type":"greeting","machine_id":"goodhr-device-v1-old-client"}`)
+	if conflict.Code != http.StatusConflict || positionStartErrorCodeForTest(t, conflict) != "POSITION_TASK_CONFLICT" {
+		t.Fatalf("另一台电脑应看到账号级运行冲突：%d %s", conflict.Code, conflict.Body.String())
 	}
 }
 

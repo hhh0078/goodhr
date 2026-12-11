@@ -19,7 +19,6 @@ import LoginForm from "@/components/LoginForm";
 import { apiRequest, TOKEN_KEY } from "@/lib/api";
 import {
   APIRequestError,
-  bindDetectedLocalAgent,
   clearLocalAgentDetectCache,
   cloudRequest,
   detectLocalAgent,
@@ -182,7 +181,6 @@ export default function AuthorizePage() {
       const baseURL = await detectLocalAgent();
       if (!currentCheck()) return;
       if (baseURL) {
-        await bindDetectedLocalAgent(baseURL, 8000, token);
         if (!currentCheck()) return;
         await syncCloudSessionToLocalAgent(baseURL, 8000, token);
         // 本地通道最多每五秒取一次新凭证；短暂等待实际回执，不把同步受理当成在线。

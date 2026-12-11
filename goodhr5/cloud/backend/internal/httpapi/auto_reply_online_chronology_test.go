@@ -23,14 +23,11 @@ func onlineChronologyHTTPFixture(t *testing.T, f editableFactFixture, store *Pos
 	tenants.members[f.tenant] = []TenantMember{{Email: in.Scope.UserEmail, Role: "admin", Status: "active"}}
 	positions := NewMemoryPositionStore()
 	positions.positions[f.pos] = Position{ID: f.pos, UserEmail: in.Scope.UserEmail, PlatformID: "boss", CommonConfig: map[string]any{"output_structured_resume": true}}
-	agents := NewMemoryAgentStore()
-	if _, err := agents.SaveBinding(AgentBinding{UserEmail: in.Scope.UserEmail, MachineID: in.MachineID}); err != nil {
-		t.Fatal(err)
-	}
+
 	subscriptions := NewMemorySubscriptionStore()
 	subscriptions.items[in.Scope.UserEmail] = Subscription{MemberType: memberTypeMax, ExpiresAt: time.Now().Add(time.Hour)}
 	t.Setenv("GOODHR_AUTO_REPLY_SERVICE_TOKEN", "chronology-service")
-	return NewAutoReplyService(&AuthService{store: auth, superAdmins: map[string]struct{}{in.Scope.UserEmail: {}}}, f.store, tenants, positions, nil, store, subscriptions, NewMemorySystemConfigStore(), agents, nil)
+	return NewAutoReplyService(&AuthService{store: auth, superAdmins: map[string]struct{}{in.Scope.UserEmail: {}}}, f.store, tenants, positions, nil, store, subscriptions, NewMemorySystemConfigStore(), nil)
 }
 
 // TestOnlineProfileHTTPStrictCanonicalChronology 验证同年异月可正确唯一关联，主档起点缺失或冲突时不以第二条或旧来源快照冒充最早经历。

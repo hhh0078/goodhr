@@ -15,38 +15,6 @@ import (
 	"goodhr5/local-agent-go-new/internal/system/failurediag"
 )
 
-// TestBindAgentSendsStableDevice 验证本地程序会携带 Token 和稳定设备信息请求云端绑定。
-func TestBindAgentSendsStableDevice(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/agents/bind" {
-			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
-		if r.Header.Get("Authorization") != "Bearer browser-token" {
-			t.Fatalf("authorization = %q", r.Header.Get("Authorization"))
-		}
-		var request AgentBindRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Fatal(err)
-		}
-		if request.MachineID != "goodhr-device-v1-test" || request.LocalPort != 43129 {
-			t.Fatalf("binding request = %+v", request)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true,"agent":{"machine_id":"goodhr-device-v1-test","agent_version":"6","local_port":43129,"bind_status":"active"}}`))
-	}))
-	defer server.Close()
-
-	binding, err := New(server.URL).BindAgent(context.Background(), "browser-token", AgentBindRequest{
-		MachineID: "goodhr-device-v1-test", AgentVersion: "6", LocalPort: 43129,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if binding.MachineID != "goodhr-device-v1-test" || binding.BindStatus != "active" {
-		t.Fatalf("binding = %+v", binding)
-	}
-}
-
 // TestPreferencesReadsStrongTypes 验证个人运行配置会完整进入强类型结构。
 func TestPreferencesReadsStrongTypes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

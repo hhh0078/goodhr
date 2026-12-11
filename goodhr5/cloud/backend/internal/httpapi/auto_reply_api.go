@@ -29,7 +29,6 @@ type AutoReplyService struct {
 	candidates    CandidateStore
 	subscriptions SubscriptionStore
 	systemConfigs SystemConfigStore
-	agents        AgentStore
 	mailer        Mailer
 }
 
@@ -41,9 +40,9 @@ type autoReplyRequestContext struct {
 	Access  SubscriptionAccess
 }
 
-// NewAutoReplyService 创建自动回复云端服务并注入存储、会员、设备和邮件能力。
-func NewAutoReplyService(auth *AuthService, store *PostgresAutoReplyStore, tenants TenantStore, positions PositionStore, accounts PlatformAccountStore, candidates CandidateStore, subscriptions SubscriptionStore, systemConfigs SystemConfigStore, agents AgentStore, mailer Mailer) *AutoReplyService {
-	return &AutoReplyService{auth: auth, store: store, tenants: tenants, positions: positions, accounts: accounts, candidates: candidates, subscriptions: subscriptions, systemConfigs: systemConfigs, agents: agents, mailer: mailer}
+// NewAutoReplyService 创建自动回复云端服务并注入存储、会员和邮件能力。
+func NewAutoReplyService(auth *AuthService, store *PostgresAutoReplyStore, tenants TenantStore, positions PositionStore, accounts PlatformAccountStore, candidates CandidateStore, subscriptions SubscriptionStore, systemConfigs SystemConfigStore, mailer Mailer) *AutoReplyService {
+	return &AutoReplyService{auth: auth, store: store, tenants: tenants, positions: positions, accounts: accounts, candidates: candidates, subscriptions: subscriptions, systemConfigs: systemConfigs, mailer: mailer}
 }
 
 // CompanyProfiles 读取或新增当前团队的公司档案。
@@ -256,7 +255,7 @@ func (s *AutoReplyService) getPositionStatus(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// currentRequestContext 统一校验登录、团队、会员和可选的本地设备绑定。
+// currentRequestContext 统一校验登录、团队、会员和可选的本地命令连接编号。
 func (s *AutoReplyService) currentRequestContext(w http.ResponseWriter, r *http.Request, requireAutoReply bool, requireAgent bool) (autoReplyRequestContext, bool) {
 	if s.store == nil {
 		writeAutoReplyError(w, http.StatusServiceUnavailable, "AUTO_REPLY_STORAGE_UNAVAILABLE", "自动回复存储还没准备好，请稍后再试")
@@ -265,7 +264,7 @@ func (s *AutoReplyService) currentRequestContext(w http.ResponseWriter, r *http.
 	return s.authenticatedRequestContext(w, r, requireAutoReply, requireAgent)
 }
 
-// authenticatedRequestContext 核对会话和设备；删除事件独立于岗位配置存储。
+// authenticatedRequestContext 核对会话和命令连接编号；删除事件独立于岗位配置存储。
 func (s *AutoReplyService) authenticatedRequestContext(w http.ResponseWriter, r *http.Request, requireAutoReply, requireAgent bool) (autoReplyRequestContext, bool) {
 	session, err := s.auth.SessionFromRequest(r)
 	if err != nil {
@@ -298,26 +297,14 @@ func (s *AutoReplyService) authenticatedRequestContext(w http.ResponseWriter, r 
 		return autoReplyRequestContext{}, false
 	}
 	*/
-	if requireAgent {
-		machineID := strings.TrimSpace(r.Header.Get("X-GoodHR-Machine-ID"))
-		if s.agents == nil {
-			writeAutoReplyError(w, http.StatusServiceUnavailable, "DEVICE_BINDING_UNAVAILABLE", "本地程序绑定状态暂时查不了，请稍后再试")
-			return autoReplyRequestContext{}, false
-		}
-		active, agentErr := s.agents.HasActiveBinding(session.Email, machineID)
-		if agentErr != nil {
-			writeAutoReplyInternalError(w, "DEVICE_BINDING_CHECK_FAILED", "本地程序绑定状态暂时查不了，请稍后再试", agentErr)
-			return autoReplyRequestContext{}, false
-		}
-		if !isStableAgentMachineID(machineID) || !active {
-			writeAutoReplyError(w, http.StatusForbidden, "DEVICE_BINDING_REQUIRED", "这台电脑还没有完成账号绑定，请刷新后台后再试")
-			return autoReplyRequestContext{}, false
-		}
+	if requireAgent && !isStableAgentMachineID(strings.TrimSpace(r.Header.Get("X-GoodHR-Machine-ID"))) {
+		writeAutoReplyError(w, http.StatusForbidden, "DEVICE_ID_REQUIRED", "本次操作缺少本地程序连接编号，请重新连接")
+		return autoReplyRequestContext{}, false
 	}
 	return autoReplyRequestContext{Session: session, Tenant: tenant, IsAdmin: isAdmin, Access: access}, true
 }
 
-// positionRequestContext 校验当前账号拥有目标岗位，并可选检查自动回复和设备权限。
+// positionRequestContext 校验当前账号拥有目标岗位，并可选检查自动回复和命令连接编号。
 func (s *AutoReplyService) positionRequestContext(w http.ResponseWriter, r *http.Request, positionID string, requireAutoReply bool, requireAgent bool) (autoReplyRequestContext, Position, bool) {
 	requestContext, ok := s.currentRequestContext(w, r, requireAutoReply, requireAgent)
 	if !ok {

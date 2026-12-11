@@ -30,6 +30,7 @@ type greetingJobBrowser struct {
 	itemClickErr  error
 	skipSelection bool
 	stallOnce     bool
+	jumpOnce      bool
 	stalled       bool
 	modalOpen     bool
 	listOpen      bool
@@ -101,7 +102,12 @@ func (b *greetingJobBrowser) Scroll(_ context.Context, req contract.ScrollReques
 		return contract.ScrollResult{}, nil
 	}
 	end := max(0, len(b.titles)*40-120)
-	b.offset = min(end, max(0, b.offset+req.Distance))
+	delta := req.Distance
+	if b.jumpOnce && delta > 0 {
+		delta = 160
+		b.jumpOnce = false
+	}
+	b.offset = min(end, max(0, b.offset+delta))
 	edge := (req.Distance < 0 && b.offset == 0) || (req.Distance > 0 && b.offset == end)
 	return contract.ScrollResult{ProgressTargetVisible: &edge}, nil
 }
@@ -227,6 +233,34 @@ func TestGreetCandidateStopsBeforeSubmitting(t *testing.T) {
 	}
 }
 
+// TestGreetingJobCapturesFailureEvidence 验证滚动跳变当场复读边界，点击失败后核对原显示标题与下拉列表。
+func TestGreetingJobCapturesFailureEvidence(t *testing.T) {
+	cfg := greetingJobTestConfig()
+	jump := &greetingJobBrowser{titles: strings.Fields("甲 乙 丙 丁 戊 己 庚 辛 壬 癸"), jumpOnce: true}
+	err := selectGreetingJob(context.Background(), jump, cfg, "测试工程师")
+	var fault *greetingJobFailure
+	if !errors.As(err, &fault) || fault.trace.Stage != "scan" || len(fault.trace.Scrolls) != 1 {
+		t.Fatalf("缺少滚动异常证据：%v", err)
+	}
+	motion := fault.trace.Scrolls[0]
+	if motion.Delta == nil || *motion.Delta != 160 || motion.RecheckedViewport == nil || motion.RecheckedViewport.Height != 120 {
+		t.Fatalf("滚动异常未保留实际坐标：%+v", motion)
+	}
+
+	click := &greetingJobBrowser{
+		titles: []string{"测试工程师"}, skipSelection: true,
+		itemClickErr: &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ELEMENT_NOT_FOUND", TraceID: "fixture-click", Details: []byte(`{"poll_attempts":8}`)}},
+	}
+	err = selectGreetingJob(context.Background(), click, cfg, "测试工程师")
+	if !errors.As(err, &fault) || fault.trace.Stage != "click_and_verify" || fault.trace.Click == nil {
+		t.Fatalf("缺少点击定位证据：%v", err)
+	}
+	evidence := fault.trace.Click
+	if evidence.ExactNameCount != 1 || evidence.Error == nil || evidence.Error.TraceID != "fixture-click" || evidence.Error.PollAttempts != 8 {
+		t.Fatalf("点击失败仍应记下标题是否存在及定位追踪：%+v", evidence)
+	}
+}
+
 // serveGreetingJobs 提供本机无脚本的滚动列表，使用原生标签点击选择合成岗位。
 func serveGreetingJobs(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -284,4 +318,21 @@ func TestGreetingJobIsolatedBrowser(t *testing.T) {
 	if err := selectGreetingJob(ctx, browser, pagingConfig(t), "WEB前端工程师-四川"); err != nil {
 		t.Fatalf("真实滚轮扫描和选岗失败：%v", err)
 	}
+	// 与真实 Gecko 标签管理器一起验证页号重排和关闭最后一个重复页后的重新打开。
+	newTab := true
+	for range 2 {
+		if _, err := browser.OpenPage(ctx, contract.PageOpenRequest{URL: server.URL, NewTab: &newTab, WaitUntil: "domcontentloaded"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 开始时两个临时副本与原页地址完全相同。
+	exactURL := server.URL + "/"
+	if err := closeCurrentPageToURL(ctx, browser, exactURL); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := browser.ListPages(ctx)
+	if err != nil || len(pages.Pages) != 1 || pages.Pages[0].URL != exactURL || !pages.Pages[0].Current {
+		t.Fatalf("重复页关闭后应能继续使用唯一工作页：%+v %v", pages, err)
+	}
+
 }

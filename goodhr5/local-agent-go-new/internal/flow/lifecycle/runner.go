@@ -81,7 +81,7 @@ func New(checker *preflight.Checker, greetingFlow *greeting.Flow, replyFlow *aut
 	var background *auto_reply.Background
 	if checker != nil && replyFlow != nil {
 		if responder, ok := replyFlow.Responder.(*auto_reply.AIResponder); ok {
-			background = auto_reply.NewBackground(cloudClient, responder, checker.AgentBind.MachineID)
+			background = auto_reply.NewBackground(cloudClient, responder, checker.MachineID)
 		}
 	}
 	return &Runner{
@@ -151,7 +151,7 @@ func (r *Runner) StartTask(ctx context.Context, request shared.StartRequest) (St
 	}
 	if err := r.cloud.RequestPositionStart(
 		ctx, prepared.Request.Token, prepared.Position.ID, prepared.Request.TaskType,
-		r.checker.AgentBind.MachineID,
+		prepared.MachineID,
 	); err != nil {
 		task.Status = "failed"
 		task.CurrentStep = "request_cloud_start"

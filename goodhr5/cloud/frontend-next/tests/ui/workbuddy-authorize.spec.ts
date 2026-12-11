@@ -373,7 +373,7 @@ test("A账号授权失败后其他标签切到B，重试必须重选身份且不
   expect(await page.evaluate(() => localStorage.getItem("goodhr5_access_token"))).toBe("synthetic-account-b-token");
 });
 
-test("认证后安装GoodHR可以重新检查，沿用绑定和云端同步", async ({ page }) => {
+test("认证后安装GoodHR可以重新检查，只同步云端登录态", async ({ page }) => {
   const fixture = await mockFlow(page, { cached: false, consentStatus: 503 });
   await page.goto(authorizePath);
   await fillExisting(page);
@@ -383,8 +383,8 @@ test("认证后安装GoodHR可以重新检查，沿用绑定和云端同步", as
   await page.getByRole("button", { name: "安装后重新检查", exact: true }).click();
   await expect(page.getByText("本地程序已连接任务通道", { exact: true })).toBeVisible();
   const paths = fixture.requests.map((item) => item.path);
-  expect(paths.indexOf("/api/v1/session/bind")).toBeGreaterThan(-1);
-  expect(paths.indexOf("/api/v1/cloud/session")).toBeGreaterThan(paths.indexOf("/api/v1/session/bind"));
+  expect(paths).not.toContain("/api/v1/session/bind");
+  expect(paths).toContain("/api/v1/cloud/session");
 });
 
 test("已安装且已有在线通道时，也等当前会话同步受理后才跳回调", async ({ page }) => {
@@ -402,7 +402,7 @@ test("已安装且已有在线通道时，也等当前会话同步受理后才�
   releaseSync();
   await expect(page.getByText("合成 WorkBuddy 回调", { exact: true })).toBeVisible();
   const paths = fixture.requests.map((item) => item.path);
-  expect(paths.indexOf("/api/v1/session/bind")).toBeLessThan(paths.indexOf("/api/v1/cloud/session"));
+  expect(paths).not.toContain("/api/v1/session/bind");
   expect(paths.indexOf("/api/v1/cloud/session")).toBeLessThan(paths.indexOf("/api/workbuddy/authorize"));
   expect(fixture.requests.find((item) => item.path === "/api/v1/cloud/session")?.body).toEqual({ token: "synthetic-new-token" });
 });

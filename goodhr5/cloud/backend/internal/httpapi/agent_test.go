@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestAgentBindAndCurrent 验证登录后可以绑定并查询当前机器。
+// TestAgentBindAndCurrent 验证兼容回执携带设备号但不创建绑定记录。
 func TestAgentBindAndCurrent(t *testing.T) {
 	server := mustNewServer(t)
 	routes := server.Routes()
@@ -42,12 +42,19 @@ func TestAgentBindAndCurrent(t *testing.T) {
 			MachineID string `json:"machine_id"`
 		} `json:"agent"`
 	}
-	if err := json.NewDecoder(currentResp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(bindResp.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload.Agent.MachineID != "sha256-test" {
 		t.Fatalf("machine_id = %q", payload.Agent.MachineID)
 	}
+	var current struct {
+		Agent *AgentBinding `json:"agent"`
+	}
+	if err := json.NewDecoder(currentResp.Body).Decode(&current); err != nil || current.Agent != nil {
+		t.Fatalf("兼容请求不能落绑定记录：%+v %v", current, err)
+	}
+
 }
 
 // TestAgentBindAllowsAnotherMachine 验证同一账号可以换电脑连接本地程序。

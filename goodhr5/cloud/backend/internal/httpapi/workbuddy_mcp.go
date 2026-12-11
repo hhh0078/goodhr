@@ -26,7 +26,6 @@ type WorkBuddyMCPService struct {
 	auth          *AuthService
 	positions     PositionStore
 	tenantStore   TenantStore
-	agents        AgentStore
 	agentWS       *AgentWSHub
 	candidates    CandidateStore
 	positionLogs  PositionLogStore
@@ -35,9 +34,9 @@ type WorkBuddyMCPService struct {
 }
 
 // NewWorkBuddyMCPService 创建 MCP 服务并注入业务依赖。
-func NewWorkBuddyMCPService(auth *AuthService, positions PositionStore, tenantStore TenantStore, agents AgentStore, agentWS *AgentWSHub, candidates CandidateStore, positionLogs PositionLogStore, subscriptions SubscriptionStore, systemConfigs SystemConfigStore) *WorkBuddyMCPService {
+func NewWorkBuddyMCPService(auth *AuthService, positions PositionStore, tenantStore TenantStore, agentWS *AgentWSHub, candidates CandidateStore, positionLogs PositionLogStore, subscriptions SubscriptionStore, systemConfigs SystemConfigStore) *WorkBuddyMCPService {
 	return &WorkBuddyMCPService{
-		auth: auth, positions: positions, tenantStore: tenantStore, agents: agents,
+		auth: auth, positions: positions, tenantStore: tenantStore,
 		agentWS: agentWS, candidates: candidates, positionLogs: positionLogs,
 		subscriptions: subscriptions, systemConfigs: systemConfigs,
 	}
@@ -252,17 +251,15 @@ func intArg(args map[string]any, key string, fallback int) int {
 	return fallback
 }
 
-// toolCheckSetup 返回本地程序绑定和在线状态，以及安装包下载地址。
+// toolCheckSetup 返回本地程序在线状态，以及安装包下载地址。
 func (s *WorkBuddyMCPService) toolCheckSetup(r *http.Request, session Session) (map[string]any, *mcpToolError) {
 	online := s.agentWS.IsOnline(session.Email)
-	binding, bindErr := s.agents.CurrentBinding(session.Email)
-	bound := bindErr == nil
 	result := map[string]any{
 		"console_url": workBuddyBaseURL(r) + "/admin/positions",
 		"local_program": map[string]any{
-			"bound":    bound,
+			"bound":    online, // 兼容旧连接器，是否可用统一依实际在线连接。
 			"online":   online,
-			"ready":    bound && online,
+			"ready":    online,
 			"platform": "desktop",
 		},
 		"setup_steps": []string{
@@ -274,19 +271,10 @@ func (s *WorkBuddyMCPService) toolCheckSetup(r *http.Request, session Session) (
 		},
 		"next_step": "本地程序的云端命令通道已连接。先确认控制台里的运行组件、招聘平台登录和岗位配置已完成，再用 get_quota 查看岗位；没有岗位就先在控制台创建并开启一个。",
 	}
-	if bound {
-		result["local_program"].(map[string]any)["machine_id"] = binding.MachineID
-		result["local_program"].(map[string]any)["agent_version"] = binding.AgentVersion
-		result["local_program"].(map[string]any)["last_seen_at"] = binding.LastSeenAt.Format(time.RFC3339)
-	}
-	if !bound || !online {
+	if !online {
 		result["downloads"] = s.localAgentDownloads()
 		result["download_page"] = workBuddyBaseURL(r) + "/download"
-		if !bound {
-			result["next_step"] = "这个 GoodHR 账号还没绑定本地程序。请先下载安装并打开 GoodHR，在控制台登录与本次 WorkBuddy 授权相同的账号，按 setup_steps 完成准备后再检查。"
-		} else {
-			result["next_step"] = "这个账号曾绑定过本地程序，但现在没有云端连接，可能未打开、已卸载或登录了不同账号。请安装或打开 GoodHR，在控制台登录与 WorkBuddy 授权相同的账号；保持程序运行后再检查。"
-		}
+		result["next_step"] = "本地程序暂未连接。请打开 GoodHR，在控制台登录与 WorkBuddy 授权相同的账号，并保持本地程序运行。"
 	}
 	return result, nil
 }

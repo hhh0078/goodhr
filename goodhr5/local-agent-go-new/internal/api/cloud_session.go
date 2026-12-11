@@ -13,6 +13,7 @@ import (
 
 	"goodhr5/local-agent-go-new/internal/flow/shared"
 	"goodhr5/local-agent-go-new/internal/integration/cloud"
+	"goodhr5/local-agent-go-new/internal/version"
 )
 
 // cloudSessionState 保存当前命令通道凭证；已验证凭证另存于当前用户私有文件，重启后仍由云端鉴权。
@@ -61,16 +62,30 @@ func (s *Server) handleCloudSessionSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.extensionMu.Lock()
-	defer s.extensionMu.Unlock()
 	if generation != s.sessionGeneration {
+		s.extensionMu.Unlock()
 		writeError(w, http.StatusConflict, "CLOUD_SESSION_CHANGED", fmt.Errorf("登录账号已经变化，请重新连接"))
 		return
 	}
-	if err = s.saveCloudSessionLocked(token, session.UserID); err != nil {
+	err = s.saveCloudSessionLocked(token, session.UserID)
+	extensionGeneration := s.extensionGeneration
+	s.extensionMu.Unlock()
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "CLOUD_SESSION_SAVE_FAILED", err)
 		return
 	}
 	s.startupSync.start(token)
+	var machineID string
+	if s.deviceID != nil {
+		machineID, _ = s.deviceID()
+	}
+	if machineID != "" {
+		go s.migrateAfterBind(cloud.AgentCredentials{Token: token, MachineID: machineID}, session.UserID, extensionGeneration)
+	}
+	if r.URL.Path == "/api/v1/session/bind" {
+		writeSuccess(w, http.StatusOK, cloud.AgentBinding{MachineID: machineID, AgentVersion: version.Value, LocalPort: s.cfg.Port, BindStatus: "active"})
+		return
+	}
 	writeSuccess(w, http.StatusOK, map[string]any{"ok": true})
 }
 

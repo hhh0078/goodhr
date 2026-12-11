@@ -221,53 +221,8 @@ func TestPublicTodayStats(t *testing.T) {
 	if err := json.NewDecoder(statsResp.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.ProcessedResumeCount != 12 || payload.TodayRegisteredCount == 0 || payload.AgentBindingCount == 0 {
+	if payload.ProcessedResumeCount != 12 || payload.TodayRegisteredCount == 0 || payload.AgentBindingCount != 0 {
 		t.Fatalf("unexpected public stats: %+v", payload)
-	}
-}
-
-// TestAdminUserManagementUnbindsAgent 验证超管可以解除用户本地程序绑定。
-func TestAdminUserManagementUnbindsAgent(t *testing.T) {
-	server := mustNewServer(t)
-	routes := server.Routes()
-	userToken := loginForTest(t, routes, "agent-unbind@example.com")
-	nextUserToken := loginForTest(t, routes, "agent-next@example.com")
-	adminToken := loginForTest(t, routes, "1224299352@qq.com")
-
-	bindReq := httptest.NewRequest(
-		http.MethodPost,
-		"/api/agents/bind",
-		bytes.NewBufferString(`{"machine_id":"goodhr-device-v1-transfer","agent_version":"6","local_port":43129}`),
-	)
-	bindReq.Header.Set("Authorization", "Bearer "+userToken)
-	bindResp := httptest.NewRecorder()
-	routes.ServeHTTP(bindResp, bindReq)
-	if bindResp.Code != http.StatusOK {
-		t.Fatalf("bind code = %d, body = %s", bindResp.Code, bindResp.Body.String())
-	}
-
-	unbindReq := httptest.NewRequest(
-		http.MethodPost,
-		"/api/admin/users/unbind-agent",
-		bytes.NewBufferString(`{"email":"agent-unbind@example.com"}`),
-	)
-	unbindReq.Header.Set("Authorization", "Bearer "+adminToken)
-	unbindResp := httptest.NewRecorder()
-	routes.ServeHTTP(unbindResp, unbindReq)
-	if unbindResp.Code != http.StatusOK {
-		t.Fatalf("unbind code = %d, body = %s", unbindResp.Code, unbindResp.Body.String())
-	}
-
-	nextBindReq := httptest.NewRequest(
-		http.MethodPost,
-		"/api/agents/bind",
-		bytes.NewBufferString(`{"machine_id":"goodhr-device-v1-transfer","agent_version":"6","local_port":43129}`),
-	)
-	nextBindReq.Header.Set("Authorization", "Bearer "+nextUserToken)
-	nextBindResp := httptest.NewRecorder()
-	routes.ServeHTTP(nextBindResp, nextBindReq)
-	if nextBindResp.Code != http.StatusOK {
-		t.Fatalf("next bind code = %d, body = %s", nextBindResp.Code, nextBindResp.Body.String())
 	}
 }
 

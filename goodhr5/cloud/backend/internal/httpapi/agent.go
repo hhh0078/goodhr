@@ -31,7 +31,7 @@ func NewAgentService(auth *AuthService, store AgentStore, systemConfigs SystemCo
 	}
 }
 
-// Bind 保存当前登录用户的本地 Agent 连接记录。
+// Bind 为旧版客户端验证正常登录并返回兼容回执，不登记设备。
 func (s *AgentService) Bind(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -39,7 +39,7 @@ func (s *AgentService) Bind(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 调用认证服务读取当前会话，用于确认是哪一个云端账号在连接本地程序。
-	session, ok := s.currentSession(w, r)
+	_, ok := s.currentSession(w, r)
 	if !ok {
 		return
 	}
@@ -56,28 +56,11 @@ func (s *AgentService) Bind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 调用 AgentStore 保存连接记录，后续会替换为 PostgreSQL 实现。
-	binding, err := s.store.SaveBinding(AgentBinding{
-		UserEmail:    session.Email,
-		MachineID:    machineID,
-		AgentVersion: strings.TrimSpace(req.AgentVersion),
-		LocalPort:    req.LocalPort,
-		PublicKey:    strings.TrimSpace(req.PublicKey),
-	})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to bind agent")
-		return
-	}
-
 	resp := map[string]any{
 		"ok": true,
 		"agent": map[string]any{
-			"machine_id":    binding.MachineID,
-			"agent_version": binding.AgentVersion,
-			"local_port":    binding.LocalPort,
-			"public_key":    binding.PublicKey,
-			"bind_status":   binding.BindStatus,
-			"last_seen_at":  binding.LastSeenAt,
+			"machine_id": machineID, "agent_version": strings.TrimSpace(req.AgentVersion),
+			"local_port": req.LocalPort, "bind_status": "active",
 		},
 	}
 	writeJSON(w, http.StatusOK, resp)

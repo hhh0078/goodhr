@@ -74,25 +74,28 @@ func (r *Runtime) CloseCandidateDetail(ctx context.Context, browser model.Browse
 		}
 		return fmt.Errorf("没有记住原猎聘候选人列表页地址，暂时不能安全返回")
 	}
+	var duplicateDetailsClosed bool
 	if r.detailURL != "" {
 		pages, err := browser.ListPages(ctx)
 		if err != nil {
 			return fmt.Errorf("读取本次猎聘详情标签页失败：%w", err)
 		}
-		matches := 0
+		matches, current := 0, false
 		for _, page := range pages.Pages {
-			if strings.TrimSpace(page.URL) != r.detailURL {
-				continue
-			}
-			matches++
-			if !page.Current {
-				return fmt.Errorf("本次候选人详情仍在另一个标签页，暂时不能安全确认关闭")
+			if strings.TrimSpace(page.URL) == r.detailURL {
+				matches++
+				current = current || page.Current
 			}
 		}
-		if matches > 1 {
-			return fmt.Errorf("本次候选人详情匹配到多个标签页，暂时不能安全确认关闭")
-		}
-		if matches == 0 {
+		switch {
+		case matches > 1:
+			if err := closeDuplicateLiepinPages(ctx, browser, r.detailURL, matches); err != nil {
+				return err
+			}
+			duplicateDetailsClosed = true
+		case matches == 1 && !current:
+			return fmt.Errorf("本次候选人详情仍在另一个标签页，暂时不能安全确认关闭")
+		case matches == 0:
 			currentURL, err := currentPageURL(pages)
 			if err != nil {
 				return err
@@ -102,7 +105,15 @@ func (r *Runtime) CloseCandidateDetail(ctx context.Context, browser model.Browse
 			}
 		}
 	}
-	if err := closeCurrentPageToURL(ctx, browser, returnURL); err != nil {
+	if duplicateDetailsClosed {
+		pages, err := browser.ListPages(ctx)
+		if err != nil {
+			return fmt.Errorf("关闭重复详情后读取猎聘标签页失败：%w", err)
+		}
+		if err := restoreLiepinListPage(ctx, browser, returnURL, pages); err != nil {
+			return err
+		}
+	} else if err := closeCurrentPageToURL(ctx, browser, returnURL); err != nil {
 		return err
 	}
 	r.detailReturnURL = ""
@@ -130,7 +141,7 @@ func currentPageURL(pages contract.PageListResult) (string, error) {
 	return currentURL, nil
 }
 
-// closeCurrentPageToURL 仅在当前地址属于同站详情时关闭标签，再按完整地址返回唯一的原列表。
+// closeCurrentPageToURL 关闭同站详情，按完整地址回到原列表，重复地址则关闭后重新打开。
 func closeCurrentPageToURL(ctx context.Context, browser model.Browser, returnURL string) error {
 	pages, err := browser.ListPages(ctx)
 	if err != nil {
@@ -152,6 +163,11 @@ func closeCurrentPageToURL(ctx context.Context, browser model.Browser, returnURL
 			return fmt.Errorf("关闭详情后读取猎聘标签页失败：%w", err)
 		}
 	}
+	return restoreLiepinListPage(ctx, browser, returnURL, pages)
+}
+
+// restoreLiepinListPage 切回原列表，遇到重复列表时全部关闭后重新打开。
+func restoreLiepinListPage(ctx context.Context, browser model.Browser, returnURL string, pages contract.PageListResult) error {
 	matches := make([]contract.PageInfo, 0, 1)
 	for _, page := range pages.Pages {
 		if strings.TrimSpace(page.URL) == returnURL {
@@ -162,12 +178,54 @@ func closeCurrentPageToURL(ctx context.Context, browser model.Browser, returnURL
 		return fmt.Errorf("原猎聘候选人列表页已经不在了，地址：%s", returnURL)
 	}
 	if len(matches) > 1 {
-		return fmt.Errorf("发现 %d 个地址相同的猎聘标签页，无法确定该返回哪一个：%s", len(matches), returnURL)
+		if err := closeDuplicateLiepinPages(ctx, browser, returnURL, len(matches)); err != nil {
+			return err
+		}
+		newTab := true
+		page, err := browser.OpenPage(ctx, contract.PageOpenRequest{URL: returnURL, NewTab: &newTab, WaitUntil: "domcontentloaded"})
+		if err != nil {
+			return fmt.Errorf("重新打开猎聘候选人列表失败：%w", err)
+		}
+		if strings.TrimSpace(page.URL) != returnURL {
+			return fmt.Errorf("重新打开猎聘候选人列表后地址变化，请检查猎聘登录状态")
+		}
+		return nil
 	}
 	if _, err := browser.UsePage(ctx, contract.PageUseRequest{PageID: matches[0].PageID}); err != nil {
 		return fmt.Errorf("切回原猎聘候选人列表页失败：%w", err)
 	}
 	return nil
+}
+
+// closeDuplicateLiepinPages 按实际页号反复核对，只关闭属于同一完整猎聘地址的标签。
+func closeDuplicateLiepinPages(ctx context.Context, browser model.Browser, exactURL string, initialCount int) error {
+	for range initialCount + 1 {
+		pages, err := browser.ListPages(ctx)
+		if err != nil {
+			return fmt.Errorf("读取重复猎聘标签页失败：%w", err)
+		}
+		var targetID string
+		for _, page := range pages.Pages {
+			if strings.TrimSpace(page.URL) == exactURL {
+				targetID = page.PageID
+				break
+			}
+		}
+		if targetID == "" {
+			return nil
+		}
+		page, err := browser.UsePage(ctx, contract.PageUseRequest{PageID: targetID})
+		if err != nil {
+			return fmt.Errorf("切换到重复猎聘标签页失败：%w", err)
+		}
+		if strings.TrimSpace(page.URL) != exactURL {
+			return fmt.Errorf("重复猎聘标签页地址发生变化，已停止关闭")
+		}
+		if err = browser.ClosePage(ctx); err != nil {
+			return fmt.Errorf("关闭重复猎聘标签页失败：%w", err)
+		}
+	}
+	return fmt.Errorf("重复猎聘标签页在关闭期间仍在新增，暂时无法恢复原列表")
 }
 
 // isResumeDetailURL 根据实际路径识别猎聘简历详情，排除仅在查询参数中出现详情地址的列表页。

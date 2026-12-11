@@ -153,7 +153,7 @@ async function mockUpdate(page: Page, options: Partial<UpdateMock> = {}) {
           system_runtime: { ready: true, required: false },
         };
       } else if (
-        url.pathname === "/api/v1/session/bind" &&
+        url.pathname === "/api/v1/cloud/session" &&
         state.version === state.target &&
         state.progress.stage === "idle"
       ) {

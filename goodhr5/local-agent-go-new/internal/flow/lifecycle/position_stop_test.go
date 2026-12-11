@@ -422,7 +422,7 @@ func TestStopPositionDuringSlowPreflightRejectsOldStart(t *testing.T) {
 				Cloud: runner.cloud, Storage: store, Profiles: runner.profiles,
 				AI:      ai.New(),
 				Runtime: checks, Browser: checks, Power: checks,
-				AgentBind: cloud.AgentBindRequest{MachineID: "machine-stop"},
+				MachineID: "machine-stop",
 			}
 			request := shared.StartRequest{TaskID: "task-before-stop", PositionID: "position-stop", TaskType: "greeting", Token: "current-token"}
 			startResult := make(chan error, 1)

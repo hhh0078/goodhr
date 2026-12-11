@@ -37,7 +37,6 @@ type NotificationProfile = {
 };
 type AdminUserStats = {
   today_registered_count?: number;
-  agent_binding_count?: number;
   remaining_ai_balance?: string | number | null;
   ai_recharge_amount?: string | number | null;
 };
@@ -76,7 +75,7 @@ type AdminUserItem = {
 type ResumeSortOrder = "ascend" | "descend" | null;
 /** UsersPage 提供超级管理员用户列表和用户操作。 */
 export default function UsersPage() {
-  const { user, notify, confirm } = useAdmin();
+  const { user, notify } = useAdmin();
   const [items, setItems] = useState<AdminUserItem[]>([]);
   const [stats, setStats] = useState<AdminUserStats>({});
   const [query, setQuery] = useState("");
@@ -216,24 +215,6 @@ export default function UsersPage() {
       setAdjustingBalance(false);
     }
   }
-  /** unbind 解除用户本地程序绑定。 */
-  async function unbind(item: AdminUserItem) {
-    const ok = await confirm(
-      "确认解绑账号设备",
-      `要解绑 ${item.email} 当前占用的全部电脑吗？解绑后，这些电脑就可以绑定其他账号。`,
-    );
-    if (!ok) return;
-    try {
-      await cloudRequest("/api/admin/users/unbind-agent", {
-        method: "POST",
-        body: { email: item.email },
-      });
-      notify("账号设备已解绑，这些电脑现在可以换绑了。", "success");
-      await load();
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "解绑失败", "error");
-    }
-  }
   /** resetSearch 清空搜索条件并返回第一页。 */
   function resetSearch() {
     setQuery("");
@@ -250,12 +231,11 @@ export default function UsersPage() {
     <>
       <PageHeader
         title="用户管理"
-        description="查看注册、登录、会员、用户画像和本地程序绑定情况。"
+        description="查看注册、登录、会员和用户画像。"
       />
       <Typography.Text className={styles.statsLine}>
         <span>
-          今日注册 {Number(stats.today_registered_count || 0)}人，绑定程序{" "}
-          {Number(stats.agent_binding_count || 0)}台
+          今日注册 {Number(stats.today_registered_count || 0)} 人
         </span>
         <Tooltip
           title="全体用户 AI 余额合计，减去每人 0.50 元赠送额。"
@@ -366,12 +346,6 @@ export default function UsersPage() {
                     render: (_, item) => <TimeInfo item={item} />,
                   },
                   {
-                    key: "agent",
-                    title: "本地程序",
-                    width: 150,
-                    render: (_, item) => <AgentInfo item={item} />,
-                  },
-                  {
                     key: "flow",
                     title: "流程卡点",
                     width: 240,
@@ -400,7 +374,6 @@ export default function UsersPage() {
                         item={item}
                         openAdjust={openAdjust}
                         openBalanceAdjust={openBalanceAdjust}
-                        unbind={unbind}
                       />
                     ),
                   },
@@ -419,7 +392,6 @@ export default function UsersPage() {
                   item={item}
                   openAdjust={openAdjust}
                   openBalanceAdjust={openBalanceAdjust}
-                  unbind={unbind}
                 />
               ))}
             </Flex>
@@ -615,15 +587,12 @@ function UserCard({
   item,
   openAdjust,
   openBalanceAdjust,
-  unbind,
 }: {
   item: AdminUserItem;
   openAdjust: (item: AdminUserItem, days: number) => void;
   openBalanceAdjust: (item: AdminUserItem) => void;
-  unbind: (item: AdminUserItem) => Promise<void>;
 }) {
   const memberLabel = item.subscription?.active ? "会员有效" : "已过期";
-  const agentLabel = item.agent?.machine_id ? "已连接" : "未连接";
   const flowLabel = userFlowLabel(item.flow);
   return (
     <div
@@ -712,11 +681,6 @@ function UserCard({
           strong={Number(item.ai_balance_units || 0) > 0}
         />
         <MobileInfoBlock
-          title="本地程序"
-          lines={[agentLabel, item.agent?.agent_version || "暂无版本"]}
-          strong={Boolean(item.agent?.machine_id)}
-        />
-        <MobileInfoBlock
           title="流程卡点"
           lines={[flowLabel]}
           summarize
@@ -735,7 +699,6 @@ function UserCard({
           item={item}
           openAdjust={openAdjust}
           openBalanceAdjust={openBalanceAdjust}
-          unbind={unbind}
         />
       </div>
     </div>
@@ -942,37 +905,6 @@ function TimeInfo({ item }: { item: AdminUserItem }) {
     </Flex>
   );
 }
-/** AgentInfo 展示本地程序连接状态。 */
-function AgentInfo({ item }: { item: AdminUserItem }) {
-  return (
-    <Flex vertical={true} gap={0.5 * 8}>
-      <Typography.Text
-        style={{ display: "block", margin: 0, fontSize: 12, fontWeight: 720 }}
-      >
-        本地程序
-      </Typography.Text>
-      <Typography.Text
-        ellipsis={true}
-        style={{ display: "block", margin: 0, fontSize: 12 }}
-      >
-        {item.agent?.machine_id
-          ? String(item.agent.machine_id).slice(0, 14)
-          : "未连接"}
-      </Typography.Text>
-      <Typography.Text
-        ellipsis={true}
-        style={{
-          display: "block",
-          margin: 0,
-          color: "var(--goodhr-text-secondary)",
-          fontSize: 11,
-        }}
-      >
-        {item.agent?.agent_version || "暂无版本"}
-      </Typography.Text>
-    </Flex>
-  );
-}
 /** FlowInfo 展示用户当前流程卡点。 */
 function FlowInfo({ item }: { item: AdminUserItem }) {
   const label = userFlowLabel(item.flow);
@@ -1023,12 +955,10 @@ function UserActions({
   item,
   openAdjust,
   openBalanceAdjust,
-  unbind,
 }: {
   item: AdminUserItem;
   openAdjust: (item: AdminUserItem, days: number) => void;
   openBalanceAdjust: (item: AdminUserItem) => void;
-  unbind: (item: AdminUserItem) => Promise<void>;
 }) {
   return (
     <Flex gap={0.5 * 8} style={{ flexWrap: "wrap", rowGap: 6 }}>
@@ -1043,9 +973,6 @@ function UserActions({
         href={`/admin/ai-records?email=${encodeURIComponent(item.email)}`}
       >
         记录
-      </Button>
-      <Button danger={true} size="small" onClick={() => void unbind(item)}>
-        解绑设备
       </Button>
     </Flex>
   );

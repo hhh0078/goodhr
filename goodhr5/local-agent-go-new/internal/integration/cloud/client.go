@@ -94,30 +94,6 @@ func IsAuthExpired(err error) bool {
 		(apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden)
 }
 
-// BindAgent 使用浏览器传来的登录凭证把当前稳定设备编号绑定到云端账号。
-func (c *Client) BindAgent(ctx context.Context, token string, request AgentBindRequest) (AgentBinding, error) {
-	if strings.TrimSpace(request.MachineID) == "" {
-		return AgentBinding{}, fmt.Errorf("设备编号不能为空")
-	}
-	var response struct {
-		Agent AgentBinding `json:"agent"`
-		Data  struct {
-			Agent AgentBinding `json:"agent"`
-		} `json:"data"`
-	}
-	if err := c.do(ctx, http.MethodPost, "/api/agents/bind", token, request, &response); err != nil {
-		return AgentBinding{}, err
-	}
-	result := response.Agent
-	if result.MachineID == "" {
-		result = response.Data.Agent
-	}
-	if result.MachineID == "" {
-		return AgentBinding{}, fmt.Errorf("云端没有确认设备绑定结果")
-	}
-	return result, nil
-}
-
 // Subscription 读取当前会员状态。
 func (c *Client) Subscription(ctx context.Context, token string) (Subscription, error) {
 	var response struct {

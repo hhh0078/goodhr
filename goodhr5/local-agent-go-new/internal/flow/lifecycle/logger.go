@@ -4,6 +4,7 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"strconv"
 	"strings"
@@ -298,6 +299,16 @@ func (l *TaskLogger) Step(taskID string, flow string, step string, status string
 			Step string `json:"step"`
 		}{flow, step})
 		output := l.taskLogOutput(status, time.Since(startedAt).Milliseconds(), err)
+		if flow == "platform" && step == "greet_candidate" {
+			var detailed interface{ GreetingJobDiagnostic() json.RawMessage }
+			if errors.As(err, &detailed) {
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(output, &fields) == nil && fields != nil {
+					fields["greeting_job_diagnostic"] = detailed.GreetingJobDiagnostic()
+					output, _ = json.Marshal(fields)
+				}
+			}
+		}
 		isError := status == "failed" || status == "panic" || (status == "warning" && err != nil)
 		category := "运行"
 		if isError {

@@ -23,10 +23,7 @@ type AgentBinding struct {
 
 // AgentStore 定义本地程序连接记录的持久化能力。
 type AgentStore interface {
-	SaveBinding(binding AgentBinding) (AgentBinding, error)
 	CurrentBinding(userEmail string) (AgentBinding, error)
-	HasActiveBinding(userEmail string, machineID string) (bool, error)
-	DisableBindings(userEmail string) error
 	ActiveBindingCount() (int, error)
 }
 
@@ -43,28 +40,6 @@ func NewMemoryAgentStore() *MemoryAgentStore {
 		bindings: make(map[string]AgentBinding),
 		now:      time.Now,
 	}
-}
-
-// SaveBinding 保存或更新当前用户的本地程序连接记录。
-func (s *MemoryAgentStore) SaveBinding(binding AgentBinding) (AgentBinding, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	now := s.now()
-	key := agentBindingKey(binding.UserEmail, binding.MachineID)
-	if existing, ok := s.bindings[key]; ok {
-		binding.CreatedAt = existing.CreatedAt
-	}
-	if binding.CreatedAt.IsZero() {
-		binding.CreatedAt = now
-	}
-	binding.LastSeenAt = now
-	if binding.BindStatus == "" {
-		binding.BindStatus = "active"
-	}
-
-	s.bindings[key] = binding
-	return binding, nil
 }
 
 // CurrentBinding 读取当前用户最近连接的一台本地机器。
@@ -87,30 +62,6 @@ func (s *MemoryAgentStore) CurrentBinding(userEmail string) (AgentBinding, error
 		return AgentBinding{}, ErrNotFound
 	}
 	return binding, nil
-}
-
-// HasActiveBinding 判断指定账号与设备是否存在有效绑定。
-func (s *MemoryAgentStore) HasActiveBinding(userEmail string, machineID string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	binding, ok := s.bindings[agentBindingKey(userEmail, machineID)]
-	return ok && binding.BindStatus == "active", nil
-}
-
-// DisableBindings 清理当前用户所有本地程序连接记录。
-func (s *MemoryAgentStore) DisableBindings(userEmail string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for key, binding := range s.bindings {
-		if !strings.EqualFold(binding.UserEmail, userEmail) || binding.BindStatus != "active" {
-			continue
-		}
-		binding.BindStatus = "disabled"
-		binding.LastSeenAt = s.now()
-		s.bindings[key] = binding
-	}
-	return nil
 }
 
 // isStableAgentMachineID 判断机器码是否来自新版稳定硬件编号算法。

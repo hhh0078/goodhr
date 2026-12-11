@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// TestAgentBindRejectsSessionValidationFailure 验证设备登记成功后登录校验失败仍明确报错，不恢复旧凭证、不假装完成绑定。
+// TestAgentBindRejectsSessionValidationFailure 验证兼容登录校验失败仍明确报错，不恢复旧凭证、不假装完成绑定。
 func TestAgentBindRejectsSessionValidationFailure(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusServiceUnavailable} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
@@ -27,7 +27,11 @@ func TestAgentBindRejectsSessionValidationFailure(t *testing.T) {
 			s := &Server{cloud: cloud.New(remote.URL), deviceID: func() (string, error) { return "synthetic-machine", nil }, extensionPairs: make(map[string]*extensionPair)}
 			w := httptest.NewRecorder()
 			s.handleAgentBind(w, httptest.NewRequest("POST", "/api/v1/session/bind", strings.NewReader(`{"token":"synthetic-token"}`)))
-			if w.Code != status || !strings.Contains(w.Body.String(), "SYNTHETIC_SESSION_FAILURE") {
+			want := status
+			if status != http.StatusUnauthorized {
+				want = http.StatusBadGateway
+			}
+			if w.Code != want || !strings.Contains(w.Body.String(), "CLOUD_SESSION_INVALID") {
 				t.Fatalf("登录校验失败被吞掉：%d %s", w.Code, w.Body.String())
 			}
 			if s.extensionToken != "" || s.extensionUserID != "" {
@@ -73,12 +77,13 @@ func TestAgentBindLatestRequestWins(t *testing.T) {
 			release := map[string]chan struct{}{"old": make(chan struct{}), "new": make(chan struct{})}
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-				if r.URL.Path == "/api/agents/bind" {
-					close(entered[token])
-					<-release[token]
-					_ = json.NewEncoder(w).Encode(map[string]any{"agent": map[string]string{"machine_id": "synthetic-machine"}})
+				if r.URL.Path != "/api/auth/me" {
+					t.Errorf("旧会话入口不应登记设备：%s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
 					return
 				}
+				close(entered[token])
+				<-release[token]
 				_ = json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": token}})
 			}))
 			defer remote.Close()

@@ -27,13 +27,10 @@ func TestOnlineProfileHTTPRequiresAllScopes(t *testing.T) {
 	tenants.members[f.tenant] = []TenantMember{{Email: in.Scope.UserEmail, Role: "admin", Status: "active"}}
 	positions := NewMemoryPositionStore()
 	positions.positions[f.pos] = Position{ID: f.pos, UserEmail: in.Scope.UserEmail, PlatformID: "boss", Name: "测试岗位", CommonConfig: map[string]any{"output_structured_resume": true}}
-	agents := NewMemoryAgentStore()
-	if _, err := agents.SaveBinding(AgentBinding{UserEmail: in.Scope.UserEmail, MachineID: in.MachineID}); err != nil {
-		t.Fatal(err)
-	}
+
 	subscriptions := NewMemorySubscriptionStore()
 	subscriptions.items[in.Scope.UserEmail] = Subscription{MemberType: memberTypeMax, ExpiresAt: time.Now().Add(time.Hour)}
-	s := NewAutoReplyService(&AuthService{store: auth, superAdmins: map[string]struct{}{in.Scope.UserEmail: {}}}, f.store, tenants, positions, nil, store, subscriptions, NewMemorySystemConfigStore(), agents, nil)
+	s := NewAutoReplyService(&AuthService{store: auth, superAdmins: map[string]struct{}{in.Scope.UserEmail: {}}}, f.store, tenants, positions, nil, store, subscriptions, NewMemorySystemConfigStore(), nil)
 	t.Setenv("GOODHR_AUTO_REPLY_SERVICE_TOKEN", "online-synthetic-service-secret")
 	var saved autoReplyOnlineProfileResult
 	for _, kind := range []string{"no-service", "wrong-device", "wrong-person", "authorized"} {
@@ -65,9 +62,7 @@ func TestOnlineProfileHTTPRequiresAllScopes(t *testing.T) {
 	}
 	cacheOnlineFixture(t, f, in, saved)
 	newDevice := stableAgentMachineIDPrefix + "new-bound-device"
-	if _, err := agents.SaveBinding(AgentBinding{UserEmail: in.Scope.UserEmail, MachineID: newDevice}); err != nil {
-		t.Fatal(err)
-	}
+
 	raw, _ := json.Marshal(in.Request)
 	request := httptest.NewRequest(http.MethodPost, "/api/auto-reply/agent/online-profile", bytes.NewReader(raw))
 	request.Header.Set("Authorization", "Bearer "+token)
@@ -104,13 +99,10 @@ func TestOnlineProfileHTTPUsesActualConversationPosition(t *testing.T) {
 	for _, id := range []string{startup, f.pos} {
 		positions.positions[id] = Position{ID: id, UserEmail: in.Scope.UserEmail, PlatformID: "boss", CommonConfig: map[string]any{"output_structured_resume": true}}
 	}
-	agents := NewMemoryAgentStore()
-	if _, err := agents.SaveBinding(AgentBinding{UserEmail: in.Scope.UserEmail, MachineID: in.MachineID}); err != nil {
-		t.Fatal(err)
-	}
+
 	subscriptions := NewMemorySubscriptionStore()
 	subscriptions.items[in.Scope.UserEmail] = Subscription{MemberType: memberTypeMax, ExpiresAt: time.Now().Add(time.Hour)}
-	service := NewAutoReplyService(&AuthService{store: auth, superAdmins: map[string]struct{}{in.Scope.UserEmail: {}}}, f.store, tenants, positions, nil, store, subscriptions, NewMemorySystemConfigStore(), agents, nil)
+	service := NewAutoReplyService(&AuthService{store: auth, superAdmins: map[string]struct{}{in.Scope.UserEmail: {}}}, f.store, tenants, positions, nil, store, subscriptions, NewMemorySystemConfigStore(), nil)
 	t.Setenv("GOODHR_AUTO_REPLY_SERVICE_TOKEN", "multiple-position-service")
 	for _, mode := range []string{"wrong-command", "wrong-request", "actual-position"} {
 		body := in.Request

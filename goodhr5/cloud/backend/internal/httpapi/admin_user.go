@@ -143,10 +143,6 @@ func (e adjustmentNoticeError) Unwrap() error {
 	return e.err
 }
 
-type unbindUserAgentRequest struct {
-	Email string `json:"email"`
-}
-
 // AdminUserService 处理超级管理员用户管理接口。
 type AdminUserService struct {
 	auth          *AuthService
@@ -276,43 +272,6 @@ func (s *AdminUserService) adjustSubscription(w http.ResponseWriter, r *http.Req
 		"ok":           true,
 		"subscription": publicSubscription(subscription),
 	})
-}
-
-// UnbindAgent 解除指定用户全部有效设备占用，使这些电脑可以重新绑定其他账号。
-func (s *AdminUserService) UnbindAgent(w http.ResponseWriter, r *http.Request) {
-	session, err := s.auth.SessionFromRequest(r)
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, "session is invalid or expired")
-		return
-	}
-	if !s.auth.IsSuperAdmin(session.Email) {
-		writeError(w, http.StatusForbidden, "super admin access required")
-		return
-	}
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-
-	var req unbindUserAgentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json body")
-		return
-	}
-	email, ok := normalizeEmail(req.Email)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid email")
-		return
-	}
-	if s.agents == nil {
-		writeError(w, http.StatusInternalServerError, "agent store is not ready")
-		return
-	}
-	if err := s.agents.DisableBindings(email); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to unbind agent")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // AdjustAIBalance 调整指定用户的内置 AI 余额。

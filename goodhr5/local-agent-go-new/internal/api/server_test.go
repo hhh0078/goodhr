@@ -65,18 +65,8 @@ func TestAgentBindRouteUsesLocalDeviceID(t *testing.T) {
 			_, _ = w.Write([]byte(`{"user":{"id":"user-1","email":"test@example.com"}}`))
 			return
 		}
-		if r.URL.Path != "/api/agents/bind" || r.Header.Get("Authorization") != "Bearer browser-token" {
-			t.Fatalf("unexpected cloud request: %s authorization=%q", r.URL.Path, r.Header.Get("Authorization"))
-		}
-		var request cloudintegration.AgentBindRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Fatal(err)
-		}
-		if request.MachineID != "goodhr-device-v1-local" || request.LocalPort != 43129 {
-			t.Fatalf("cloud binding request = %+v", request)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true,"agent":{"machine_id":"goodhr-device-v1-local","bind_status":"active"}}`))
+		t.Errorf("兼容会话入口不应请求云端登记接口：%s", r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer cloudServer.Close()
 	server := NewServer(config.Config{Host: "127.0.0.1", Port: 43129}, Dependencies{

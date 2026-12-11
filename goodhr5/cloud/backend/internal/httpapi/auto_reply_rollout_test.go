@@ -84,7 +84,7 @@ func TestAutoReplyRolloutRuntimeUsesOwnedPosition(t *testing.T) {
 	assertAutoReplyRolloutResponse(t, w)
 }
 
-// newRolloutHTTPFixture 复用真实隔离资料构造已登录并绑定设备的账号，不改变测试库之外的数据。
+// newRolloutHTTPFixture 复用真实隔离资料构造已登录并携带本机连接编号的账号，不改变测试库之外的数据。
 func newRolloutHTTPFixture(t *testing.T) (editableFactFixture, *AutoReplyService, string) {
 	t.Helper()
 	f := newEditableFactFixture(t)
@@ -97,10 +97,7 @@ func newRolloutHTTPFixture(t *testing.T) (editableFactFixture, *AutoReplyService
 	tenants := NewMemoryTenantStore()
 	tenants.tenants[f.tenant] = Tenant{ID: f.tenant, OwnerEmail: email}
 	tenants.members[f.tenant] = []TenantMember{{Email: email, Role: "admin", Status: "active"}}
-	agents := NewMemoryAgentStore()
-	if _, err := agents.SaveBinding(AgentBinding{UserEmail: email, MachineID: machine}); err != nil {
-		t.Fatal(err)
-	}
+
 	positions := NewMemoryPositionStore()
 	positions.positions[f.pos] = Position{ID: f.pos, UserEmail: email, PlatformID: "liepin", Name: "开发工程师"}
 	wallet := NewMemoryAIWalletStore()
@@ -108,12 +105,12 @@ func newRolloutHTTPFixture(t *testing.T) (editableFactFixture, *AutoReplyService
 	s := &AutoReplyService{
 		aiWallet: wallet,
 		auth:     &AuthService{store: auth, superAdmins: map[string]struct{}{email: {}}}, store: f.store,
-		tenants: tenants, agents: agents, positions: positions, subscriptions: NewMemorySubscriptionStore(), systemConfigs: NewMemorySystemConfigStore(),
+		tenants: tenants, positions: positions, subscriptions: NewMemorySubscriptionStore(), systemConfigs: NewMemorySystemConfigStore(),
 	}
 	return f, s, machine
 }
 
-// TestAutoReplyRolloutKeepsAuthenticatedDrain 验证会员到期后仍可停止、查询和提交回执，且继续核对身份与设备绑定。
+// TestAutoReplyRolloutKeepsAuthenticatedDrain 验证会员到期后仍可停止、查询和提交回执，且继续核对身份与设备编号。
 func TestAutoReplyRolloutKeepsAuthenticatedDrain(t *testing.T) {
 	f, s, machine := newRolloutHTTPFixture(t)
 	s.subscriptions.(*MemorySubscriptionStore).items["fact-hr@example.test"] = Subscription{MemberType: memberTypeMax, ExpiresAt: time.Now().Add(-time.Hour)}
@@ -148,7 +145,7 @@ func TestAutoReplyRolloutKeepsAuthenticatedDrain(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.runtimeProxy(w, r)
 		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
-			t.Fatal("停止或回执入口绕过了登录绑定校验", w.Code, w.Body.String())
+			t.Fatal("停止或回执入口绕过了登录和连接编号校验", w.Code, w.Body.String())
 		}
 	}
 	if forwarded.Load() != 3 {

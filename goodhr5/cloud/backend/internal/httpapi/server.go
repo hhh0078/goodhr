@@ -155,7 +155,7 @@ func NewServer() (*Server, error) {
 	if db != nil {
 		startReplyFilePurge(context.Background(), db, os.Getenv("GOODHR_AUTO_REPLY_FILES_DIR"))
 	}
-	autoReplyService := NewAutoReplyService(auth, autoReplyStore, tenantStore, positionStore, platformAccountStore, candidateStore, subscriptionStore, systemConfigStore, agentStore, mailer)
+	autoReplyService := NewAutoReplyService(auth, autoReplyStore, tenantStore, positionStore, platformAccountStore, candidateStore, subscriptionStore, systemConfigStore, mailer)
 	autoReplyService.aiWallet = aiWalletStore
 	candidates.autoReply = autoReplyStore
 	recruitment := NewRecruitmentService(auth, recruitmentStore, tenantStore, candidateStore, positionStore)
@@ -230,7 +230,7 @@ func NewServer() (*Server, error) {
 		notificationProfile:   NewNotificationProfileService(auth, notificationProfileStore),
 		platformAccounts:      NewPlatformAccountService(auth, platformAccountStore, tenantStore),
 		positions:             NewPositionService(auth, positionStore, subscriptionStore, systemConfigStore, aiConfigStore, userFlowStore),
-		positionExecution:     NewPositionExecutionService(auth, positionStore, *positionLogs, tenantStore, platformAccountStore, candidateStore, subscriptionStore, systemConfigStore, aiWalletStore, mailer, dailyStatsStore, userFlowStore, agentStore, aiConfigStore),
+		positionExecution:     NewPositionExecutionService(auth, positionStore, *positionLogs, tenantStore, platformAccountStore, candidateStore, subscriptionStore, systemConfigStore, aiWalletStore, mailer, dailyStatsStore, userFlowStore, aiConfigStore),
 		positionLogs:          positionLogs,
 		positionLogRetention:  newPositionLogRetentionService(positionLogStore),
 		screeningRecords:      NewScreeningRecordService(auth, positionStore, tenantStore, screeningStore),
@@ -259,7 +259,7 @@ func NewServer() (*Server, error) {
 		cookies:               NewCookieService(auth, cookieStore, tenantStore, agentStore, agentWS),
 		wechatOfficial:        NewWechatOfficialService(auth, wechatFollowStore, systemConfigStore),
 		workBuddyOAuth:        NewWorkBuddyOAuthService(auth, workBuddyOAuthStore, systemConfigStore),
-		workBuddyMCP:          NewWorkBuddyMCPService(auth, positionStore, tenantStore, agentStore, agentWS, candidateStore, positionLogStore, subscriptionStore, systemConfigStore),
+		workBuddyMCP:          NewWorkBuddyMCPService(auth, positionStore, tenantStore, agentWS, candidateStore, positionLogStore, subscriptionStore, systemConfigStore),
 	}, nil
 }
 
@@ -386,7 +386,6 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/admin/statistics", s.systemStatistics.Summary)
 	mux.HandleFunc("/api/admin/logs", s.browserEvents.AdminLogs)
 	mux.HandleFunc("/api/browser-events", s.browserEvents.Upload)
-	mux.HandleFunc("/api/admin/users/unbind-agent", s.adminUsers.UnbindAgent)
 	mux.HandleFunc("/api/admin/users/adjust-ai-balance", s.adminUsers.AdjustAIBalance)
 	mux.HandleFunc("/api/admin/users/batch-adjust", s.adminUsers.BatchAdjust)
 	mux.HandleFunc("/api/admin/emails", s.adminEmails.Collection)

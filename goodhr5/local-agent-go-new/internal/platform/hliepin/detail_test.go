@@ -19,6 +19,8 @@ type detailPageBrowser struct {
 	useRequest    *contract.PageUseRequest
 	currentURL    string
 	closeCalls    int
+	closedIDs     []string
+	openRequest   *contract.PageOpenRequest
 	closeErr      error
 	useErr        error
 	detailOpenURL string
@@ -60,6 +62,15 @@ func (b *detailPageBrowser) ClosePage(context.Context) error {
 	if b.closeErr != nil {
 		return b.closeErr
 	}
+	if b.closed && b.useRequest != nil {
+		for i, page := range b.pages.Pages {
+			if page.Current {
+				b.closedIDs = append(b.closedIDs, page.PageID)
+				b.pages.Pages = append(b.pages.Pages[:i], b.pages.Pages[i+1:]...)
+				break
+			}
+		}
+	}
 	b.closed = true
 	for index := range b.pages.Pages {
 		b.pages.Pages[index].Current = index == 0
@@ -76,7 +87,23 @@ func (b *detailPageBrowser) UsePage(_ context.Context, request contract.PageUseR
 	for index := range b.pages.Pages {
 		b.pages.Pages[index].Current = b.pages.Pages[index].PageID == request.PageID
 	}
+	for _, page := range b.pages.Pages {
+		if page.Current {
+			return page, nil
+		}
+	}
 	return contract.PageInfo{PageID: request.PageID}, nil
+}
+
+// OpenPage 记录重新打开候选人列表请求并设为当前页。
+func (b *detailPageBrowser) OpenPage(_ context.Context, request contract.PageOpenRequest) (contract.PageInfo, error) {
+	b.openRequest = &request
+	for i := range b.pages.Pages {
+		b.pages.Pages[i].Current = false
+	}
+	page := contract.PageInfo{PageID: "fresh-list", URL: request.URL, Current: true}
+	b.pages.Pages = append(b.pages.Pages, page)
+	return page, nil
 }
 
 // Click 模拟打开候选人新详情页并返回 Worker 实际捕获的完整地址。
@@ -264,22 +291,46 @@ func TestCloseCandidateDetailReturnsByUniqueURL(t *testing.T) {
 	}
 }
 
-// TestCloseCandidateDetailRejectsDuplicateURL 验证存在两个相同地址时直接报错且不猜测标签页。
-func TestCloseCandidateDetailRejectsDuplicateURL(t *testing.T) {
+// TestCloseCandidateDetailReopensDuplicateURL 验证关闭所有同地址标签后恢复列表，其他地址不受影响。
+func TestCloseCandidateDetailReopensDuplicateURL(t *testing.T) {
 	const returnURL = "https://h.liepin.com/candidate/recommend?job=123"
 	browser := &detailPageBrowser{pages: contract.PageListResult{Pages: []contract.PageInfo{
 		{PageID: "page-1", URL: returnURL},
+		{PageID: "other", URL: "https://h.liepin.com/candidate/recommend?job=456"},
 		{PageID: "page-2", URL: returnURL},
+		{PageID: "page-3", URL: returnURL},
 	}}}
 	runtime := NewRuntime()
 	runtime.detailReturnURL = returnURL
 
-	err := runtime.CloseCandidateDetail(context.Background(), browser, model.Config{}, model.Candidate{})
-	if err == nil || !strings.Contains(err.Error(), "2 个地址相同") {
-		t.Fatalf("重复地址应该返回明确错误：%v", err)
+	if err := runtime.CloseCandidateDetail(context.Background(), browser, model.Config{}, model.Candidate{}); err != nil {
+		t.Fatalf("关闭同地址标签后应恢复列表：%v", err)
 	}
-	if browser.useRequest != nil {
-		t.Fatalf("重复地址时不应该猜测并切换标签页：%+v", browser.useRequest)
+	if browser.closeCalls != 4 || strings.Join(browser.closedIDs, ",") != "page-1,page-2,page-3" {
+		t.Fatalf("关闭了错误的标签：%+v", browser)
+	}
+	if browser.openRequest == nil || browser.openRequest.URL != returnURL || len(browser.pages.Pages) != 2 || !browser.pages.Pages[1].Current {
+		t.Fatalf("应保留其他地址并重新打开唯一的原列表：%+v", browser)
+	}
+}
+
+// TestCloseCandidateDetailClosesOnlyDuplicateDetails 验证同一简历的重复页都关闭，其他人的详情保持打开。
+func TestCloseCandidateDetailClosesOnlyDuplicateDetails(t *testing.T) {
+	const returnURL = "https://h.liepin.com/candidate/recommend?job=123"
+	const detailURL = "https://h.liepin.com/resume/showresumedetail/?id=fixture"
+	browser := &detailPageBrowser{closed: true, pages: contract.PageListResult{Pages: []contract.PageInfo{
+		{PageID: "other", URL: "https://h.liepin.com/resume/showresumedetail/?id=another"},
+		{PageID: "detail-1", URL: detailURL, Current: true},
+		{PageID: "detail-2", URL: detailURL},
+		{PageID: "list", URL: returnURL},
+	}}}
+	runtime := NewRuntime()
+	runtime.detailReturnURL, runtime.detailURL = returnURL, detailURL
+	if err := runtime.CloseCandidateDetail(context.Background(), browser, model.Config{}, model.Candidate{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(browser.closedIDs, ",") != "detail-1,detail-2" || browser.useRequest == nil || browser.useRequest.PageID != "list" {
+		t.Fatalf("只应关闭同地址详情并继续在原列表运行：%+v", browser)
 	}
 }
 

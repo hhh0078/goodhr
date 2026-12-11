@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 )
 
@@ -17,56 +16,6 @@ type PostgresAgentStore struct {
 // NewPostgresAgentStore 创建 PostgreSQL Agent 连接记录存储。
 func NewPostgresAgentStore(db *sql.DB) *PostgresAgentStore {
 	return &PostgresAgentStore{db: db}
-}
-
-// SaveBinding 保存或更新 PostgreSQL 中当前用户和本地程序的连接记录。
-func (s *PostgresAgentStore) SaveBinding(binding AgentBinding) (AgentBinding, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	userID, err := ensureUserID(ctx, s.db, binding.UserEmail)
-	if err != nil {
-		return AgentBinding{}, err
-	}
-
-	status := binding.BindStatus
-	if status == "" {
-		status = "active"
-	}
-
-	var saved AgentBinding
-	saved.UserEmail = binding.UserEmail
-	err = s.db.QueryRowContext(
-		ctx,
-		`
-		INSERT INTO local_agents (user_id, machine_id, agent_version, public_key, bind_status, last_seen_at)
-		VALUES ($1, $2, $3, $4, $5, now())
-		ON CONFLICT (user_id, machine_id)
-		DO UPDATE SET
-			agent_version = EXCLUDED.agent_version,
-			public_key = EXCLUDED.public_key,
-			bind_status = EXCLUDED.bind_status,
-			last_seen_at = now()
-		RETURNING machine_id, agent_version, public_key, bind_status, last_seen_at, created_at
-		`,
-		userID,
-		binding.MachineID,
-		binding.AgentVersion,
-		binding.PublicKey,
-		status,
-	).Scan(
-		&saved.MachineID,
-		&saved.AgentVersion,
-		&saved.PublicKey,
-		&saved.BindStatus,
-		&saved.LastSeenAt,
-		&saved.CreatedAt,
-	)
-	if err != nil {
-		return AgentBinding{}, err
-	}
-	saved.LocalPort = binding.LocalPort
-	return saved, nil
 }
 
 // CurrentBinding 读取 PostgreSQL 中当前用户最近活跃的一台本地机器。
@@ -102,40 +51,6 @@ func (s *PostgresAgentStore) CurrentBinding(userEmail string) (AgentBinding, err
 		return AgentBinding{}, err
 	}
 	return binding, nil
-}
-
-// HasActiveBinding 判断 PostgreSQL 中指定账号与设备是否存在有效绑定。
-func (s *PostgresAgentStore) HasActiveBinding(userEmail string, machineID string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	var active bool
-	err := s.db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			FROM local_agents la
-			INNER JOIN users u ON u.id = la.user_id
-			WHERE u.email = $1 AND la.machine_id = $2 AND la.bind_status = 'active'
-		)
-	`, strings.ToLower(strings.TrimSpace(userEmail)), strings.TrimSpace(machineID)).Scan(&active)
-	return active, err
-}
-
-// DisableBindings 清理 PostgreSQL 中指定用户的全部本地程序连接记录。
-func (s *PostgresAgentStore) DisableBindings(userEmail string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	_, err := s.db.ExecContext(
-		ctx,
-		`
-		UPDATE local_agents la
-		SET bind_status = 'disabled', last_seen_at = now()
-		FROM users u
-		WHERE la.user_id = u.id AND u.email = $1 AND la.bind_status = 'active'
-		`,
-		userEmail,
-	)
-	return err
 }
 
 // ActiveBindingCount 统计 PostgreSQL 中当前有效本地程序绑定数量。

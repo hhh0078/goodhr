@@ -117,3 +117,60 @@ func TestCandidateListFailureReachesPositionLog(t *testing.T) {
 		firstRequestID = e.Request.ID
 	}
 }
+
+// syntheticGreetingJobDiagnostic 模拟平台返回的安全诊断，以验证上传不会丢掉故障细节。
+type syntheticGreetingJobDiagnostic struct{}
+
+// Error 返回合成的用户可见故障描述。
+func (syntheticGreetingJobDiagnostic) Error() string { return "合成猎聘选岗失败" }
+
+// GreetingJobDiagnostic 返回脱敏后的两类合成证据。
+func (syntheticGreetingJobDiagnostic) GreetingJobDiagnostic() json.RawMessage {
+	return json.RawMessage(`{"stage":"click_and_verify","recent_scrolls":[{"observed_y_delta":133}],"click":{"same_display_title_after_failure":1}}`)
+}
+
+// TestGreetingJobDiagnosticsReachCloud 验证岗位失败的详细诊断随正式日志上传 API 传到云端。
+func TestGreetingJobDiagnosticsReachCloud(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const taskID, positionID = "greet-diagnostic-task", "greet-diagnostic-position"
+	logger := NewTaskLogger(store, nil)
+	logger.SetTaskPosition(taskID, positionID)
+	logger.Step(taskID, "platform", "greet_candidate", "failed", time.Now(), fmt.Errorf("开聊失败：%w", syntheticGreetingJobDiagnostic{}))
+	var uploaded struct{ Logs []cloud.PositionDiagnosticLog }
+	cloudAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/api/positions/"+positionID+"/logs" {
+			t.Errorf("错误的上传入口：%s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&uploaded); err != nil {
+			t.Error(err)
+		}
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer cloudAPI.Close()
+	runner := &Runner{store: store, cloud: cloud.New(cloudAPI.URL)}
+	if err := runner.UploadPositionLogs(ctx, "fixture-token", positionID); err != nil {
+		t.Fatal(err)
+	}
+	if len(uploaded.Logs) != 1 || !uploaded.Logs[0].IsError {
+		t.Fatalf("故障未上传：%+v", uploaded)
+	}
+	var output struct {
+		Trace struct {
+			Scrolls []struct {
+				Delta int `json:"observed_y_delta"`
+			} `json:"recent_scrolls"`
+			Click struct {
+				Exact int `json:"same_display_title_after_failure"`
+			} `json:"click"`
+		} `json:"greeting_job_diagnostic"`
+	}
+	if err := json.Unmarshal(uploaded.Logs[0].Output, &output); err != nil ||
+		len(output.Trace.Scrolls) != 1 || output.Trace.Scrolls[0].Delta != 133 || output.Trace.Click.Exact != 1 {
+		t.Fatalf("滚动和点击定位诊断丢失：%v %s", err, uploaded.Logs[0].Output)
+	}
+}

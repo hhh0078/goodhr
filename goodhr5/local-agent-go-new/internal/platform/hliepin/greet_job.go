@@ -24,9 +24,10 @@ type greetingJobMatch struct {
 
 // selectGreetingJob 从列表顶部找唯一职位并确认已选，任何选岗故障都停止本次任务。
 func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Config, positionName string) (resultErr error) {
+	trace := &greetingJobDiagnostic{Stage: "open_dropdown", Target: titlePreview(positionName)}
 	defer func() {
 		if resultErr != nil {
-			resultErr = fmt.Errorf("%w：%w", model.ErrGreetingPositionUnresolved, resultErr)
+			resultErr = &greetingJobFailure{cause: fmt.Errorf("%w：%w", model.ErrGreetingPositionUnresolved, resultErr), trace: trace}
 		}
 	}()
 	target := normalizeGreetingJob(positionName)
@@ -58,15 +59,18 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 		return fmt.Errorf("读取猎聘开聊岗位列表失败：%w", err)
 	}
 	scroll := contract.ScrollRequest{WheelAnchor: &list, ProgressTarget: &content, StopWhenProgressVisible: true, WaitMS: 180}
-	listBox, contentBox, err := waitForGreetingJobLayout(ctx, browser, scroll, frame.View.Box)
+	trace.Stage = "wait_for_layout"
+	listBox, contentBox, err := waitForGreetingJobLayout(ctx, browser, scroll, frame.View.Box, trace)
 	if err != nil {
 		return err
 	}
-	match, err := scanGreetingJobs(ctx, browser, cfg, scroll, listBox, contentBox, target, positionName)
+	trace.Stage = "scan"
+	match, err := scanGreetingJobs(ctx, browser, cfg, scroll, listBox, contentBox, target, positionName, trace)
 	if err != nil {
 		return err
 	}
-	if err := returnToGreetingJob(ctx, browser, scroll, listBox, match.y); err != nil {
+	trace.Stage = "return_to_matched_row"
+	if err := returnToGreetingJob(ctx, browser, scroll, listBox, match.y, trace); err != nil {
 		return fmt.Errorf("返回猎聘开聊岗位“%s”失败：%w", positionName, err)
 	}
 	clickSelector, err := common.RequiredSelector(cfg, "candidate.greet_job_click_title")
@@ -79,13 +83,21 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 		variant.Target.ExactText = &exact
 		return variant
 	})
-	_, clickErr := browser.Click(ctx, contract.ElementClickRequest{
-		Selector: clickSelector, WheelAnchor: &list, ViewportMargin: 24,
+	trace.Stage = "click_and_verify"
+	started := time.Now()
+	clicked, clickErr := browser.Click(ctx, contract.ElementClickRequest{
+		Selector: clickSelector, WheelAnchor: &list, ViewportMargin: 24, Diagnostic: true,
 	})
 	selectedName, found, verifyErr := common.ReadOptional(ctx, browser, cfg, "candidate.greet_job_selected_name")
 	if found && greetingJobMatches(selectedName, target) {
 		return nil
 	}
+	trace.Click = &greetingJobClick{
+		ReturnedSelectedLabel: titlePreview(selectedName), ClickReported: clicked.Clicked,
+		ReadReported: found, DurationMS: time.Since(started).Milliseconds(),
+		Error: greetingJobWorkerError(clickErr), ReadError: greetingJobWorkerError(verifyErr),
+	}
+	probeGreetingJobClick(ctx, browser, cfg, match.title, target, trace.Click)
 	if clickErr != nil {
 		return fmt.Errorf("选择猎聘开聊岗位“%s”失败：%w", positionName, clickErr)
 	}
@@ -96,14 +108,15 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 }
 
 // waitForGreetingJobLayout 复核下拉视口和内容连续两次尺寸与位置一致，再用同一轮边界判断首尾。
-func waitForGreetingJobLayout(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, previousFrame contract.ElementBox) (contract.ElementBox, contract.ElementBox, error) {
+func waitForGreetingJobLayout(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, previousFrame contract.ElementBox, trace *greetingJobDiagnostic) (contract.ElementBox, contract.ElementBox, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	previousBounds, err := greetingJobContentBox(ctx, browser, scroll)
 	if err != nil {
 		return contract.ElementBox{}, contract.ElementBox{}, err
 	}
-	for {
+	started := time.Now()
+	for round := 1; ; round++ {
 		timer := time.NewTimer(120 * time.Millisecond)
 		select {
 		case <-ctx.Done():
@@ -119,6 +132,9 @@ func waitForGreetingJobLayout(ctx context.Context, browser model.Browser, scroll
 		if err != nil {
 			return contract.ElementBox{}, contract.ElementBox{}, err
 		}
+		if len(trace.Layout) < 10 {
+			trace.Layout = append(trace.Layout, greetingJobMotion{Phase: "layout", Round: round, Viewport: frame.View.Box, Before: previousBounds, After: &bounds, DurationMS: time.Since(started).Milliseconds()})
+		}
 		if box := frame.View.Box; box == previousFrame && bounds == previousBounds &&
 			box.Width > 0 && box.Height > 0 && bounds.Width > 0 && bounds.Height > 0 {
 			return box, bounds, nil
@@ -128,7 +144,7 @@ func waitForGreetingJobLayout(ctx context.Context, browser model.Browser, scroll
 }
 
 // scanGreetingJobs 从顶部逐屏读取职位，按列表坐标区分同名的不同选项，用内容底边确认扫描完成。
-func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Config, scroll contract.ScrollRequest, frame, bounds contract.ElementBox, target, positionName string) (greetingJobMatch, error) {
+func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Config, scroll contract.ScrollRequest, frame, bounds contract.ElementBox, target, positionName string, trace *greetingJobDiagnostic) (greetingJobMatch, error) {
 	row, err := common.RequiredSelector(cfg, "candidate.greet_job_item")
 	if err != nil {
 		return greetingJobMatch{}, err
@@ -139,7 +155,9 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 	}
 	if frame.Y-bounds.Y > 1 {
 		scroll.Distance, scroll.MaxAttempts = -1200, 16
+		started := time.Now()
 		top, err := browser.Scroll(ctx, scroll)
+		trace.addMotion(greetingJobMotion{Phase: "return_to_top", Viewport: frame, Before: bounds, Distance: scroll.Distance, WheelCount: top.Attempts, AtEdge: top.ProgressTargetVisible, Moved: top.ProgressTargetMoved, DurationMS: time.Since(started).Milliseconds(), Error: greetingJobWorkerError(err)})
 		if err != nil {
 			return greetingJobMatch{}, fmt.Errorf("回到猎聘开聊岗位列表顶部失败：%w", err)
 		}
@@ -189,6 +207,7 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 				return greetingJobMatch{}, fmt.Errorf("“%s”当前匹配到多个岗位，请在岗位前加上数字进行区分", positionName)
 			}
 			match = greetingJobMatch{title: name, y: y}
+			trace.Match = greetingJobEvidence{Index: item.Index, Top: y, Title: titlePreview(name)}
 		}
 		if bounds.Y+bounds.Height <= frame.Y+frame.Height+1 {
 			if match.title == "" {
@@ -196,45 +215,68 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 			}
 			return match, nil
 		}
-		if _, err := browser.Scroll(ctx, scroll); err != nil {
+		started := time.Now()
+		result, err := browser.Scroll(ctx, scroll)
+		motion := greetingJobMotion{Phase: "scan_down", Round: round + 1, Viewport: frame, Before: bounds,
+			Distance: scroll.Distance, WheelCount: result.Attempts, AtEdge: result.ProgressTargetVisible,
+			Moved: result.ProgressTargetMoved, OptionCount: len(items), DurationMS: time.Since(started).Milliseconds()}
+		if err != nil {
+			motion.Error = greetingJobWorkerError(err)
+			trace.addMotion(motion)
 			return greetingJobMatch{}, fmt.Errorf("滚动查找猎聘开聊岗位失败：%w", err)
 		}
 		next, err := greetingJobContentBox(ctx, browser, scroll)
 		if err != nil {
+			motion.Error = greetingJobWorkerError(err)
+			trace.addMotion(motion)
 			return greetingJobMatch{}, err
 		}
 		moved := bounds.Y - next.Y
+		motion.After, motion.Delta = &next, &moved
 		if moved >= frame.Height || moved < -1 {
+			recheckGreetingJobViewport(ctx, browser, *scroll.WheelAnchor, &motion)
+			trace.addMotion(motion)
 			return greetingJobMatch{}, fmt.Errorf("猎聘岗位列表滚动位置发生跳变，请重新打开开聊弹框再试")
 		}
 		if moved <= 1 {
 			stalled++
 			if stalled >= 3 {
+				recheckGreetingJobViewport(ctx, browser, *scroll.WheelAnchor, &motion)
+				trace.addMotion(motion)
 				return greetingJobMatch{}, fmt.Errorf("猎聘岗位列表还没到底，但已连续三次没有滚动，请检查页面遮挡后再试")
 			}
 		} else {
 			stalled = 0
 		}
+		trace.addMotion(motion)
 		bounds = next
 	}
 	return greetingJobMatch{}, fmt.Errorf("猎聘开聊岗位列表滚动查找已达 %d 次，仍未确认到底", greetingJobScanMaxRounds)
 }
 
 // returnToGreetingJob 用真实滚轮把唯一匹配岗位带回视口，再由点击动作按准确标题重新定位。
-func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, frame contract.ElementBox, jobY float64) error {
+func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, frame contract.ElementBox, jobY float64, trace *greetingJobDiagnostic) error {
 	scroll.MaxAttempts = 1
-	for range 12 {
+	for round := 1; round <= 12; round++ {
 		bounds, err := greetingJobContentBox(ctx, browser, scroll)
 		if err != nil {
 			return err
 		}
 		offset := frame.Y - bounds.Y
 		desired := math.Min(math.Max(0, jobY-frame.Height/2), math.Max(0, bounds.Height-frame.Height))
+		motion := greetingJobMotion{Phase: "return_to_match", Round: round, Viewport: frame, Before: bounds}
 		if math.Abs(desired-offset) <= max(1, frame.Height/4) {
+			motion.Phase = "match_scroll_position_reached"
+			trace.addMotion(motion)
 			return nil
 		}
 		scroll.Distance = int(math.Round(desired - offset))
-		if _, err := browser.Scroll(ctx, scroll); err != nil {
+		started := time.Now()
+		result, err := browser.Scroll(ctx, scroll)
+		motion.Distance, motion.WheelCount, motion.AtEdge, motion.Moved = scroll.Distance, result.Attempts, result.ProgressTargetVisible, result.ProgressTargetMoved
+		motion.DurationMS, motion.Error = time.Since(started).Milliseconds(), greetingJobWorkerError(err)
+		trace.addMotion(motion)
+		if err != nil {
 			return err
 		}
 	}

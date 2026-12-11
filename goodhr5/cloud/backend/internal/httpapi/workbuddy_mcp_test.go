@@ -46,40 +46,32 @@ func TestWorkBuddyDownloads(t *testing.T) {
 	}
 }
 
-// TestWorkBuddyCheckSetup 验证未安装、历史绑定离线、在线三种场景的真实 MCP 返回结构和引导。
+// TestWorkBuddyCheckSetup 验证本地程序离线和在线的两种场景的真实 MCP 返回结构和引导。
 func TestWorkBuddyCheckSetup(t *testing.T) {
 	t.Setenv("GOODHR_PUBLIC_BASE_URL", "https://goodhr.example.test")
 	const email = "first-use@example.test"
 	for _, test := range []struct {
-		name          string
-		bound, online bool
+		name   string
+		online bool
 	}{
-		{name: "新用户尚未绑定"},
-		{name: "历史绑定不等于当前已安装", bound: true},
-		{name: "在线但尚未绑定不能就绪", online: true},
-		{name: "已绑定且命令通道在线", bound: true, online: true},
+		{name: "本机尚未连接"},
+		{name: "命令通道在线", online: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			agents := NewMemoryAgentStore()
-			if test.bound {
-				if _, err := agents.SaveBinding(AgentBinding{UserEmail: email, MachineID: "test-machine", AgentVersion: "6.3.4.11"}); err != nil {
-					t.Fatal(err)
-				}
-			}
 			hub := NewAgentWSHub(nil)
 			if test.online {
 				hub.clients[email] = NewAgentWSClient(email, nil, hub)
 			}
-			service := &WorkBuddyMCPService{agents: agents, agentWS: hub, systemConfigs: NewMemorySystemConfigStore()}
+			service := &WorkBuddyMCPService{agentWS: hub, systemConfigs: NewMemorySystemConfigStore()}
 			result := callWorkBuddyToolForTest(t, service, email, "check_setup")
 			local := result["local_program"].(map[string]any)
-			if local["bound"] != test.bound || local["online"] != test.online || local["ready"] != (test.bound && test.online) {
+			if local["bound"] != test.online || local["online"] != test.online || local["ready"] != test.online {
 				t.Fatalf("local_program = %#v", local)
 			}
 			if result["console_url"] != "https://goodhr.example.test/admin/positions" || len(result["setup_steps"].([]any)) == 0 {
 				t.Fatalf("missing first-use guidance = %#v", result)
 			}
-			if !test.bound || !test.online {
+			if !test.online {
 				if result["download_page"] != "https://goodhr.example.test/download" || result["downloads"].(map[string]any)["macos"] == "" {
 					t.Fatalf("missing usable installation entry = %#v", result)
 				}
@@ -87,9 +79,7 @@ func TestWorkBuddyCheckSetup(t *testing.T) {
 					t.Fatalf("missing account guidance = %#v", result)
 				}
 			}
-			if test.bound && !test.online && !strings.Contains(result["next_step"].(string), "已卸载") {
-				t.Fatalf("historical binding wrongly treated as installed = %#v", result)
-			}
+
 		})
 	}
 }

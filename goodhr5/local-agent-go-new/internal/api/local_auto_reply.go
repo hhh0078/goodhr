@@ -294,7 +294,7 @@ func (s *Server) currentAutoReplyPlatformID(ctx context.Context) (string, error)
 // currentMachineID 返回本机稳定设备编号。
 func (s *Server) currentMachineID() (string, error) {
 	if s.deviceID == nil {
-		return "", fmt.Errorf("设备绑定能力还没准备好，请重启本地程序后再试")
+		return "", fmt.Errorf("本机连接编号暂时不可用，请重启本地程序后再试")
 	}
 	machineID, err := s.deviceID()
 	if err != nil {

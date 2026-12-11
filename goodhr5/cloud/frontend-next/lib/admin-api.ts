@@ -217,21 +217,10 @@ export function captureLocalAgentPortFromURL(search?: string) {
   return port;
 }
 
-/** bindDetectedLocalAgent 完成设备绑定；timeoutMS限制等待，sessionToken可固定本次身份以防标签页串号。 */
-export async function bindDetectedLocalAgent(baseURL: string, timeoutMS = 45000, sessionToken?: string) {
-  const token = sessionToken ?? getToken();
-  if (!token) throw new Error("登录状态已经失效，请重新登录");
-  return localRequest(baseURL, "/api/v1/session/bind", {
-    method: "POST",
-    body: { token },
-    timeoutMS,
-  });
-}
-
 /** syncCloudSessionToLocalAgent 同步云端凭证；timeoutMS限制等待，sessionToken可固定本次身份。 */
 export async function syncCloudSessionToLocalAgent(baseURL: string, timeoutMS = 45000, sessionToken?: string) {
   const token = sessionToken ?? getToken();
-  if (!token) return;
+  if (!token) throw new Error("登录状态已经失效，请重新登录");
   return localRequest(baseURL, "/api/v1/cloud/session", {
     method: "POST",
     body: { token },
@@ -239,10 +228,10 @@ export async function syncCloudSessionToLocalAgent(baseURL: string, timeoutMS = 
   });
 }
 
-/** ensureLocalAgentReady 在用户执行浏览器动作前重新绑定当前账号，并串行等待本次进程的浏览器检查，避免同端口重启后沿用旧连接状态。 */
+/** ensureLocalAgentReady 在用户执行浏览器动作前重新验证当前账号，并串行等待本次进程的浏览器检查，避免同端口重启后沿用旧连接状态。 */
 export async function ensureLocalAgentReady(baseURL: string) {
   const token = getToken();
-  await bindDetectedLocalAgent(baseURL);
+  await syncCloudSessionToLocalAgent(baseURL, 45000, token);
   const deadline = Date.now() + 30 * 60 * 1000;
   while (Date.now() < deadline) {
     if (!token || getToken() !== token) throw new Error("登录账号已变化，请重新操作");

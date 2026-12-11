@@ -90,7 +90,7 @@ func TestCandidatePurgeHTTP(t *testing.T) {
 	}
 }
 
-// TestCandidateDeletionAgentFeed 经过真实路由检查设备绑定、单页上限、游标翻页与跨租户隔离。
+// TestCandidateDeletionAgentFeed 经过真实路由检查连接编号、单页上限、游标翻页与跨租户隔离。
 func TestCandidateDeletionAgentFeed(t *testing.T) {
 	server := mustNewServer(t)
 	routes := server.Routes()
@@ -103,7 +103,7 @@ func TestCandidateDeletionAgentFeed(t *testing.T) {
 	for i := int64(1); i <= 101; i++ {
 		store.deletions = append(store.deletions, memoryCandidateDeletion{tenant: tenant.ID, event: candidateDeletionEvent{Sequence: i, CandidateID: "item-" + strconv.FormatInt(i, 10), SourceHashes: []string{"source-hash"}}, recipients: map[string][]string{email: {"own-key"}}})
 	}
-	machine := stableAgentMachineIDPrefix + "purge-device"
+	machine := ""
 	get := func(token, query string, status int) map[string]any {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, "/api/auto-reply/agent/candidate-deletions"+query, nil)
@@ -119,11 +119,7 @@ func TestCandidateDeletionAgentFeed(t *testing.T) {
 		return out
 	}
 	get(token, "", 403)
-	for _, who := range []string{email, foreignEmail} {
-		if _, err := server.autoReply.agents.SaveBinding(AgentBinding{UserEmail: who, MachineID: machine}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	machine = stableAgentMachineIDPrefix + "purge-device"
 	get(token, "?after=-1", 400)
 	page := get(token, "", 200)
 	if len(page["events"].([]any)) != 100 || page["has_more"] != true || page["next_cursor"] != float64(100) {

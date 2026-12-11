@@ -89,9 +89,6 @@ func New(cfg config.Config, runLog *diagnostics.Writer, previousRuns ...*diagnos
 	if deviceErr != nil {
 		log.Printf("稳定设备编号暂时不可用：%v", deviceErr)
 	}
-	agentBind := cloud.AgentBindRequest{
-		MachineID: machineID, AgentVersion: version.Value, LocalPort: cfg.Port,
-	}
 	aiClient := ai.New()
 	profiles := profile.New(cfg.ProfilesDir)
 	powerGuard := &power.Guard{}
@@ -113,7 +110,7 @@ func New(cfg config.Config, runLog *diagnostics.Writer, previousRuns ...*diagnos
 		Storage: store, Profiles: profiles, AI: aiClient, OCR: ocrClient,
 		Power:       powerGuard,
 		Directories: []string{cfg.DataDir, cfg.ProfilesDir, cfg.ExtensionsDir, cfg.DownloadsDir, cfg.ScreenshotsDir, cfg.LogsDir},
-		Logger:      logger, AgentBind: agentBind,
+		Logger:      logger, MachineID: machineID,
 	}
 	greetingFlow := &greeting.Flow{
 		Browser: browserClient, AI: aiClient, OCR: ocrClient, Store: store,
