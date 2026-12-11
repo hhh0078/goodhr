@@ -798,7 +798,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
   return (
     <AdminContext.Provider value={contextValue}>
       <AdminOverlayProvider>
-        <Layout data-admin-root data-clarity-mask="true" className="goodhr-admin-layout">
+        <Layout data-admin-root data-clarity-mask="true" data-short-id={Boolean(user?.short_id)} className="goodhr-admin-layout">
           <AdminOverlayActivity open={mobileOpen} />
           <aside className="goodhr-admin-sidebar">{drawer}</aside>
           <Drawer
@@ -812,36 +812,38 @@ export default function AdminApp({ children }: { children: ReactNode }) {
             {drawer}
           </Drawer>
           <header className="goodhr-admin-toolbar">
-            <Flex gap={10} align="center" style={{ minWidth: 0 }}>
-              <Button
-                className="goodhr-mobile-menu"
-                type="text"
-                icon={<MenuRoundedIcon aria-hidden="true" />}
-                aria-label="打开菜单"
-                data-onboarding="mobile-menu"
-                onClick={() => setMobileOpen(true)}
-              />
-              <div className="goodhr-toolbar-identity">
-                <Typography.Text
-                  strong
-                  ellipsis={{ tooltip: user?.short_id || user?.display_name || user?.email }}
-                  copyable={user?.short_id ? {
-                    text: user.short_id,
-                    tooltips: ["复制账号 ID", "账号 ID 已复制"],
-                  } : false}
-                >
-                  {user?.short_id || user?.display_name || user?.email || "GoodHR 控制台"}
-                </Typography.Text>
-                <Typography.Text
-                  type="secondary"
-                  ellipsis
-                  style={{ display: "block", fontSize: 12 }}
-                >
-                  {user?.role_label ||
-                    (user?.role === "super_admin" ? "超级管理员" : "用户")}
-                </Typography.Text>
-              </div>
-              <Button type="text" onClick={() => publishOnboardingEvent({ type: "guide-requested" })}>新手引导</Button>
+            <Flex className="goodhr-toolbar-row" gap={10} align="center" style={{ minWidth: 0 }}>
+              <Flex className="goodhr-toolbar-account" gap={10} align="center">
+                <Button
+                  className="goodhr-mobile-menu"
+                  type="text"
+                  icon={<MenuRoundedIcon aria-hidden="true" />}
+                  aria-label="打开菜单"
+                  data-onboarding="mobile-menu"
+                  onClick={() => setMobileOpen(true)}
+                />
+                <div className="goodhr-toolbar-identity">
+                  <Typography.Text
+                    strong
+                    ellipsis={!user?.short_id}
+                    copyable={user?.short_id ? {
+                      text: user.short_id,
+                      tooltips: ["复制账号 ID", "账号 ID 已复制"],
+                    } : false}
+                  >
+                    {user?.short_id || user?.display_name || user?.email || "GoodHR 控制台"}
+                  </Typography.Text>
+                  <Typography.Text
+                    type="secondary"
+                    ellipsis
+                    style={{ display: "block", fontSize: 12 }}
+                  >
+                    {user?.role_label ||
+                      (user?.role === "super_admin" ? "超级管理员" : "用户")}
+                  </Typography.Text>
+                </div>
+                <Button type="text" onClick={() => publishOnboardingEvent({ type: "guide-requested" })}>新手引导</Button>
+              </Flex>
               <BrowserOpenControl
                 agentBase={agentBase}
                 notify={notify}

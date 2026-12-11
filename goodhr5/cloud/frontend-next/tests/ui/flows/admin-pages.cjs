@@ -504,10 +504,13 @@ async function runAdminPageChecks(baseURL = "http://127.0.0.1:5190") {
     await open("/admin/team");
     const idBounds = await identity.getByText(shortID, { exact: true }).boundingBox();
     const copyBounds = await copyID.boundingBox();
+    const toolbarBounds = await page.getByRole("banner").boundingBox();
+    const titleBounds = await page.getByRole("heading", { name: "团队管理", exact: true }).boundingBox();
     verify(
-      idBounds && copyBounds && idBounds.x >= 0 && idBounds.x + idBounds.width <= 390 &&
-        copyBounds.x + copyBounds.width <= 390,
-      "手机顶部短 ID 和复制按钮均在屏幕内",
+      idBounds && copyBounds && toolbarBounds && titleBounds &&
+        idBounds.height <= 32 && idBounds.x >= 0 && copyBounds.x + copyBounds.width <= 390 &&
+        titleBounds.y >= toolbarBounds.y + toolbarBounds.height,
+      "手机顶部完整横排显示短 ID，且没有挡住团队页面",
     );
     await page.screenshot({ path: path.join(output, "team-short-id-mobile.png") });
     showShortID = false;

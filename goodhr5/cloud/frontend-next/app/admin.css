@@ -34,6 +34,12 @@
 .goodhr-toolbar-identity .ant-typography {
   max-width: 100%;
 }
+.goodhr-toolbar-account {
+  flex: 1;
+}
+[data-short-id="true"] .goodhr-toolbar-identity > .ant-typography:first-child {
+  white-space: nowrap;
+}
 .goodhr-admin-main {
   margin-left: calc(var(--goodhr-sidebar-width) + 16px);
   padding-top: 72px;
@@ -233,6 +239,16 @@ a.goodhr-admin-banner-text:hover {
   }
 }
 @media (max-width: 599px) {
+  [data-short-id="true"] .goodhr-toolbar-row {
+    flex-wrap: wrap;
+    row-gap: 4px !important;
+  }
+  [data-short-id="true"] .goodhr-toolbar-account {
+    flex: 0 0 100%;
+  }
+  [data-short-id="true"] .goodhr-admin-main {
+    padding-top: 104px;
+  }
   .goodhr-desktop-sm {
     display: none !important;
   }
