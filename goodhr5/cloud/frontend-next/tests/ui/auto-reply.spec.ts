@@ -719,22 +719,22 @@ test("主动退出先撤销本机内存凭证再返回登录页", async ({ page 
   expect(unbound).toBe(true);
 });
 
-test("本地程序重启时，重新绑定和运行组件检查通过前不能启动", async ({ page }) => {
+test("本地程序重启时，会话同步和运行组件检查通过前不能启动", async ({ page }) => {
   const { state } = await fixture(page);
   await page.goto("/admin/positions");
   const workspace = await openReplyWorkspace(page);
   await expect(workspace.getByRole("button", {name:"开始自动回复",exact:true})).toBeEnabled();
-  let bound = false;
+  let synced = false;
   let checks = 0;
-  await page.route(/\/api\/v1\/(?:session\/bind|runtime\/status)$/, async (route) => {
+  await page.route(/\/api\/v1\/(?:cloud\/session|runtime\/status)$/, async (route) => {
     const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    if (route.request().url().endsWith("/session/bind")) {
+    if (route.request().url().endsWith("/cloud/session")) {
       expect(route.request().postDataJSON().token).toBe("auto-reply-synthetic-token");
-      bound = true;
+      synced = true;
       return route.fulfill({ headers, json: { ok: true, data: {} } });
     }
-    if (bound) checks++;
+    if (synced) checks++;
     return route.fulfill({ headers, json: { ok: true, data: { camoufox_ready: false, worker_ready: false, camoufox_installed: false, camoufox_version: "", install_progress: { running: true, stage: "queued" }, native_input_safety: { ready: true } } } });
   });
   await workspace.getByRole("button", { name: "开始自动回复", exact: true }).click();
@@ -742,7 +742,7 @@ test("本地程序重启时，重新绑定和运行组件检查通过前不能�
   await expect(account).toBeVisible();
   await account.getByRole("textbox", { name: "当前招聘账号", exact: true }).fill("合成招聘账号");
   await account.getByRole("button", { name: "清空日志并开始", exact: true }).click();
-  await expect.poll(() => bound).toBe(true);
+  await expect.poll(() => synced).toBe(true);
   await expect.poll(() => checks).toBeGreaterThan(0);
   expect(state.starts).toBe(0);
 });

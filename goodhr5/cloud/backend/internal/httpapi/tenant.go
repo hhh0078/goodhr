@@ -23,8 +23,9 @@ func NewTenantService(auth *AuthService, store TenantStore, mailer Mailer) *Tena
 }
 
 type inviteRequest struct {
-	Email string `json:"email"`
-	Role  string `json:"role"`
+	Email   string `json:"email"`
+	ShortID string `json:"short_id"`
+	Role    string `json:"role"`
 }
 
 type updateRoleRequest struct {
@@ -64,7 +65,7 @@ func (s *TenantService) Members(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// Invite 邀请邮箱加入租户，仅管理员可操作。
+// Invite 通过邮箱或短 ID 邀请成员加入团队，仅管理员可操作。
 func (s *TenantService) Invite(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -89,10 +90,30 @@ func (s *TenantService) Invite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	email, valid := normalizeEmail(req.Email)
-	if !valid {
-		writeError(w, http.StatusBadRequest, "email is required")
-		return
+	var email string
+	byID := strings.TrimSpace(req.ShortID) != ""
+	if byID {
+		id, valid := normalizeUserShortID(req.ShortID)
+		if !valid || strings.TrimSpace(req.Email) != "" {
+			writeError(w, http.StatusBadRequest, "请填写一个有效的账号 ID，例如 GH-7M2K9P4D")
+			return
+		}
+		email, err = s.store.EmailByShortID(id)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "没找到这个账号 ID，请核对对方顶部显示的 ID")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "账号暂时没查出来，请稍后再试")
+			return
+		}
+	} else {
+		var valid bool
+		email, valid = normalizeEmail(req.Email)
+		if !valid || isWechatAccount(email) {
+			writeError(w, http.StatusBadRequest, "请填写有效的邮箱或账号 ID")
+			return
+		}
 	}
 	if strings.EqualFold(email, session.Email) {
 		writeError(w, http.StatusBadRequest, "自己已经在团队里啦，这封邀请我就先不寄了")
@@ -105,6 +126,10 @@ func (s *TenantService) Invite(w http.ResponseWriter, r *http.Request) {
 	invitation, resent, err := s.store.InviteMember(tenant.ID, email, req.Role, session.Email)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if byID {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "invitation": invitation, "resent": resent})
 		return
 	}
 	if err := sendTeamInvitationNotice(s.mailer, invitation.InviteeEmail, TeamInvitationNotice{
@@ -191,6 +216,10 @@ func (s *TenantService) InvitationAction(w http.ResponseWriter, r *http.Request)
 		}
 		if !found {
 			writeError(w, http.StatusNotFound, "这条邀请已经处理过了")
+			return
+		}
+		if isWechatAccount(member.Email) {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 			return
 		}
 		invitation, _, err := s.store.InviteMember(tenant.ID, member.Email, member.Role, session.Email)

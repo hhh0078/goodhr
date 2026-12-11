@@ -144,7 +144,7 @@ function routePreview(state, url, method, body) {
   if (path === "/api/platforms/config/") return { platforms: ["boss", "liepin", "zhaopin", "51job"].map((id) => ({ id, platform_id: id, is_open: true, open: true, enabled: true })) };
   if (path === "/api/v1/runtime/status") return { version: "6.2.10.1", node_installed: true, camoufox_installed: true, system_runtime: { ready: true, required: false } };
   if (path === "/api/v1/app-update/status") return { stage: "idle", current_version: "6.2.10.1" };
-  if (["/api/v1/session/bind", "/api/v1/bind", "/api/v1/auth/bind", "/api/v1/config", "/api/v1/cloud/config", "/api/v1/auth/cloud-session"].includes(path)) return { bound: true, email: loginEmail };
+  if (["/api/v1/cloud/session", "/api/v1/session/bind", "/api/v1/bind", "/api/v1/auth/bind", "/api/v1/config", "/api/v1/cloud/config", "/api/v1/auth/cloud-session"].includes(path)) return { email: loginEmail };
   if (path === "/api/positions") {
     const purpose = query.get("purpose");
     const scope = purpose === "recommendation" ? "true" : query.get("is_open") || "true";

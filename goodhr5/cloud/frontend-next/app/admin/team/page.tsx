@@ -16,6 +16,7 @@ import ChoiceCards from "@/components/admin/ChoiceCards";
 type TeamMember = {
   invitation_id?: string;
   email: string;
+  short_id?: string;
   role: "admin" | "user";
   status: "active" | "pending";
   invited_by?: string;
@@ -31,7 +32,7 @@ export default function TeamPage() {
   const [todayGreetedCount, setTodayGreetedCount] = useState(0);
   const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [email, setEmail] = useState("");
+  const [inviteAccount, setInviteAccount] = useState("");
   const [role, setRole] = useState("user");
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteLoading, setInviteLoading] = useState(false);
@@ -60,17 +61,21 @@ export default function TeamPage() {
   }, []);
   /** invite 创建或重新发送团队邀请。 */
   async function invite() {
-    if (!email.trim()) return notify("请填写成员邮箱", "warning");
+    const account = inviteAccount.trim();
+    if (!account || inviteLoading) return;
+    const byID = !account.includes("@");
     setInviteLoading(true);
     try {
       const data = await cloudRequest("/api/tenants/invite", {
         method: "POST",
-        body: { email: email.trim(), role },
+        body: byID ? { short_id: account, role } : { email: account, role },
       });
-      setEmail("");
+      setInviteAccount("");
       setInviteOpen(false);
       notify(
-        data.resent
+        byID
+          ? "站内邀请已送达，等对方登录后确认。"
+          : data.resent
           ? "邀请重新发出去了，这次我再认真敲一次门。"
           : "邀请已经发出，等对方本人点头就能加入。",
         "success",
@@ -131,7 +136,7 @@ export default function TeamPage() {
     if (!editingMember?.invitation_id || editLoading) return;
     const accepted = await confirm(
       "取消这次邀请",
-      `要取消发给 ${editingMember.email} 的邀请吗？以后想起来还能重新邀请，我不会把门焊死。`,
+      `要取消发给 ${editingMember.short_id || editingMember.email} 的邀请吗？以后想起来还能重新邀请，我不会把门焊死。`,
     );
     if (!accepted) return;
     setEditLoading(true);
@@ -154,7 +159,7 @@ export default function TeamPage() {
     if (!editingMember || editLoading) return;
     const accepted = await confirm(
       "我小声确认一下",
-      `真的要把 ${editingMember.email} 移出团队吗？账号不会删除，团队里已经产生的简历也会留下。`,
+      `真的要把 ${editingMember.short_id || editingMember.email} 移出团队吗？账号不会删除，团队里已经产生的简历也会留下。`,
     );
     if (!accepted) return;
     setEditLoading(true);
@@ -260,7 +265,7 @@ export default function TeamPage() {
               render: (_, member) => (
                 <Flex vertical gap={4}>
                   <Typography.Text strong>
-                    {member.email || "邮箱暂时没读出来"}
+                    {member.short_id || member.email || "账号暂时没读出来"}
                   </Typography.Text>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     {member.status === "pending" ? "邀请时间" : "加入时间"}：
@@ -322,7 +327,7 @@ export default function TeamPage() {
         confirmText="发送邀请"
         loading={inviteLoading}
         loadingText="发送中"
-        confirmDisabled={!email.trim()}
+        confirmDisabled={!inviteAccount.trim()}
         onClose={() => setInviteOpen(false)}
         onConfirm={() => void invite()}
       >
@@ -331,14 +336,16 @@ export default function TeamPage() {
             htmlFor="goodhr-team-field-1"
             layout="vertical"
             style={{ marginBottom: 0, minWidth: 0 }}
-            label={"成员邮箱"}
+            label="成员邮箱或账号 ID"
+            extra="账号 ID 可以从对方的页面顶部复制。"
           >
             <Input
               id="goodhr-team-field-1"
               style={{ width: "100%" }}
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              value={inviteAccount}
+              onChange={(event) => setInviteAccount(event.target.value)}
             />
           </Form.Item>
           <ChoiceCards
@@ -367,7 +374,7 @@ export default function TeamPage() {
             ? "编辑待确认邀请"
             : "编辑团队成员"
         }
-        description={editingMember?.email || ""}
+        description={editingMember?.short_id || editingMember?.email || ""}
         confirmText="保存身份"
         loading={editLoading}
         loadingText="处理中"
@@ -383,13 +390,15 @@ export default function TeamPage() {
               >
                 取消邀请
               </Button>
-              <Button
-                disabled={editLoading}
-                icon={<MailOutlined aria-hidden="true" />}
-                onClick={() => void resendInvitation()}
-              >
-                重发邮件
-              </Button>
+              {!editingMember.short_id && (
+                <Button
+                  disabled={editLoading}
+                  icon={<MailOutlined aria-hidden="true" />}
+                  onClick={() => void resendInvitation()}
+                >
+                  重发邮件
+                </Button>
+              )}
             </Flex>
           ) : editingMember && !editingMember.is_owner ? (
             <Button

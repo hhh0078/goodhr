@@ -256,39 +256,42 @@ async function dismissNotices(page: Page, text = "") {
   }
 }
 
-test("本地绑定被拒绝时显示原因，手动重试不会产生未处理错误", async ({
+test("本地会话同步失败时显示原因，手动重试不会产生未处理错误", async ({
   page,
 }) => {
   await mockSession(page,{tutorialState:"completed"});
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  let bindCalls = 0;
-  await page.route("**/api/v1/session/bind", async (route) => {
-    bindCalls += 1;
+  let sessionCalls = 0;
+  const sessionError = "模拟会话同步超时，请重新连接";
+  await page.route("**/api/v1/cloud/session", async (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST,OPTIONS",
+      "access-control-allow-headers": "*",
+    };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    sessionCalls += 1;
     await route.fulfill({
-      status: 409,
-      contentType: "application/json",
-      body: JSON.stringify({
-        ok: false,
-        code: "AGENT_ALREADY_BOUND",
-        message: "模拟本地绑定冲突，请检查当前账号",
-      }),
+      status: 503,
+      headers,
+      json: { ok: false, message: sessionError },
     });
   });
   await page.goto("/admin/accounts");
   await expect(
-    page.getByText("模拟本地绑定冲突，请检查当前账号", { exact: true }).first(),
+    page.getByText(sessionError, { exact: true }).first(),
   ).toBeVisible();
   // 错误通知位于连接按钮上方，先按真实用户操作关闭通知，再点击重新连接。
-  await dismissNotices(page,"模拟本地绑定冲突，请检查当前账号");
-  const previousCalls = bindCalls;
+  await dismissNotices(page, sessionError);
+  const previousCalls = sessionCalls;
   await page
     .locator(".goodhr-admin-toolbar")
     .getByTestId("local-agent-status")
     .click();
-  await expect.poll(() => bindCalls).toBeGreaterThan(previousCalls);
+  await expect.poll(() => sessionCalls).toBeGreaterThan(previousCalls);
   await expect(
-    page.getByText("模拟本地绑定冲突，请检查当前账号", { exact: true }).first(),
+    page.getByText(sessionError, { exact: true }).first(),
   ).toBeVisible();
   expect(errors).toEqual([]);
 });

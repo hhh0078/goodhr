@@ -21,6 +21,8 @@ function buildMockResponse(url, method, candidate) {
   if (route === "/api/runtime/config" || route === "/api/system/app-config")
     return { config: {} };
   if (route === "/api/ai-wallet") return { wallet: { balance: "100.00" } };
+  if (route === "/api/user-flow" || route === "/api/user-flow/state")
+    return { flow: { version: 2, state: "completed", stage: "completed", steps: {} } };
   if (route === "/api/tenants/invitations/pending") return { invitations: [] };
   if (route === "/api/config/notification-profile")
     return { profile: { completed: true } };
@@ -197,6 +199,8 @@ async function runAdminPageChecks(baseURL = "http://127.0.0.1:5190") {
     ],
   };
   let failNextAdjustment = false;
+  let showShortID = false;
+  const shortID = "GH-7M2K9P4D";
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   let page;
 
@@ -246,11 +250,22 @@ async function runAdminPageChecks(baseURL = "http://127.0.0.1:5190") {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        json: buildMockResponse(url, method, candidate),
+        json: showShortID && url.pathname === "/api/auth/me"
+          ? {
+              user: {
+                email: "wx-ui-test@wechat.goodhr.invalid",
+                display_name: "微信用户",
+                login_identity: "wechat",
+                role: "user",
+                short_id: shortID,
+              },
+            }
+          : buildMockResponse(url, method, candidate),
         headers,
       });
     });
     page = await context.newPage();
+    page.setDefaultTimeout(12000);
     page.on("pageerror", (error) => errors.push(error.message));
 
     /** open 等待后台初始化完成后再开始操作，避免将加载动画当成页面状态。 */
@@ -401,20 +416,32 @@ async function runAdminPageChecks(baseURL = "http://127.0.0.1:5190") {
       await dialog
         .getByRole("button", { name: "发送邀请", exact: true })
         .isDisabled(),
-      "团队邀请邮箱为空时不能提交",
+      "邀请账号为空时不能提交",
     );
     await dialog
-      .getByLabel("成员邮箱", { exact: true })
+      .getByLabel("成员邮箱或账号 ID", { exact: true })
       .fill("coworker@example.invalid");
     await close(dialog);
     await page.getByRole("button", { name: "邀请成员", exact: true }).click();
     dialog = page.getByRole("dialog");
     verify(
-      (await dialog.getByLabel("成员邮箱", { exact: true }).inputValue()) ===
+      (await dialog.getByLabel("成员邮箱或账号 ID", { exact: true }).inputValue()) ===
         "coworker@example.invalid",
       "取消团队邀请后保留草稿",
     );
-    await close(dialog);
+    await dialog.getByRole("button", { name: "发送邀请", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "邀请成员", exact: true }).click();
+    await dialog.getByLabel("成员邮箱或账号 ID", { exact: true }).fill(shortID);
+    await dialog.getByRole("button", { name: "发送邀请", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const invitations = writes.filter((write) => write.path === "/api/tenants/invite");
+    verify(
+      invitations.length === 2 &&
+        invitations[0].body.email === "coworker@example.invalid" &&
+        invitations[1].body.short_id === shortID,
+      "团队邀请分别按邮箱和短 ID 提交",
+    );
     await page.getByRole("button", { name: "编辑", exact: true }).click();
     dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "保存身份", exact: true }).click();
@@ -438,8 +465,10 @@ async function runAdminPageChecks(baseURL = "http://127.0.0.1:5190") {
 
     await open("/admin/logs");
     await page.getByRole("row").filter({ hasText: "测试岗位" }).click();
+    const logDetails = page.getByText(/日志内容：\s*测试详情/).first();
+    await logDetails.waitFor();
     verify(
-      (await page.getByText("测试详情", { exact: true }).count()) >= 1,
+      await logDetails.isVisible(),
       "日志表格展开后显示完整错误",
     );
     await page.getByText("查看原始日志", { exact: true }).click();
@@ -460,7 +489,28 @@ async function runAdminPageChecks(baseURL = "http://127.0.0.1:5190") {
       "/admin/agent-download",
     ])
       await open(route);
+    showShortID = true;
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: previewOrigin });
+    await open("/admin/team");
+    const identity = page.locator(".goodhr-toolbar-identity");
+    const copyID = identity.getByRole("button", { name: "复制账号 ID" });
+    verify(await identity.getByText(shortID, { exact: true }).isVisible(), "桌面顶部显示短 ID");
+    await copyID.click();
+    verify(
+      (await page.evaluate(() => navigator.clipboard.readText())) === shortID,
+      "复制按钮写入完整短 ID",
+    );
     await page.setViewportSize({ width: 390, height: 844 });
+    await open("/admin/team");
+    const idBounds = await identity.getByText(shortID, { exact: true }).boundingBox();
+    const copyBounds = await copyID.boundingBox();
+    verify(
+      idBounds && copyBounds && idBounds.x >= 0 && idBounds.x + idBounds.width <= 390 &&
+        copyBounds.x + copyBounds.width <= 390,
+      "手机顶部短 ID 和复制按钮均在屏幕内",
+    );
+    await page.screenshot({ path: path.join(output, "team-short-id-mobile.png") });
+    showShortID = false;
     await open("/admin/users");
     await page
       .getByRole("button", { name: "天数", exact: true })

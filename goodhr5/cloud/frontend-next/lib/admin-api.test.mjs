@@ -85,16 +85,16 @@ test("未配置固定端口时保留原默认、preferred和端口缓存顺序",
   });
 });
 
-test("授权页固定A会话同步时，其他标签的B令牌不会混入本地绑定请求", async () => {
+test("授权页只同步固定的 A 会话，其他标签的 B 令牌保持不变", async () => {
   await withFakeAgent("43139", { storage: { goodhr5_access_token: "synthetic-account-b-token" } }, async (api, _calls, values) => {
     const payloads = [];
-    globalThis.fetch = async (_url, options) => {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(new URL(url).pathname, "/api/v1/cloud/session");
       payloads.push(JSON.parse(options.body));
       return { ok: true, status: 200, text: async () => '{"ok":true,"data":{}}' };
     };
-    await api.bindDetectedLocalAgent("http://127.0.0.1:43139", 8000, "synthetic-account-a-token");
     await api.syncCloudSessionToLocalAgent("http://127.0.0.1:43139", 8000, "synthetic-account-a-token");
-    assert.deepEqual(payloads, [{ token: "synthetic-account-a-token" }, { token: "synthetic-account-a-token" }]);
+    assert.deepEqual(payloads, [{ token: "synthetic-account-a-token" }]);
     assert.equal(values.get("goodhr5_access_token"), "synthetic-account-b-token");
   });
 });
@@ -145,7 +145,7 @@ test("当前账号返回401仍清理自身Token并保留原来的返回地址", 
   });
 });
 
-test("同端口重启后每次打开先绑定，检查真正完成后才请求打开", async () => {
+test("同端口重启后每次打开先同步会话，检查完成后才请求打开", async () => {
   await withFakeAgent("43139", { storage: { goodhr5_access_token: "synthetic-rebind" } }, async (api) => {
     const paths = [];
     let waiting = true;
@@ -163,11 +163,11 @@ test("同端口重启后每次打开先绑定，检查真正完成后才请求�
     await api.openLocalPage(base, { url: "https://example.invalid" });
     waiting = true; // 模拟同一端口、同一版本的进程重新启动。
     await api.openLocalPage(base, { url: "https://example.invalid" });
-    assert.deepEqual(paths, Array(2).fill(["/api/v1/session/bind", "/api/v1/runtime/status", "/api/v1/runtime/status", "/api/v1/page/open"]).flat());
+    assert.deepEqual(paths, Array(2).fill(["/api/v1/cloud/session", "/api/v1/runtime/status", "/api/v1/runtime/status", "/api/v1/page/open"]).flat());
   });
 });
 
-test("绑定失败或启动检查未完成时禁止继续打开，在线旧Worker不能覆盖安装门闩", async () => {
+test("会话同步失败或启动检查未完成时禁止继续打开，在线旧Worker不能覆盖安装门闩", async () => {
   for (const mode of ["unauthorized", "failed", "not-ready"]) {
     await withFakeAgent("43139", { storage: { goodhr5_access_token: "synthetic-rebind" } }, async (api) => {
       const paths = [];
@@ -194,7 +194,7 @@ test("组件等待期间退出或切换账号不会继续打开浏览器", async
         return { ok: true, text: async () => JSON.stringify({ ok: true, data: { camoufox_ready: false, camoufox_installed: true } }) };
       };
       await assert.rejects(api.openLocalPage("http://127.0.0.1:43139", {}), /登录账号已变化/);
-      assert.deepEqual(paths, ["/api/v1/session/bind", "/api/v1/runtime/status"]);
+      assert.deepEqual(paths, ["/api/v1/cloud/session", "/api/v1/runtime/status"]);
     });
   }
 });

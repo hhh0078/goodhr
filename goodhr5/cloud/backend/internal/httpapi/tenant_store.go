@@ -21,6 +21,7 @@ type Tenant struct {
 type TenantMember struct {
 	InvitationID      string    `json:"invitation_id,omitempty"`
 	Email             string    `json:"email"`
+	ShortID           string    `json:"short_id,omitempty"`
 	Role              string    `json:"role"`
 	Status            string    `json:"status"`
 	InvitedBy         string    `json:"invited_by"`
@@ -55,6 +56,8 @@ var (
 type TenantStore interface {
 	GetOrCreateTenant(email string) (Tenant, error)
 	ListMembers(tenantID string) ([]TenantMember, error)
+	ShortID(email string) (string, error)
+	EmailByShortID(id string) (string, error)
 	InviteMember(tenantID, email, role, invitedBy string) (TenantInvitation, bool, error)
 	PendingInvitations(email string) ([]TenantInvitation, error)
 	AcceptInvitation(invitationID, email string) error
@@ -72,21 +75,25 @@ type TenantStore interface {
 // ---------- 内存实现 ----------
 
 type MemoryTenantStore struct {
-	mu          sync.Mutex
-	tenants     map[string]Tenant
-	members     map[string][]TenantMember
-	invitations map[string]TenantInvitation
-	now         func() time.Time
-	nextInvite  func() string
+	mu            sync.Mutex
+	tenants       map[string]Tenant
+	members       map[string][]TenantMember
+	invitations   map[string]TenantInvitation
+	shortIDs      map[string]string
+	shortIDEmails map[string]string
+	now           func() time.Time
+	nextInvite    func() string
 }
 
 func NewMemoryTenantStore() *MemoryTenantStore {
 	sequence := 0
 	return &MemoryTenantStore{
-		tenants:     map[string]Tenant{},
-		members:     map[string][]TenantMember{},
-		invitations: map[string]TenantInvitation{},
-		now:         time.Now,
+		tenants:       map[string]Tenant{},
+		members:       map[string][]TenantMember{},
+		invitations:   map[string]TenantInvitation{},
+		shortIDs:      map[string]string{},
+		shortIDEmails: map[string]string{},
+		now:           time.Now,
 		nextInvite: func() string {
 			sequence++
 			return fmt.Sprintf("tenant_invitation_%d", sequence)
@@ -123,8 +130,11 @@ func (s *MemoryTenantStore) ListMembers(tenantID string) ([]TenantMember, error)
 	items := append([]TenantMember(nil), s.members[tenantID]...)
 	for _, invitation := range s.invitations {
 		if invitation.TenantID == tenantID && invitation.Status == "pending" {
-			items = append(items, TenantMember{InvitationID: invitation.ID, Email: invitation.InviteeEmail, Role: invitation.Role, Status: "pending", InvitedBy: invitation.InvitedByEmail, CreatedAt: invitation.CreatedAt})
+			items = append(items, TenantMember{InvitationID: invitation.ID, Email: invitation.InviteeEmail, Role: invitation.Role, Status: "pending", InvitedBy: invitation.InvitedByEmail, CreatedAt: invitation.CreatedAt, Registered: s.shortIDs[invitation.InviteeEmail] != ""})
 		}
+	}
+	for i := range items {
+		items[i].ShortID = s.shortIDs[items[i].Email]
 	}
 	return items, nil
 }
@@ -255,9 +265,11 @@ func (s *PostgresTenantStore) ListMembers(tenantID string) ([]TenantMember, erro
 		       COALESCE(u.tenant_joined_at, u.created_at),
 		       COALESCE(position_stats.today_greeted_count, 0)::int,
 		       true,
-		       LOWER(u.email) = LOWER(t.owner_email)
+		       LOWER(u.email) = LOWER(t.owner_email),
+		       COALESCE(short.short_id, '')
 		FROM users u
 		INNER JOIN tenants t ON t.id = u.tenant_id
+		LEFT JOIN user_short_ids short ON short.user_id = u.id
 		LEFT JOIN (
 			SELECT user_id, SUM(daily_greeted_count)::int AS today_greeted_count
 			FROM positions
@@ -268,13 +280,16 @@ func (s *PostgresTenantStore) ListMembers(tenantID string) ([]TenantMember, erro
 		UNION ALL
 		SELECT invitation.id::text, invitation.invitee_email, invitation.role, invitation.status,
 		       invitation.invited_by_email, invitation.created_at, 0,
-		       EXISTS (
-			   SELECT 1 FROM users registered
-			   WHERE LOWER(registered.email) = LOWER(invitation.invitee_email)
-			     AND registered.last_login_at IS NOT NULL
+		       short.short_id IS NOT NULL OR EXISTS (
+			   SELECT 1 FROM users signed_in
+			   WHERE LOWER(signed_in.email) = LOWER(invitation.invitee_email)
+			     AND signed_in.last_login_at IS NOT NULL
 		       ),
-		       false
+		       false,
+		       COALESCE(short.short_id, '')
 		FROM tenant_invitations invitation
+		LEFT JOIN users registered ON registered.email = invitation.invitee_email
+		LEFT JOIN user_short_ids short ON short.user_id = registered.id
 		WHERE invitation.tenant_id = $1 AND invitation.status = 'pending'
 		ORDER BY 9 DESC, 4, 6
 	`, tenantID, positionBusinessDate(time.Now()))
@@ -285,7 +300,7 @@ func (s *PostgresTenantStore) ListMembers(tenantID string) ([]TenantMember, erro
 	var members []TenantMember
 	for rows.Next() {
 		var m TenantMember
-		if err := rows.Scan(&m.InvitationID, &m.Email, &m.Role, &m.Status, &m.InvitedBy, &m.CreatedAt, &m.TodayGreetedCount, &m.Registered, &m.IsOwner); err != nil {
+		if err := rows.Scan(&m.InvitationID, &m.Email, &m.Role, &m.Status, &m.InvitedBy, &m.CreatedAt, &m.TodayGreetedCount, &m.Registered, &m.IsOwner, &m.ShortID); err != nil {
 			return nil, err
 		}
 		members = append(members, m)

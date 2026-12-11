@@ -822,8 +822,15 @@ export default function AdminApp({ children }: { children: ReactNode }) {
                 onClick={() => setMobileOpen(true)}
               />
               <div className="goodhr-toolbar-identity">
-                <Typography.Text strong ellipsis>
-                  {user?.display_name || user?.email || "GoodHR 控制台"}
+                <Typography.Text
+                  strong
+                  ellipsis={{ tooltip: user?.short_id || user?.display_name || user?.email }}
+                  copyable={user?.short_id ? {
+                    text: user.short_id,
+                    tooltips: ["复制账号 ID", "账号 ID 已复制"],
+                  } : false}
+                >
+                  {user?.short_id || user?.display_name || user?.email || "GoodHR 控制台"}
                 </Typography.Text>
                 <Typography.Text
                   type="secondary"

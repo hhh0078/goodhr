@@ -749,7 +749,7 @@ func (s *AuthService) publicUser(email string) map[string]any {
 			wechatStatus = status
 		}
 	}
-	return map[string]any{
+	user := map[string]any{
 		"id":                         inviteID,
 		"invite_id":                  inviteID,
 		"email":                      email,
@@ -761,6 +761,14 @@ func (s *AuthService) publicUser(email string) map[string]any {
 		"has_openid":                 wechatStatus.Bound,
 		"wechat_follow_gift_granted": wechatStatus.GiftGranted,
 	}
+	if isWechatAccount(email) && s.tenantStore != nil {
+		if id, err := s.tenantStore.ShortID(email); err == nil && id != "" {
+			user["short_id"] = id
+		} else if err != nil {
+			log.Printf("读取账号短 ID 失败 id=%s err=%v", inviteID, err)
+		}
+	}
+	return user
 }
 
 // emailDomainAllowed 判断邮箱域名是否在系统其它配置的白名单中。

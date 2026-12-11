@@ -434,7 +434,7 @@ function businessMutations(page: Page) {
     .calls.filter(
       (call) =>
         call.method !== "GET" &&
-        !["/api/v1/session/bind", "/api/user-flow"].includes(call.path),
+        !["/api/v1/cloud/session", "/api/user-flow"].includes(call.path),
     );
 }
 
@@ -794,8 +794,8 @@ test("1390px 用户长邮箱、余额与日期保持横排，流程摘要 Toolti
   await expect(row).toBeVisible();
   const cells = row.locator("td");
   await expect(page.getByRole("columnheader", { name: "简历数", exact: true })).toBeVisible();
-  await expect(cells.nth(6)).toHaveText("7");
-  await expect(cells.nth(6).getByRole("link")).toHaveCount(0);
+  await expect(cells.nth(5)).toHaveText("7");
+  await expect(cells.nth(5).getByRole("link")).toHaveCount(0);
   const table = page.locator(".ant-table-content table"),
     content = page.locator(".ant-table-content");
   await expect(table).toHaveCSS("table-layout", "fixed");
@@ -808,7 +808,7 @@ test("1390px 用户长邮箱、余额与日期保持横排，流程摘要 Toolti
     [0, 260],
     [2, 115],
     [3, 205],
-    [5, 225],
+    [4, 225],
   ] as const)
     expect((await visibleBox(cells.nth(index))).width).toBeGreaterThanOrEqual(
       minimum,
@@ -829,13 +829,13 @@ test("1390px 用户长邮箱、余额与日期保持横排，流程摘要 Toolti
   await expectWithinViewport(page, content);
   await expect(
     row.getByRole("button", { name: "解绑设备", exact: true }),
-  ).toBeInViewport();
+  ).toHaveCount(0);
   await page.mouse.move(contentBox.x + contentBox.width / 2, contentBox.y + 50);
   await page.mouse.wheel(1200, 0);
   await expect(
-    row.getByRole("button", { name: "解绑设备", exact: true }),
+    row.getByRole("button", { name: "天数", exact: true }),
   ).toBeInViewport();
-  const flow = cells.nth(5).locator(".ant-tag");
+  const flow = cells.nth(4).locator(".ant-tag");
   const summary = await flow.textContent();
   expect(Array.from(summary || "")).toHaveLength(40);
   expect(summary).toMatch(/\.\.\.$/);

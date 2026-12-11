@@ -103,10 +103,11 @@ async function handleRequest(request, response) {
   if (!state.available) return json(response, 503, { error: { code: "TEST_AGENT_OFFLINE", message: "教程测试：本地程序尚未连接" } }, false);
   state.calls.push({ path: url.pathname, method: request.method, at: new Date().toISOString(), body: Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "token")) });
   if (url.pathname === "/health") return json(response, 200, { version: state.version, agent_version: state.version, machine_id: machineID, local_port: port });
-  if (url.pathname === "/api/v1/session/bind") {
-    state.token = String(payload.token || "");
-    await cloudRequest("/api/agents/bind", { machine_id: machineID, agent_version: state.version, local_port: port });
-    return json(response, 200, { bound: true, machine_id: machineID });
+  if (url.pathname === "/api/v1/cloud/session") {
+    const token = String(payload.token || "");
+    const auth = await cloudRequest("/api/auth/me", undefined, token, "GET");
+    state.token = token;
+    return json(response, 200, { email: auth.user?.email });
   }
   if (url.pathname === "/api/v1/runtime/status") return json(response, 200, runtimeStatus());
   if (url.pathname === "/api/v1/runtime/install") {
