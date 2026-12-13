@@ -1,6 +1,6 @@
 /** 本文件复用充值、支付前确认和微信二维码流程，供顶部余额胶囊与控制台共同使用。 */
 "use client";
-import { Checkbox, Typography } from "antd";
+import { Button, Checkbox, Flex, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 import AdminDialog from "@/components/admin/AdminDialog";
 import AIRechargeDialog from "./AIRechargeDialog";
@@ -12,14 +12,15 @@ import { AI_RECHARGE_POLICY, AI_RECHARGE_REFUND_POLICY, defaultAIRechargeAmount,
 
 type PendingRecharge = {
   owner: string;
-  agreement: string;
+  agreement: string[];
   title: string;
 } & ({ mode: "time"; planID: string } | { mode: "balance"; amount: string });
 
 /** AIRechargeFlow 保留现有支付校验和退款说明，重复点击不会创建多笔订单。 */
-export default function AIRechargeFlow({ open, notice, wallet, agentBase, onClose, onPaid, notify, onModelSaved }: {
+export default function AIRechargeFlow({ open, notice, initialPlan, wallet, agentBase, onClose, onPaid, notify, onModelSaved }: {
   open: boolean;
   notice?: string;
+  initialPlan?: string;
   wallet: { recharge_promotions?: unknown; time_package?: { active?: boolean } };
   agentBase: string;
   onClose: () => void;
@@ -31,12 +32,13 @@ export default function AIRechargeFlow({ open, notice, wallet, agentBase, onClos
   const [loading, setLoading] = useState(false);
   const [payment, setPayment] = useState<WechatPaymentState | null>(null);
   const [pending, setPending] = useState<PendingRecharge | null>(null);
+  const [readingAgreement, setReadingAgreement] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [auxiliary, setAuxiliary] = useState<"refund" | "records" | null>(null);
   // 按量充值入口已隐藏，未选套餐时不能用默认余额金额下单。
   const [mode, setMode] = useState<"balance" | "time">("time");
   const [plans, setPlans] = useState<Array<{ id: string; name: string; duration_days: number; price_cents: number; balance_cents: number }>>([]);
-  const [selectedPlan, setSelectedPlan] = useState("");
+  const [selectedPlan, setSelectedPlan] = useState(initialPlan || "");
   const [plansError, setPlansError] = useState("");
   const [plansLoading, setPlansLoading] = useState(true);
   useEffect(() => {
@@ -67,16 +69,23 @@ export default function AIRechargeFlow({ open, notice, wallet, agentBase, onClos
     try {
       await requirePaymentLocalAgent(agentBase);
       if (!ownerToken || ownerToken !== getToken()) throw new Error("账号已变化，请重新打开充值弹框。");
+      setReadingAgreement(false);
       setAgreed(false);
       if (mode === "time" && plan) {
         setPending({
           mode, owner: ownerToken, title: plan.name, planID: plan.id,
-          agreement: `${plan.name}，实付 ￥${(plan.price_cents / 100).toFixed(2)}，有效 ${plan.duration_days} 天。套餐额度无限，AI 调用照常记账。可用额度不足时需联系作者补充后继续使用。续费延长有效期。套餐到期额度清零，按量充值余额保留。套餐退款和发票请联系作者处理。`,
+          agreement: [
+            `${plan.name}，实付 ￥${(plan.price_cents / 100).toFixed(2)}，有效 ${plan.duration_days} 天。`,
+            "套餐额度无限，AI 调用照常记账。可用额度不足时需联系作者补充后继续使用。",
+            "续费延长有效期。套餐到期额度清零，按量充值余额保留。",
+            "退款按本单实付金额和剩余整天折算。从支付时起，使用不足一天按一天算。每笔订单一次退完可退天数，退款后扣减对应天数。",
+            "需要发票请联系作者处理。",
+          ],
         });
       } else {
         setPending({
           mode: "balance", owner: ownerToken, title: "AI 余额充值", amount,
-          agreement: `本次实付 ￥${((cents ?? 0) / 100).toFixed(2)}。AI 余额仅用于 GoodHR 内置 AI 调用。${AI_RECHARGE_POLICY}${AI_RECHARGE_REFUND_POLICY}需要开发票请联系作者处理，发票开出后该笔订单不支持退费。`,
+          agreement: [`本次实付 ￥${((cents ?? 0) / 100).toFixed(2)}。`, "AI 余额仅用于 GoodHR 内置 AI 调用。", AI_RECHARGE_POLICY, AI_RECHARGE_REFUND_POLICY, "需要开发票请联系作者处理，发票开出后该笔订单不支持退费。"],
         });
       }
     } catch (cause) { notify(cause instanceof Error ? cause.message : "支付准备失败，我们再试一次。", "error"); }
@@ -110,16 +119,24 @@ export default function AIRechargeFlow({ open, notice, wallet, agentBase, onClos
       onAmountChange={(value, custom) => { setDraft({ amount: value, custom }); setMode("balance"); }}
       onClose={onClose} onConfirm={() => void requestPayment()} onModelSaved={onModelSaved}
       onRefund={() => setAuxiliary("refund")} onRecords={() => setAuxiliary("records")} />
-    <AdminDialog open={open && pending !== null} title="支付前请确认" maxWidth="xs"
-      cancelText="我再想想" confirmText="继续支付" confirmDisabled={!agreed} loading={loading}
-      loadingText="正在创建订单" onClose={() => setPending(null)} onConfirm={() => void submitPayment()}>
-      <Typography.Paragraph><Typography.Text strong>支付协议</Typography.Text></Typography.Paragraph>
-      <Typography.Paragraph>{pending?.agreement}</Typography.Paragraph>
-      <Checkbox checked={agreed} disabled={loading} onChange={(event) => setAgreed(event.target.checked)}>
-        我已阅读并同意《支付协议》
-      </Checkbox>
+    <AdminDialog open={open && pending !== null} title={readingAgreement ? "支付协议" : "支付前请确认"} maxWidth="xs"
+      cancelText={readingAgreement ? "返回确认" : "我再想想"} confirmText="继续支付" confirmDisabled={!agreed} loading={loading}
+      loadingText="正在创建订单" onClose={() => readingAgreement ? setReadingAgreement(false) : setPending(null)}
+      onConfirm={readingAgreement ? undefined : () => void submitPayment()}>
+      {readingAgreement ? pending?.agreement.map((paragraph, index) => (
+        <Typography.Paragraph key={index}>{paragraph}</Typography.Paragraph>
+      )) : <>
+        <Typography.Paragraph strong>{pending?.agreement[0]}</Typography.Paragraph>
+        <Typography.Paragraph>{pending?.agreement.slice(1).join("")}</Typography.Paragraph>
+        <Flex align="center" wrap>
+          <Checkbox aria-label="我已阅读并同意《支付协议》" checked={agreed} disabled={loading}
+            onChange={(event) => setAgreed(event.target.checked)}>我已阅读并同意</Checkbox>
+          <Button type="link" style={{ paddingInline: 0, textDecoration: "underline" }} disabled={loading}
+            onClick={() => setReadingAgreement(true)}>《支付协议》</Button>
+        </Flex>
+      </>}
     </AdminDialog>
-    {open && auxiliary === "refund" ? <PaymentRefundDialog initialType="ai_balance"
+    {open && auxiliary === "refund" ? <PaymentRefundDialog initialType={wallet.time_package?.active ? "ai_time" : "ai_balance"}
       onClose={() => setAuxiliary(null)} onRefunded={onPaid} notify={notify} /> : null}
     {open && auxiliary === "records" ? <AdminDialog open title="消费记录" maxWidth="md" showCancel={false}
       onClose={() => setAuxiliary(null)}>

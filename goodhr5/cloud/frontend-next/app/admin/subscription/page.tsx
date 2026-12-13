@@ -498,7 +498,7 @@ export default function SubscriptionPage() {
         onClose={() => setPendingPayment(null)}
         onConfirm={() => void confirmPendingPayment()}
       />
-      {refundDialogOpen ? <PaymentRefundDialog onClose={() => setRefundDialogOpen(false)}
+      {refundDialogOpen ? <PaymentRefundDialog initialType={wallet.time_package?.active ? "ai_time" : undefined} onClose={() => setRefundDialogOpen(false)}
         onRefunded={refreshAll} notify={notify} /> : null}
       <WechatPayDialog
         payment={wechatPayment}

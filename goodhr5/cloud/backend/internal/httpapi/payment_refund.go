@@ -1,4 +1,4 @@
-// 本文件负责计算会员和 AI 余额可退金额，并自动提交微信原路退款。
+// 本文件负责计算时间套餐、会员和 AI 余额可退金额，并自动提交微信原路退款。
 package httpapi
 
 import (
@@ -18,6 +18,7 @@ const (
 
 // createPaymentRefundRequest 表示用户确认提交的退款请求。
 type createPaymentRefundRequest struct {
+	OrderNo     string `json:"order_no"`
 	RefundType  string `json:"refund_type"`
 	AmountCents int    `json:"amount_cents"`
 	AmountYuan  string `json:"amount_yuan"`
@@ -42,7 +43,7 @@ func (s *PaymentService) Refund(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// refundQuote 返回当前账号两种退款类型的最高可退金额。
+// refundQuote 返回当前账号各退款类型的最高可退金额。
 func (s *PaymentService) refundQuote(w http.ResponseWriter, r *http.Request) {
 	session, err := s.auth.SessionFromRequest(r)
 	if err != nil {
@@ -56,6 +57,7 @@ func (s *PaymentService) refundQuote(w http.ResponseWriter, r *http.Request) {
 	aiBalance, aiErr := s.findRefundEligibility(session.Email, refundTypeAIBalance, 0, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
+		"ai_time":    s.timeRefundQuoteItem(session.Email),
 		"membership": refundQuoteItem(membership, membershipErr),
 		"ai_balance": refundQuoteItem(aiBalance, aiErr),
 	})
@@ -95,13 +97,17 @@ func (s *PaymentService) createRefund(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refundType := strings.TrimSpace(req.RefundType)
-	if refundType != refundTypeMembership && refundType != refundTypeAIBalance {
-		writeError(w, http.StatusBadRequest, "请选择会员退款或 AI 余额退款。")
+	if refundType != refundTypeMembership && refundType != refundTypeAIBalance && refundType != refundTypeAITime {
+		writeError(w, http.StatusBadRequest, "请选择套餐、会员或 AI 余额退款。")
 		return
 	}
 
 	s.refundMu.Lock()
 	defer s.refundMu.Unlock()
+	if refundType == refundTypeAITime {
+		s.createTimeRefund(w, r, session.Email, strings.TrimSpace(req.OrderNo), amountCents)
+		return
+	}
 	eligibility, err := s.findRefundEligibility(session.Email, refundType, amountCents, time.Now())
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
@@ -295,6 +301,9 @@ func (s *PaymentService) deductRefundRights(refund PaymentRefund) error {
 
 // refundReason 返回微信账单里显示的退款原因。
 func refundReason(refundType string) string {
+	if refundType == refundTypeAITime {
+		return "GoodHR 时间套餐退款"
+	}
 	if refundType == refundTypeAIBalance {
 		return "GoodHR AI余额退款"
 	}

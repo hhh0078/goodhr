@@ -4,6 +4,7 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 )
@@ -165,4 +166,109 @@ func (s *MemoryAITimeStore) Expire(now time.Time) error {
 		s.expireLocked(account, now)
 	}
 	return nil
+}
+
+// TimeRefundOptions 按支付时间列出属于本人有效账期、尚未申请退款的时间套餐。
+func (s *MemoryAITimeStore) TimeRefundOptions(email string, orders PaymentStore) ([]paymentRefundEligibility, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := orders.ListByUser(email)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	var options []paymentRefundEligibility
+	for _, order := range list {
+		q := timeRefundEligibility(order, s.accounts[s.grants[order.OrderNo]], now)
+		if q.AvailableCents <= 0 {
+			continue
+		}
+		reserved, err := orders.RefundedCentsByOrder(order.OrderNo)
+		if err != nil {
+			return nil, err
+		}
+		if reserved == 0 {
+			options = append(options, q)
+		}
+	}
+	sort.Slice(options, func(i, j int) bool { return options[i].Order.PaidAt.After(*options[j].Order.PaidAt) })
+	return options, nil
+}
+
+// ReserveTimeRefund 同一把锁内确认原订单、记录退款并扣减对应的完整天数。
+func (s *MemoryAITimeStore) ReserveTimeRefund(refund PaymentRefund, orders PaymentStore) (PaymentRefund, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	order, err := orders.ByOrderNo(refund.OrderNo)
+	a := s.accounts[s.grants[refund.OrderNo]]
+	if err != nil || !matchTimeRefund(order, a, refund, time.Now()) {
+		return PaymentRefund{}, errTimeRefundChanged
+	}
+	if amount, err := orders.RefundedCentsByOrder(order.OrderNo); err != nil || amount != 0 {
+		return PaymentRefund{}, errTimeRefundChanged
+	}
+	refund.RightsReserved, refund.Status = true, "pending"
+	stored, err := orders.CreateRefund(refund)
+	if err != nil {
+		return PaymentRefund{}, err
+	}
+	a.ExpiresAt = a.ExpiresAt.Add(-time.Duration(refund.DeductedDays) * 24 * time.Hour)
+	s.accounts[a.ID] = a
+	return stored, nil
+}
+
+// ResolveTimeRefund 处理微信受理、成功或拒绝，重复通知只读取终态，不重复补回天数。
+func (s *MemoryAITimeStore) ResolveTimeRefund(ref PaymentRefund, status, providerID, raw string, orders PaymentStore) (PaymentRefund, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	refund, err := orders.ByRefundNo(ref.RefundNo)
+	if err != nil {
+		return PaymentRefund{}, err
+	}
+	if err = validateTimeRefundResult(refund, providerID); err != nil {
+		return PaymentRefund{}, err
+	}
+	if walletRefundTerminal(refund.Status) {
+		return refund, nil
+	}
+	status = normalizeWalletRefundStatus(status)
+	var restore AITimeAccount
+	now := time.Now()
+	var units int64
+	if status == "failed" || status == "closed" {
+		var accounts []AITimeAccount
+		for _, a := range s.accounts {
+			if a.UserEmail == refund.UserEmail {
+				accounts = append(accounts, a)
+			}
+		}
+		restore, err = timeRefundRestoreTarget(accounts, s.grants[refund.OrderNo], now)
+		if err != nil {
+			return PaymentRefund{}, err
+		}
+		if !s.accounts[restore.ID].active(now) && restore.BalanceUnits == 0 {
+			s.wallet.mu.Lock()
+			for i := len(s.wallet.records) - 1; i >= 0; i-- {
+				r := s.wallet.records[i]
+				if r.RelatedOrderNo == restore.ID && r.Category == "time_package_expiry" && !r.CreatedAt.Before(refund.CreatedAt) && r.ChangeUnits < 0 {
+					units = -r.ChangeUnits
+					break
+				}
+			}
+			s.wallet.mu.Unlock()
+		}
+		restore.ExpiresAt = restore.ExpiresAt.Add(time.Duration(refund.DeductedDays) * 24 * time.Hour)
+		restore.BalanceUnits += units
+	}
+	if providerID == "" {
+		providerID = refund.ProviderRefundID
+	}
+	stored, err := orders.UpdateRefund(refund.RefundNo, status, providerID, raw)
+	if err == nil && restore.ID != "" {
+		s.accounts[restore.ID] = restore
+		if units > 0 {
+			s.appendRecordLocked(restore, AIWalletRecord{Category: "time_package_adjust", Reason: "退款未完成，恢复到期回收的套餐额度", ChangeUnits: units}, now)
+		}
+	}
+	return stored, err
 }

@@ -20,7 +20,7 @@ test.use({
 });
 
 /** mockRecharge 拦截全部业务接口和外部资源，所有订单与退款仅写入测试内存。 */
-async function mockRecharge(page: Page, options: { noActivities?: boolean; refundable?: number; historicalRefund?: boolean; omitLedgerVersion?: boolean } = {}): Promise<MockState> {
+async function mockRecharge(page: Page, options: { trial?: boolean; noActivities?: boolean; refundable?: number; historicalRefund?: boolean; omitLedgerVersion?: boolean } = {}): Promise<MockState> {
   const state: MockState = {
     appConfig: { builtin_ai: { api_key: "test-only-key", default_model: "qwen-test" },
       admin_banners: [{ title: "原有横幅", enabled: false }], future_setting: { keep: true },
@@ -43,7 +43,9 @@ async function mockRecharge(page: Page, options: { noActivities?: boolean; refun
     let data: any = { ok: true, config: {}, items: [] };
     if (path === "/api/auth/me") data = { user: { id: "recharge-test", email: "recharge@example.invalid", role: "super_admin", has_openid: true } };
     else if (path === "/api/subscription/status") data = { subscription: { active: true, member_type: "max", remaining_days: 30, allow_ai: true, allow_auto_reply: true } };
-    else if (path === "/api/ai-wallet") data = { balance: "30.0000", balance_units: 300000, bonus_balance: "20.0000", bonus_balance_units: 200000,
+    else if (path === "/api/ai-wallet") data = {
+      time_package: options.trial ? { active: true, expires_at: new Date(Date.now() + (state.calls.some(call => call.path === "/api/payment/refund" && call.method === "POST") ? 20 : 44) * 3600000).toISOString() } : undefined,
+      balance: "30.0000", balance_units: 300000, bonus_balance: "20.0000", bonus_balance_units: 200000,
       refundable_balance: "10.0000", default_model: "qwen-test", models: [{ id: "qwen-test", name: "测试模型", description: "千问旗下顶级模型", input_price_per_1m_cents: 50, output_price_per_1m_cents: 70 }],
       recharge_promotions: options.noActivities ? [] : activities };
     else if (path === "/api/wechat-official/status") data = { enabled: false, configured: false, bound: true, followed: true, gift_granted: true };
@@ -79,6 +81,10 @@ async function mockRecharge(page: Page, options: { noActivities?: boolean; refun
     else if (path === "/api/payment/refund") {
       const refundable = options.refundable ?? 1000;
       data = method === "POST" ? { message: "测试退款已提交" } : {
+        ai_time: options.trial ? { available: true, max_amount_cents: 345, max_amount: "3.45", orders: [
+          { order_no: "test-trial", plan_name: "体验套餐", paid_amount: "6.90", duration_days: 2, paid_at: "2026-12-13T12:00:00Z", deducted_days: 1, available: true, max_amount_cents: 345, max_amount: "3.45" },
+          { order_no: "test-long", plan_name: "合成季套餐", paid_amount: "79.00", duration_days: 90, paid_at: "2026-12-12T12:00:00Z", deducted_days: 89, available: true, max_amount_cents: 7812, max_amount: "78.12" },
+        ] } : undefined,
         membership: { available: false, max_amount_cents: 0, max_amount: "0.00" },
         ai_balance: { available: refundable > 0, max_amount_cents: refundable, max_amount: (refundable / 100).toFixed(2), message: "赠送余额不可退款，当前没有可退金额。" },
       };
@@ -332,4 +338,70 @@ test(`历史退款${omitLedgerVersion ? "未提供版本" : "版本 0"}的迁移
   await expect(page.getByText(/收回赠送 ￥/)).toHaveCount(0);
   expect(state.errors).toEqual([]);
 });
+}
+
+for (const width of [1366, 390]) {
+  test(`套餐天数优先，按订单退回剩余整天并刷新顶部 ${width}px`, async ({ page }, info) => {
+    const state = await mockRecharge(page, { trial: true });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/admin/subscription");
+    const balance = page.getByRole("button", { name: "查看套餐或充值" });
+    await expect(balance).toHaveText("剩余 2 天");
+    await page.screenshot({ path: info.outputPath(`days-${width}.png`), animations: "disabled" });
+    await balance.click();
+    const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值" });
+    await recharge.getByRole("button", { name: "退款", exact: true }).click();
+    const refund = page.getByRole("dialog", { name: "申请退款" });
+    await expect(refund.getByText("套餐退款", { exact: true })).toBeVisible();
+    await expect(refund).toContainText("已用 1 天，可退 1 天");
+    const amount = refund.getByLabel("退款金额（元）");
+    await expect(amount).toHaveValue("3.45");
+    await expect(amount).not.toBeEditable();
+    const order = refund.getByLabel("套餐订单");
+    await order.click();
+    await page.locator(".ant-select-item-option").filter({ hasText: "合成季套餐" }).click();
+    await expect(amount).toHaveValue("78.12");
+    await order.click();
+    await page.locator(".ant-select-item-option").filter({ hasText: "体验套餐" }).click();
+    await expect(amount).toHaveValue("3.45");
+    await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`trial-refund-${width}.png`), animations: "disabled" });
+    await refund.getByRole("button", { name: "确认退款" }).click();
+    await expect(refund).toBeHidden();
+    await expect(balance).toHaveText("剩余 1 天");
+    expect(state.calls.filter(call => call.path === "/api/payment/refund" && call.method === "POST").map(call => call.body))
+      .toEqual([{ refund_type: "ai_time", amount_yuan: "3.45", order_no: "test-trial" }]);
+    expect(state.errors).toEqual([]);
+  });
+
+  test(`官网预选套餐，查看协议不勾选、不下单，返回保留选择 ${width}px`, async ({ page }, info) => {
+    const state = await mockRecharge(page);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/admin/positions?time_plan=test-quarter");
+    const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值" });
+    await expect(recharge.getByRole("radio", { name: /合成季套餐/ })).toBeChecked();
+    await recharge.getByRole("button", { name: "去支付" }).click();
+    const confirmation = page.getByRole("dialog", { name: "支付前请确认" });
+    const check = confirmation.getByRole("checkbox", { name: "我已阅读并同意《支付协议》" });
+    const button = confirmation.getByRole("button", { name: "《支付协议》" });
+    await expect(check).not.toBeChecked();
+    await expect(confirmation).not.toHaveClass(/zoom/);
+    await page.screenshot({ path: info.outputPath(`before-pay-${width}.png`), animations: "disabled" });
+    await button.click();
+    const agreement = page.getByRole("dialog", { name: "支付协议", exact: true });
+    await expect(agreement).toContainText("合成季套餐，实付 ￥79.00，有效 90 天");
+    await expect(agreement).toContainText("使用不足一天按一天算");
+    await expect(agreement.getByRole("button", { name: "继续支付" })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`terms-${width}.png`), animations: "disabled" });
+    await agreement.getByRole("button", { name: "返回确认" }).click();
+    await expect(check).not.toBeChecked();
+    await expect(confirmation.getByRole("button", { name: "继续支付" })).toBeDisabled();
+    await check.check();
+    await button.click();
+    await expect(agreement).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(check).toBeChecked();
+    expect(state.calls.some(call => call.path === "/api/payment/time-plan")).toBe(false);
+    expect(state.errors).toEqual([]);
+  });
 }

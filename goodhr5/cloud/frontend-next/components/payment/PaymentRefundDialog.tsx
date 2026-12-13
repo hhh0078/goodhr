@@ -1,19 +1,31 @@
-/** 本文件提供充值入口和订阅页共用的余额与会员退款弹框。 */
+/** 本文件提供充值入口和订阅页共用的时间套餐、余额与会员退款弹框。 */
 "use client";
 import { Alert, Button, Form, InputNumber, Select, Typography } from "antd";
 import { useEffect, useId, useRef, useState } from "react";
 import AdminDialog from "@/components/admin/AdminDialog";
-import { cloudRequest, getToken } from "@/lib/admin-api";
+import { cloudRequest, formatDate, getToken } from "@/lib/admin-api";
 import { AI_RECHARGE_REFUND_POLICY, rechargeAmountCents } from "@/lib/ai-recharge";
 
-type RefundType = "membership" | "ai_balance";
-type RefundQuote = Partial<Record<RefundType, {
+type RefundType = "membership" | "ai_balance" | "ai_time";
+type RefundAmount = {
   available: boolean;
   max_amount_cents: number;
   max_amount: string;
   message?: string;
-}>>;
+};
+type TimeRefundOrder = RefundAmount & {
+  order_no: string;
+  plan_name: string;
+  duration_days: number;
+  paid_at: string;
+  paid_amount: string;
+  deducted_days: number;
+};
+type RefundQuote = Partial<Record<RefundType, RefundAmount>> & {
+  ai_time?: RefundAmount & { orders?: TimeRefundOrder[] };
+};
 const refundTypes = [
+  { value: "ai_time", label: "套餐退款" },
   { value: "membership", label: "会员退款" },
   { value: "ai_balance", label: "AI 余额退款" },
 ];
@@ -35,9 +47,15 @@ export default function PaymentRefundDialog({ initialType, onClose, onRefunded, 
   const [submitting, setSubmitting] = useState(false);
   const submitInFlight = useRef(false);
   const owner = useRef(getToken());
-  const selected = quote[type];
-  const cents = rechargeAmountCents(amount);
-  const valid = Boolean(selected?.available && cents !== null && cents <= selected.max_amount_cents);
+  const [orderNo, setOrderNo] = useState("");
+  const timeOrders = quote.ai_time?.orders || [];
+  const timeOrder = timeOrders.find(order => order.order_no === orderNo);
+  const isTime = type === "ai_time";
+  const selected = isTime ? timeOrder || quote.ai_time : quote[type];
+  const refundAmount = isTime ? timeOrder?.max_amount || "" : amount;
+  const cents = rechargeAmountCents(refundAmount);
+  const valid = Boolean(!loading && !error && selected?.available && cents !== null &&
+    (isTime ? timeOrder?.order_no && cents === timeOrder.max_amount_cents : cents <= selected.max_amount_cents));
 
   useEffect(() => {
     const controller = new AbortController();
@@ -47,7 +65,9 @@ export default function PaymentRefundDialog({ initialType, onClose, onRefunded, 
       .then((data: RefundQuote) => {
         if (controller.signal.aborted || owner.current !== getToken()) return;
         setQuote(data ?? {});
-        const preferred = initialType ?? (data?.membership?.available ? "membership" : "ai_balance");
+        setOrderNo(data?.ai_time?.orders?.[0]?.order_no || "");
+        const preferred = data?.ai_time?.available ? "ai_time" :
+          initialType ?? (data?.membership?.available ? "membership" : "ai_balance");
         setType(preferred);
         setAmount(data?.[preferred]?.max_amount || "");
       })
@@ -75,10 +95,11 @@ export default function PaymentRefundDialog({ initialType, onClose, onRefunded, 
     setSubmitting(true);
     try {
       const data = await cloudRequest("/api/payment/refund", {
-        method: "POST", body: { refund_type: type, amount_yuan: amount },
+        method: "POST", body: { refund_type: type, amount_yuan: refundAmount, ...(isTime ? { order_no: orderNo } : {}) },
       });
       onClose();
-      notify(data.message || "退款已提交，请留意微信到账通知。", "success");
+      const needsAttention = ["closed", "failed", "unknown", "action_required"].includes(data.refund?.status);
+      notify(data.message || "退款已提交，请留意微信到账通知。", needsAttention ? "warning" : "success");
       await onRefunded();
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : "退款没处理成功，我们再来一次。", "error");
@@ -95,16 +116,29 @@ export default function PaymentRefundDialog({ initialType, onClose, onRefunded, 
       <Select id={id + "-type"} value={type} onChange={changeType} disabled={loading || submitting}
         showSearch optionFilterProp="label" options={refundTypes} />
     </Form.Item>
+    {isTime && timeOrders.length > 1 ? (
+      <Form.Item layout="vertical" htmlFor={id + "-order"} label="套餐订单" style={{ marginBottom: 12 }}>
+        <Select id={id + "-order"} value={orderNo} onChange={setOrderNo} disabled={loading || submitting}
+          options={timeOrders.map(order => ({ value: order.order_no, label: `${order.plan_name} · ${formatDate(order.paid_at)} · 尾号 ${order.order_no.slice(-6)}` }))} />
+      </Form.Item>
+    ) : null}
+    {isTime && timeOrder ? (
+      <Typography.Paragraph>
+        {timeOrder.plan_name} · {timeOrder.duration_days} 天，实付 ￥{timeOrder.paid_amount}。<br />
+        已用 {timeOrder.duration_days - timeOrder.deducted_days} 天，可退 {timeOrder.deducted_days} 天。
+      </Typography.Paragraph>
+    ) : null}
     <Form.Item layout="vertical" htmlFor={id + "-amount"} label="退款金额（元）" style={{ marginBottom: 8 }}>
-      <InputNumber id={id + "-amount"} value={amount ? Number(amount) : null}
+      <InputNumber id={id + "-amount"} value={refundAmount ? Number(refundAmount) : null} readOnly={isTime} controls={!isTime}
         onChange={(value) => setAmount(value === null ? "" : String(value))}
-        min={0.01} max={selected?.available ? selected.max_amount_cents / 100 : undefined}
+        min={selected?.available ? 0.01 : 0} max={selected?.available ? selected.max_amount_cents / 100 : undefined}
         precision={2} prefix="￥" disabled={loading || submitting || !selected?.available} style={{ width: "100%" }} />
     </Form.Item>
     {error ? <Alert type="warning" showIcon title={error}
       action={<Button onClick={() => setRetry((value) => value + 1)}>重试</Button>} /> :
       <Typography.Paragraph>
-        {loading ? "我正在核对成功支付订单和剩余权益。" : selected?.available ?
+        {loading ? "我正在核对成功支付订单和剩余权益。" : isTime && timeOrder ?
+          `从支付时起，不足一天按一天算。确认后扣减 ${timeOrder.deducted_days} 天，￥${timeOrder.max_amount} 将原路退回微信。` : selected?.available ?
           `当前最多可退 ￥${selected.max_amount}。确认后会自动原路退回，并同步扣减对应权益。` :
           selected?.message || "当前没有可退金额。"}
       </Typography.Paragraph>}

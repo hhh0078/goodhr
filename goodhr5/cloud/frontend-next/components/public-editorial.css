@@ -216,9 +216,6 @@
 .public-theme-root .public-features-7 { font-family: inherit; font-size: 21px; }
 .public-theme-root .public-features-8 { font-size: 15px; line-height: 1.85; }
 .public-theme-root .public-topic-navigation { gap: 12px 26px; padding-block: 18px; border-bottom: 1px solid var(--public-border); }
-.public-theme-root .public-pricing-copy { max-width: 1000px; padding: 38px; border: 1px solid var(--public-border); border-radius: 8px; background: var(--public-surface); gap: 22px; }
-.public-theme-root .public-pricing-copy h2 { margin-top: 10px; font-size: 29px; }
-.public-theme-root .public-pricing-copy p { max-width: 810px; line-height: 1.95; }
 .public-download-intro { display: flex; justify-content: space-between; align-items: center; gap: 30px; margin-bottom: 24px; }
 .public-download-intro > div:first-child { max-width: 850px; }
 .public-download-art { flex: 0 0 125px; width: 125px; }
@@ -337,8 +334,6 @@
   .public-theme-root .recruitment-guide-section { padding-top: 40px; }
   .public-theme-root .recruitment-guide-faq { grid-template-columns: 1fr; }
   .public-theme-root .recruitment-guide-steps { grid-template-columns: 1fr; }
-  .public-theme-root .public-pricing-copy { width: calc(100% - 40px); padding: 24px; }
-  .public-theme-root .public-pricing-copy h2 { font-size: 26px; }
   .public-download-intro { gap: 15px; }
   .public-download-art { flex-basis: 85px; width: 85px; }
   .public-theme-root .public-download-11 { font-size: 28px; }

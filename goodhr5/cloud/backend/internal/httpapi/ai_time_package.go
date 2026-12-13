@@ -48,6 +48,12 @@ type AITimeStore interface {
 	Grant(order PaymentOrder, now time.Time) (AITimeAccount, error)
 	Adjust(record AIWalletRecord, accountID string, now time.Time) (int64, error)
 	Expire(now time.Time) error
+	// TimeRefundOptions 查询本账期尚未退款的微信实付订单。
+	TimeRefundOptions(email string, orders PaymentStore) ([]paymentRefundEligibility, error)
+	// ReserveTimeRefund 在同一账号锁下保存退款记录并预扣套餐天数。
+	ReserveTimeRefund(refund PaymentRefund, orders PaymentStore) (PaymentRefund, error)
+	// ResolveTimeRefund 将渠道结果与天数恢复一起提交。
+	ResolveTimeRefund(refund PaymentRefund, status, providerID, raw string, orders PaymentStore) (PaymentRefund, error)
 }
 
 // timeStoreOf 复用原钱包具体类型，兼容旧接口及历史测试存根。

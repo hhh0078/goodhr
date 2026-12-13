@@ -230,6 +230,8 @@ export default function AdminApp({ children }: { children: ReactNode }) {
   const [subscription, setSubscription] =
     useState<SubscriptionStatus>(EMPTY_SUBSCRIPTION);
   const [aiWallet, setAIWallet] = useState<any>({});
+  const [packageDays, setPackageDays] = useState(0);
+  const [pricingPlan, setPricingPlan] = useState("");
   const [rechargeEntry, setRechargeEntry] = useState<"balance" | "insufficient" | null>(null);
   const startBalanceRequest = useRef<Promise<boolean> | null>(null);
   const startBalanceController = useRef<AbortController | null>(null);
@@ -397,7 +399,10 @@ export default function AdminApp({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const expiry = Date.parse(String(aiWallet.time_package?.expires_at || ""));
-    if (!aiWallet.time_package?.active || !Number.isFinite(expiry)) return;
+    if (!aiWallet.time_package?.active || !Number.isFinite(expiry)) {
+      setPackageDays(0);
+      return;
+    }
     const owner = getToken();
     let active = true;
     let timer = 0;
@@ -410,7 +415,19 @@ export default function AdminApp({ children }: { children: ReactNode }) {
         if (active && owner === getToken()) timer = window.setTimeout(() => void refreshExpiry(), 30000);
       }
     }
-    timer = window.setTimeout(() => void refreshExpiry(), Math.min(2147483647, Math.max(1000, expiry - Date.now() + 100)));
+    /** updatePackageDays 不足一天按一天显示，只在剩余天数变化时更新，到期后重新读取真实余额。 */
+    function updatePackageDays() {
+      const day = 86_400_000;
+      const remaining = expiry - Date.now();
+      const days = Math.max(0, Math.ceil(remaining / day));
+      setPackageDays(days);
+      if (!days) {
+        timer = window.setTimeout(() => void refreshExpiry(), 1000);
+        return;
+      }
+      timer = window.setTimeout(updatePackageDays, remaining - (days - 1) * day + 100);
+    }
+    updatePackageDays();
     return () => { active = false; window.clearTimeout(timer); };
   }, [aiWallet]);
 
@@ -444,7 +461,18 @@ export default function AdminApp({ children }: { children: ReactNode }) {
   }, [notify, showInsufficientBalance]);
 
   useEffect(() => {
-    setRechargeEntry(null);
+    // 登录确认后再读取官网套餐编号，切换账号时清除旧的选择。价格仍由购买弹框重新查询。
+    const pricingURL = new URL(window.location.href);
+    const plan = (user?.id || user?.email) && pricingURL.searchParams.get("time_plan");
+    if (plan && plan.length <= 60) {
+      setPricingPlan(plan);
+      setRechargeEntry("balance");
+      pricingURL.searchParams.delete("time_plan");
+      window.history.replaceState(window.history.state, "", pricingURL);
+    } else {
+      setPricingPlan("");
+      setRechargeEntry(null);
+    }
     return () => { const controller = startBalanceController.current; startBalanceController.current = null; controller?.abort(); };
   }, [user?.id, user?.email]);
 
@@ -876,7 +904,9 @@ export default function AdminApp({ children }: { children: ReactNode }) {
                 {/* 会员限制暂停，天数展示保留以便恢复：subscription.active
                   ? `剩${subscription.remaining_days}天 · AI余额 ${formatAIBalance(aiWallet)}`
                   : `${subscription.expires_at ? `已过期 ${formatDate(subscription.expires_at)}` : "未开通"} · AI余额 ${formatAIBalance(aiWallet)}` */}
-                {aiWallet.time_package?.active ? `到期 ${formatDate(aiWallet.time_package.expires_at)}` : `AI余额 ${formatAIBalance(aiWallet)}`}
+                {aiWallet.time_package?.active
+                  ? (packageDays > 0 ? `剩余 ${packageDays} 天` : "余额 —")
+                  : `余额 ${formatAIBalance(aiWallet)}`}
               </Button>
               <Button
                 data-testid="local-agent-status"
@@ -918,11 +948,11 @@ export default function AdminApp({ children }: { children: ReactNode }) {
               {children}
             </Card>
           </Layout.Content>
-          <AIRechargeFlow key={`recharge:${user?.id || user?.email || ""}`} open={rechargeEntry !== null}
+          <AIRechargeFlow key={`recharge:${user?.id || user?.email || ""}:${pricingPlan}`} open={rechargeEntry !== null}
             notice={rechargeEntry === "insufficient"
               ? (aiWallet.time_package?.active ? "套餐可用额度不足，请联系作者补充额度，或续费后再试。" : INSUFFICIENT_START_BALANCE_MESSAGE)
               : undefined}
-            wallet={aiWallet} agentBase={agentBase} onClose={() => setRechargeEntry(null)} onPaid={refreshSession} notify={notify} />
+            initialPlan={pricingPlan} wallet={aiWallet} agentBase={agentBase} onClose={() => setRechargeEntry(null)} onPaid={refreshSession} notify={notify} />
           <AdminDialog
             open={trialWelcomeOpen && teamInvitations.length === 0 && !onboardingActivity.engaged}
             title={`${subscription.member_name || "Max 全能体验版"}已到账`}

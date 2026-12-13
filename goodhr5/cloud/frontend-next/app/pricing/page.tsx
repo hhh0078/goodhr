@@ -1,5 +1,9 @@
 /** 本文件按后台配置展示注册赠送的 AI 余额和当前在售的订阅套餐。 */
-import Button from "antd/es/button";
+import ArrowRightOutlined from "@ant-design/icons/lib/icons/ArrowRightOutlined";
+import GiftOutlined from "@ant-design/icons/lib/icons/GiftOutlined";
+import FileSearchOutlined from "@ant-design/icons/lib/icons/FileSearchOutlined";
+import RobotOutlined from "@ant-design/icons/lib/icons/RobotOutlined";
+import ClockCircleOutlined from "@ant-design/icons/lib/icons/ClockCircleOutlined";
 import type { Metadata } from "next";
 import Link from "next/link";
 import MarketingShell from "@/components/MarketingShell";
@@ -35,38 +39,55 @@ export default async function PricingPage() {
         })),
       } } : {}),
     }} />
-    <MarketingShell eyebrow="免费试用 · 订阅套餐" title={title} description={description}>
-      <section className="public-pricing-3" aria-labelledby="pricing-plans">
-        <div className="public-container public-pricing-copy">
-          <h2 className="public-text" id="pricing-plans">订阅套餐</h2>
-          {plans?.length ? (
-            <ul className="public-time-plans">
-              {plans.map(plan => {
-                const { daily, discount } = timePlanRates(plan, plans);
-                return (
-                  <li key={plan.id}>
-                    <h3>{plan.name}</h3>
-                    <div className="public-plan-price">
-                      <strong>￥{(plan.price_cents / 100).toFixed(2)}</strong>
-                      <span>/ {plan.duration_days} 天</span>
-                    </div>
-                    <span>{daily}</span>
-                    {discount ? <span className="public-plan-discount">{discount}</span> : null}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="public-text" role="status">{plans
-              ? "暂时没有在售套餐，可以先注册试用。"
-              : <>套餐价格暂时没读到，<a href="/pricing">刷新再试</a>。</>}</p>
-          )}
-          <div className="public-pricing-actions">
-            <Button href="/login" type="primary" size="large">注册免费试用</Button>
-            <Link href="/download">下载试用</Link>
+    <MarketingShell showIntro={false} eyebrow="免费试用 · 订阅套餐" title={title} description={description}>
+      <section className="public-container public-pricing-copy" aria-labelledby="pricing-plans">
+        <header className="public-pricing-heading">
+          <h1 className="public-text" id="pricing-plans">订阅套餐</h1>
+          <div className="public-pricing-gift">
+            {signupBonus ? <span><GiftOutlined aria-hidden="true" /> 注册即送 <b>{signupBonus} 元</b> AI 余额</span> : null}
+            <Link href="/login">注册免费试用 <ArrowRightOutlined aria-hidden="true" /></Link>
           </div>
-          <p className="public-release-notice">{AUTO_REPLY_RELEASE_NOTICE}</p>
+        </header>
+        {plans?.length ? (
+          <ul className="public-time-plans">
+            {plans.map(plan => {
+              const { daily, discount, bestValue } = timePlanRates(plan, plans);
+              const next = `/admin/positions?time_plan=${encodeURIComponent(plan.id)}`;
+              return (
+                <li key={plan.id} className={bestValue ? "public-plan-featured" : undefined}>
+                  <div className="public-plan-heading">
+                    <h2>{plan.name}</h2>
+                    {bestValue ? <span>日均最低</span> : null}
+                  </div>
+                  <div className="public-plan-duration"><strong>{plan.duration_days}</strong> 天</div>
+                  <div className="public-plan-price">
+                    <strong><small>￥</small>{(plan.price_cents / 100).toFixed(2)}</strong>
+                    <span>{daily}</span>
+                  </div>
+                  <Link className="public-plan-buy" href={`/login?next=${encodeURIComponent(next)}`} prefetch={false}
+                    aria-label={`订阅${plan.name}，${plan.duration_days} 天`}>
+                    订阅 {plan.duration_days} 天 <ArrowRightOutlined aria-hidden="true" />
+                  </Link>
+                  <div className="public-plan-features">
+                    <span><FileSearchOutlined aria-hidden="true" />AI 简历筛选与分析</span>
+                    <span><RobotOutlined aria-hidden="true" />自动打招呼</span>
+                    <span><ClockCircleOutlined aria-hidden="true" />续费可延长有效期</span>
+                  </div>
+                  {discount ? <span className="public-plan-discount">{discount}</span> : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="public-text" role="status">{plans
+            ? "暂时没有在售套餐，可以先注册试用。"
+            : <>套餐价格暂时没读到，<a href="/pricing">刷新再试</a>。</>}</p>
+        )}
+        <div className="public-pricing-details">
+          <p>套餐可按剩余整天申请退款，已使用不足一天按一天计算。</p>
+          <Link href="/download">下载试用 <ArrowRightOutlined aria-hidden="true" /></Link>
         </div>
+        <p className="public-release-notice">{AUTO_REPLY_RELEASE_NOTICE}</p>
       </section>
     </MarketingShell>
   </>;

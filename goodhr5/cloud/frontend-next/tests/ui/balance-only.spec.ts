@@ -22,7 +22,7 @@ for (const width of [1366, 390]) {
     await page.goto("/admin/positions");
     const balance = page.getByRole("button", { name: "AI余额充值", exact: true });
     await expect(balance).toBeVisible();
-    await expect(balance).toHaveText("AI余额 ￥12");
+    await expect(balance).toHaveText("余额 ￥12");
     await balance.click();
     const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
     await expect(dialog).toBeVisible();
@@ -98,7 +98,7 @@ for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"])
     throw new Error(`余额不足不应调用 ${path}`);
   });
   await page.goto("/admin/positions");
-  await expect(page.getByRole("button", { name: "AI余额充值", exact: true })).toHaveText("AI余额 ￥12");
+  await expect(page.getByRole("button", { name: "AI余额充值", exact: true })).toHaveText("余额 ￥12");
   balance = "0.0522";
   const before = state.calls.length;
   if (entry === "岗位") await page.getByRole("button", { name: "开始", exact: true }).first().click();
@@ -156,4 +156,18 @@ test("余额不足仍可停止自动回复，不额外检查启动余额", async
   await expect.poll(() => stopped).toBe(1);
   expect(walletReads).toBe(readsBeforeStop);
   await expect(page.getByRole("dialog", { name: "余额不足", exact: true })).toHaveCount(0);
+});
+
+test("最后一天到期后自动显示真实按量余额，不显示套餐内部额度", async ({ page }) => {
+  await mockUniformAdmin(page);
+  let expiry = 0;
+  await page.route("**/api/ai-wallet", route => {
+    expiry ||= Date.now() + 3500;
+    const active = Date.now() < expiry;
+    return route.fulfill({ headers, json: { balance: active ? "999.0000" : "0.5200",
+      time_package: { active, expires_at: new Date(expiry).toISOString() } } });
+  });
+  await page.goto("/admin/positions");
+  await expect(page.getByRole("button", { name: "查看套餐或充值" })).toHaveText("剩余 1 天");
+  await expect(page.getByRole("button", { name: "AI余额充值", exact: true })).toHaveText("余额 ￥0.5200");
 });

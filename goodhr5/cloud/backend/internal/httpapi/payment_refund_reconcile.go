@@ -46,41 +46,101 @@ func (s *PaymentService) createAIRefund(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	s.submitReservedRefund(w, r, refund, eligibility.Order, provider)
+}
+
+// createTimeRefund 只按本人当前订单的完整报价预扣天数，微信仍使用原支付单号和原实付金额。
+func (s *PaymentService) createTimeRefund(w http.ResponseWriter, r *http.Request, email, orderNo string, cents int) {
+	store := timeStoreOf(s.aiWallet)
+	provider := s.providers[wechatPayProviderName]
+	if store == nil || provider == nil {
+		writeError(w, 503, "套餐退款暂时没准备好，请稍后再试。")
+		return
+	}
+	options, err := store.TimeRefundOptions(email, s.orders)
+	if err != nil {
+		writeError(w, 503, "套餐退款信息暂时没查清楚，请稍后再试。")
+		return
+	}
+	for _, q := range options {
+		if q.Order.OrderNo != orderNo || q.AvailableCents != cents {
+			continue
+		}
+		refund, err := store.ReserveTimeRefund(PaymentRefund{RefundNo: generatePaymentRefundNo(), OrderNo: orderNo, UserEmail: email, RefundType: refundTypeAITime, AmountCents: cents, DeductedDays: q.DeductedDays}, s.orders)
+		if err != nil {
+			if errors.Is(err, errTimeRefundChanged) {
+				writeError(w, http.StatusConflict, errTimeRefundChanged.Error())
+			} else {
+				log.Printf("[退款] 套餐天数预扣失败 err=%v", err)
+				writeError(w, 500, "套餐天数暂时没核对好，未提交微信退款。")
+			}
+			return
+		}
+		s.submitReservedRefund(w, r, refund, q.Order, provider)
+		return
+	}
+	writeError(w, http.StatusConflict, errTimeRefundChanged.Error())
+}
+
+// resolveAIRefund 将通知、首次请求和后台对账结果交给原订单对应的账本处理。
+func (s *PaymentService) resolveAIRefund(refund PaymentRefund, status, providerID, raw string) (PaymentRefund, error) {
+	if refund.RefundType == refundTypeAITime {
+		store := timeStoreOf(s.aiWallet)
+		if store == nil {
+			return PaymentRefund{}, errors.New("套餐账本暂时不可用")
+		}
+		return store.ResolveTimeRefund(refund, status, providerID, raw, s.orders)
+	}
+	return s.aiWallet.ResolveRefund(refund.RefundNo, status, providerID, raw, s.orders)
+}
+
+// submitReservedRefund 复用微信退款与结果核实流程，未知结果继续查原单，不重复扣减。
+func (s *PaymentService) submitReservedRefund(w http.ResponseWriter, r *http.Request, refund PaymentRefund, order PaymentOrder, provider PaymentProvider) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	result, err := provider.Refund(ctx, refundInput(refund, eligibility.Order))
+	result, err := provider.Refund(ctx, refundInput(refund, order))
 	if err != nil {
 		status := "unknown"
 		if errors.Is(err, ErrRefundRejected) {
 			status = "failed"
 		}
-		stored, storeErr := s.aiWallet.ResolveRefund(refund.RefundNo, status, "", "{}", s.orders)
+		stored, storeErr := s.resolveAIRefund(refund, status, "", "{}")
 		if storeErr != nil {
-			writeError(w, http.StatusInternalServerError, "退款结果暂时没记好，金额已经预留，请先不要重复提交。")
+			writeError(w, http.StatusInternalServerError, "退款结果暂时没记好，对应权益已经预留，请先不要重复提交。")
 			return
 		}
-		if status == "failed" {
-			writeError(w, http.StatusBadGateway, "微信没有受理这次退款，预留本金和赠送已恢复，请稍后再试。")
+		if stored.Status == "failed" {
+			message := "微信没有受理这次退款，预留本金和赠送已恢复，请稍后再试。"
+			if stored.RefundType == refundTypeAITime {
+				message = "微信没有受理这次退款，预扣的套餐天数已恢复。"
+			}
+			writeError(w, http.StatusBadGateway, message)
 			return
 		}
-		writeAIRefundResponse(w, http.StatusAccepted, stored, "退款结果还在核实，金额已预留，请先不要重复提交。")
+		writeAIRefundResponse(w, http.StatusAccepted, stored, "退款结果还在核实，对应权益已预留，请先不要重复提交。")
 		return
 	}
 	stored, err := s.applyAIRefundResult(refund, result)
 	if err != nil {
-		stored, _ = s.aiWallet.ResolveRefund(refund.RefundNo, "unknown", result.ProviderRefundID, "{}", s.orders)
+		stored, _ = s.resolveAIRefund(refund, "unknown", "", "{}")
 		if stored.RefundNo == "" {
 			stored = refund
 		}
-		writeAIRefundResponse(w, http.StatusAccepted, stored, "退款结果还在核实，金额已预留，请先不要重复提交。")
+		writeAIRefundResponse(w, http.StatusAccepted, stored, "退款结果还在核实，对应权益已预留，请先不要重复提交。")
 		return
 	}
 	message := "退款已提交，该笔充值剩余的赠送已收回，到账速度由微信和银行处理进度决定。"
+	if stored.RefundType == refundTypeAITime {
+		message = "套餐退款已提交，已扣减对应天数，请留意微信到账通知。"
+	}
 	if stored.Status == "closed" || stored.Status == "failed" {
 		message = "这次退款没有完成，预留本金和赠送已恢复。"
+		if stored.RefundType == refundTypeAITime {
+			message = "这次退款没有完成，预扣的套餐天数已恢复。"
+		}
 	}
 	if stored.Status == "action_required" {
-		message = "微信退款需要进一步处理，金额已预留，请联系管理员核实。"
+		message = "微信退款需要进一步处理，对应权益已预留，请联系管理员核实。"
 	}
 	writeAIRefundResponse(w, http.StatusOK, stored, message)
 }
@@ -94,7 +154,7 @@ func refundInput(refund PaymentRefund, order PaymentOrder) PaymentProviderRefund
 // writeAIRefundResponse 分别返回实际退款本金与收回赠送金额。
 func writeAIRefundResponse(w http.ResponseWriter, code int, refund PaymentRefund, message string) {
 	writeJSON(w, code, map[string]any{"ok": true, "message": message, "refund": map[string]any{
-		"refund_no": refund.RefundNo, "refund_type": refund.RefundType,
+		"refund_no": refund.RefundNo, "refund_type": refund.RefundType, "deducted_days": refund.DeductedDays,
 		"amount_cents": refund.AmountCents, "amount": centsToYuanString(refund.AmountCents),
 		"revoked_bonus_units": refund.RevokedBonusUnits, "revoked_bonus": aiUnitsToYuanString(refund.RevokedBonusUnits),
 		"status": refund.Status,
@@ -129,7 +189,7 @@ func (s *PaymentService) applyAIRefundResult(refund PaymentRefund, result Paymen
 		// 旧退款没有可靠预扣流水，不能自动宣告资金处理完成或凭空返还。
 		return s.orders.UpdateRefund(refund.RefundNo, "action_required", result.ProviderRefundID, string(raw))
 	}
-	return s.aiWallet.ResolveRefund(refund.RefundNo, status, result.ProviderRefundID, string(raw), s.orders)
+	return s.resolveAIRefund(refund, status, result.ProviderRefundID, string(raw))
 }
 
 // WechatRefundNotify 验签解密退款通知，重复通知由钱包事务保持幂等。
@@ -148,7 +208,7 @@ func (s *PaymentService) WechatRefundNotify(w http.ResponseWriter, r *http.Reque
 		var refund PaymentRefund
 		refund, err = s.orders.ByRefundNo(result.RefundNo)
 		if err == nil {
-			if refund.RefundType != refundTypeAIBalance {
+			if refund.RefundType != refundTypeAIBalance && refund.RefundType != refundTypeAITime {
 				err = errors.New("此通知不是 AI 退款")
 			} else {
 				_, err = s.applyAIRefundResult(refund, result)
@@ -239,13 +299,13 @@ func (s *PaymentService) reconcileAIRefund(ctx context.Context, refund PaymentRe
 	if errors.Is(err, ErrRefundNotFound) && refund.RightsReserved && (refund.Status == "pending" || refund.Status == "unknown") {
 		result, err = provider.Refund(ctx, refundInput(refund, order))
 		if errors.Is(err, ErrRefundRejected) {
-			_, resolveErr := s.aiWallet.ResolveRefund(refund.RefundNo, "failed", "", "{}", s.orders)
+			_, resolveErr := s.resolveAIRefund(refund, "failed", "", "{}")
 			return resolveErr
 		}
 	}
 	if err != nil {
 		// 更新最后核实时间，避免一条异常记录持续占据批次。
-		_, _ = s.aiWallet.ResolveRefund(refund.RefundNo, refund.Status, refund.ProviderRefundID, refund.ResponseData, s.orders)
+		_, _ = s.resolveAIRefund(refund, refund.Status, refund.ProviderRefundID, refund.ResponseData)
 		return fmt.Errorf("退款状态暂未查明")
 	}
 	_, err = s.applyAIRefundResult(refund, result)

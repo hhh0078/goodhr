@@ -130,7 +130,7 @@ func (s *MemoryPaymentStore) ListOpenRefunds(email string) ([]PaymentRefund, err
 	now := time.Now()
 	result := []PaymentRefund{}
 	for _, refund := range s.refunds {
-		if refund.RefundType == refundTypeAIBalance && (email == "" || refund.UserEmail == email) && openRefundStatus(refund.Status) && (email != "" || refundReconcileDue(refund, now)) {
+		if (refund.RefundType == refundTypeAIBalance || refund.RefundType == refundTypeAITime) && (email == "" || refund.UserEmail == email) && openRefundStatus(refund.Status) && (email != "" || refundReconcileDue(refund, now)) {
 			result = append(result, refund)
 		}
 	}
@@ -426,7 +426,7 @@ func refundReconcileDueSQL(now time.Time) (string, []any) {
 func (s *PostgresPaymentStore) ListOpenRefunds(email string) ([]PaymentRefund, error) {
 	dueSQL, dueArgs := refundReconcileDueSQL(time.Now())
 	query := `SELECT ` + paymentRefundColumns + ` FROM payment_refunds
-		WHERE refund_type='ai_balance' AND status IN ('pending','unknown','processing','action_required')
+		WHERE refund_type IN ('ai_balance','ai_time') AND status IN ('pending','unknown','processing','action_required')
 		AND ($1='' OR user_email=$1) AND ($1<>'' OR ` + dueSQL + `) ORDER BY updated_at,refund_no`
 	if email == "" {
 		query += fmt.Sprintf(" LIMIT %d", aiRefundReconcileBatchLimit)
