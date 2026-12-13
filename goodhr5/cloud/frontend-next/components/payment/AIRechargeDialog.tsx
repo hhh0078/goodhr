@@ -14,7 +14,7 @@ import {
   rechargeYuanLabel,
 } from "@/lib/ai-recharge";
 
-/** AIRechargeDialog 同时展示充值档位和订阅套餐，选择其中一项后进入支付。 */
+/** AIRechargeDialog 展示订阅套餐，选中套餐后可进入支付。 */
 export default function AIRechargeDialog({
   open, notice, amount, promotions, loading, onAmountChange, onClose, onConfirm, onModelSaved, onRefund, onRecords,
   mode, customRecharge, timePlans, selectedPlan, onPlanChange, plansError, plansLoading, activePackage,
@@ -60,6 +60,7 @@ export default function AIRechargeDialog({
     >
       <Flex vertical gap={12}>
         {notice ? <Typography.Text role="alert" type="danger" strong>{notice}</Typography.Text> : null}
+        {/* 暂停按量充值，保留固定档位和自定义金额，方便后续恢复。
         <div>
           <ChoiceCards
             label="按量充值"
@@ -97,6 +98,7 @@ export default function AIRechargeDialog({
           ) : null}
           {balanceSelected && activePackage ? <Alert type="info" showIcon title="套餐有效期内优先使用套餐额度；按量充值余额会保留，套餐到期后使用。套餐额度不足请联系作者补充。" style={{ marginTop: 8 }} /> : null}
         </div>
+        */}
         <div>
           {timePlans.length ? (
             <ChoiceCards compact className="goodhr-time-plans" label="订阅套餐" columns={1}

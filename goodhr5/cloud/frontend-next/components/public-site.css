@@ -1122,12 +1122,52 @@
   line-height: 1.8;
 }
 /* app/pricing/page.tsx */
-/* 按量充值采用纯文本说明，沿用官网颜色和容器，不展示旧会员卡片。 */
+/* 注册赠送和订阅套餐沿用官网配色，按可用宽度排列在售档位。 */
 .public-pricing-copy { max-width: 800px; display: grid; gap: 20px; }
 .public-pricing-copy h2 { font-size: clamp(22px, 3vw, 28px); line-height: 1.4; }
 .public-pricing-copy p { font-size: 16px; line-height: 1.8; color: var(--goodhr-text-secondary, #637069); }
 .public-pricing-copy strong { color: var(--goodhr-text, #17251e); }
 .public-pricing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; }
+.public-theme-root .public-pricing-copy .public-release-notice { max-width: none; margin: 4px 0 0; }
+.public-time-plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 24px 16px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.public-time-plans li {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 18px 0 8px;
+  border-top: 1px solid var(--goodhr-border);
+  overflow-wrap: anywhere;
+  color: var(--goodhr-text-secondary);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.public-time-plans h3 { margin: 0; color: var(--goodhr-text); font-size: 18px; }
+.public-plan-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+.public-plan-price strong { font-size: 30px; line-height: 1.35; letter-spacing: -.03em; }
+.public-plan-discount {
+  background: var(--goodhr-primary-soft);
+  color: var(--goodhr-primary-dark);
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (max-width: 599px) {
+  .public-time-plans { gap: 16px; }
+  .public-time-plans li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; padding: 16px 0 0; }
+  .public-plan-price { justify-content: flex-end; }
+  .public-plan-price strong { font-size: 22px; }
+  .public-plan-discount { justify-self: end; }
+}
 .public-pricing-3 {
   padding-bottom: 64px;
 }

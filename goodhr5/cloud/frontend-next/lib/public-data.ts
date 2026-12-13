@@ -3,6 +3,7 @@
 import { normalizeFirefoxTemporaryRelease, type FirefoxTemporaryRelease } from "./firefox-temporary-release";
 import { SITE_URL } from "./seo";
 import { normalizeGuideVideos, type GuideVideo } from "./guide-videos";
+import { publicTimePlans } from "./ai-time-plan-pricing";
 
 export type { FirefoxTemporaryRelease } from "./firefox-temporary-release";
 export type { GuideVideo } from "./guide-videos";
@@ -82,6 +83,30 @@ export async function getPublicStats(): Promise<PublicStatsData> {
   } catch {
     return emptyStats();
   }
+}
+
+/** readPricingData 按次读取官网定价所需的公开配置，单个接口超时不影响另一项展示。 */
+async function readPricingData(path: "/api/payment/time-plans" | "/api/system/app-config") {
+  if (process.env.GOODHR_STATIC_EXPORT === "1") return null;
+  try {
+    const response = await fetch(`${cloudBaseURL()}${path}`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** getPublicPricing 复用支付和注册的配置，只给官网返回在售套餐与有效的注册赠送金额。 */
+export async function getPublicPricing() {
+  const [timePlans, app] = await Promise.all([
+    readPricingData("/api/payment/time-plans"),
+    readPricingData("/api/system/app-config"),
+  ]);
+  const cents = app?.config?.builtin_ai?.signup_bonus_cents;
+  return {
+    plans: publicTimePlans(timePlans?.plans),
+    signupBonus: Number.isSafeInteger(cents) && cents > 0 ? (cents / 100).toFixed(2) : null,
+  };
 }
 
 /** getPublicPlans 在服务端读取无需登录的订阅套餐配置。 */

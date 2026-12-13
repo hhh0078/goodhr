@@ -8,7 +8,7 @@ const headers = { "access-control-allow-origin": "*", "access-control-allow-meth
 const models = [{ id: "synthetic-a", name: "合成低价模型", description: "合成模型说明", input_price_per_1m_cents: 10, output_price_per_1m_cents: 20 }, { id: "synthetic-b", name: "合成视觉模型", description: "仅用于图片能力界面验证", input_price_per_1m_cents: 30, output_price_per_1m_cents: 40 }];
 
 for (const width of [1366, 390]) {
-  test(`余额入口${width}px无会员天数，直接充值并保存动态模型`, async ({ page }, info) => {
+  test(`余额入口${width}px无会员天数，无套餐时只可保存动态模型`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     const state = await mockUniformAdmin(page);
     let config = { base_url: "https://goodhr.58it.cn/api/ai-compatible/v1/chat/completions", api_key: "ghai_synthetic", api_key_set: true, model: models[0].id };
@@ -35,7 +35,8 @@ for (const width of [1366, 390]) {
     await expect(dialog.getByText("输入 ¥0.30 / 输出 ¥0.40 · 每百万 Token", { exact: true })).toBeVisible();
     await expect.poll(() => writes.length).toBe(1);
     expect(config.model).toBe(models[1].id);
-    await expect(dialog.getByRole("button", { name: "去支付", exact: true })).toBeEnabled();
+    await expect(dialog.getByText("暂时没有可购买的套餐。")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "去支付", exact: true })).toBeDisabled();
     await page.screenshot({ path: info.outputPath(`recharge-model-${width}.png`), fullPage: true, animations: "disabled" });
     const box = await dialog.boundingBox();
     expect(box && box.x >= 0 && box.x + box.width <= width).toBeTruthy();

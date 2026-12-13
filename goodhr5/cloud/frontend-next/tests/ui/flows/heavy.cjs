@@ -175,6 +175,8 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
           };
         else if (url.pathname === "/api/config/notification-profile")
           data = { profile: { completed: true } };
+        else if (url.pathname === "/api/positions/running")
+          data = { running: false };
         else if (url.pathname === "/api/positions" && method === "GET")
           data = { positions };
         else if (url.pathname === "/api/positions" && method === "POST") {
@@ -282,9 +284,11 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
                 max_amount_cents: 888,
               },
             };
+        } else if (url.pathname === "/api/payment/time-plans") {
+          data = { plans: [{ id: "qa-trial", name: "测试体验套餐", duration_days: 3, price_cents: 1000 }] };
         } else if (
           url.pathname === "/api/payment/create" ||
-          url.pathname === "/api/payment/ai-balance"
+          url.pathname === "/api/payment/time-plan"
         ) {
           await pause(paymentDelay);
           data = {
@@ -295,7 +299,9 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
             },
             payment: { code_url: "weixin://wxpay/test-only" },
           };
-        } else if (url.pathname === "/api/user-flow/state")
+        } else if (url.pathname === "/api/user-flow")
+          data = { flow: { version: 2, state: "completed", stage: "completed", steps: {} } };
+        else if (url.pathname === "/api/user-flow/state")
           data = { state: "completed", steps: {} };
       }
       return route.fulfill({
@@ -504,23 +510,14 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
     await page.getByRole("button", { name: "新建岗位", exact: true }).click();
     await expectVisible(create, "免费会员新增岗位弹框");
     await create.getByLabel("岗位名称", { exact: true }).fill("免费会员草稿");
-    await create.getByRole("radio", { name: /AI 筛选（会员功能）/ }).click();
-    const memberReminder = page.getByRole("dialog", {
-      name: "该功能需要订阅会员",
-      exact: true,
-    });
-    await expectVisible(memberReminder, "岗位表单内会员提醒弹框打开");
-    await memberReminder.getByRole("button", { name: /^取\s*消$/ }).click();
-    await expectHidden(memberReminder, "会员提醒取消");
-    await expectVisible(create, "取消会员提醒后岗位草稿仍打开");
+    await expectVisible(create.getByText(/统一使用 AI 筛选/), "非会员也可以试用 AI 筛选");
+    await expectHidden(create.getByRole("radio", { name: /AI 筛选（会员功能）/ }), "不再展示旧会员入口");
+    await expectHidden(page.getByRole("dialog", { name: "该功能需要订阅会员" }), "不拦截试用");
     assert.equal(
       await create.getByLabel("岗位名称", { exact: true }).inputValue(),
       "免费会员草稿",
     );
-    await expectVisible(
-      create.getByLabel("关键词", { exact: true }),
-      "会员提醒取消保留关键词模式",
-    );
+    await expectHidden(create.getByLabel("关键词", { exact: true }), "固定 AI 筛选时隐藏关键词模式");
     await page.keyboard.press("Escape");
     subscription.active = true;
     subscription.allow_ai = true;
@@ -528,7 +525,7 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
       waitUntil: "domcontentloaded",
     });
     await expectVisible(
-      page.getByRole("heading", { name: "选择会员套餐", exact: true }),
+      page.getByRole("heading", { name: "订阅会员", exact: true }),
       "会员页面加载",
     );
     await page
@@ -563,16 +560,15 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
       exact: true,
     });
     await expectVisible(recharge, "充值弹框打开");
-    await fillNumber(recharge, "充值金额（元）", 12.34);
+    const trialPlan = recharge.getByRole("radio", { name: /测试体验套餐/ });
+    await trialPlan.check();
     await page.keyboard.press("Escape");
     await expectHidden(recharge, "取消充值弹框");
     await page.getByRole("button", { name: /^充\s*值$/ }).click();
     await expectVisible(recharge, "重新打开充值弹框");
-    assert.equal(
-      await recharge.getByLabel("充值金额（元）", { exact: true }).inputValue(),
-      "12.34",
-    );
-    checks.push("充值取消后草稿金额保留");
+    await expectVisible(trialPlan, "重新加载订阅套餐");
+    assert.ok(await trialPlan.isChecked());
+    checks.push("取消后保留选中的订阅套餐");
     await recharge.getByRole("button", { name: "去支付", exact: true }).click();
     await expectHidden(recharge, "支付理解步骤关闭金额弹框");
     const understanding = page.getByRole("dialog", {
@@ -614,10 +610,10 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
     await expectHidden(qr, "二维码支付弹框关闭");
     await page.setViewportSize({ width: 1440, height: 1050 });
     const rechargeRequest = requests.findLast(
-      (x) => x.path === "/api/payment/ai-balance" && x.method === "POST",
+      (x) => x.path === "/api/payment/time-plan" && x.method === "POST",
     );
-    assert.equal(rechargeRequest.body.amount_yuan, "12.34");
-    checks.push("充值小数金额准确提交");
+    assert.deepEqual(rechargeRequest.body, { plan_id: "qa-trial" });
+    checks.push("订阅套餐编号准确提交");
     await page.getByRole("button", { name: "退款", exact: true }).click();
     const refund = page.getByRole("dialog", { name: "申请退款", exact: true });
     await expectVisible(refund, "退款弹框打开");

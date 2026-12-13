@@ -33,7 +33,8 @@ export default function AIRechargeFlow({ open, notice, wallet, agentBase, onClos
   const [pending, setPending] = useState<PendingRecharge | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [auxiliary, setAuxiliary] = useState<"refund" | "records" | null>(null);
-  const [mode, setMode] = useState<"balance" | "time">("balance");
+  // 按量充值入口已隐藏，未选套餐时不能用默认余额金额下单。
+  const [mode, setMode] = useState<"balance" | "time">("time");
   const [plans, setPlans] = useState<Array<{ id: string; name: string; duration_days: number; price_cents: number; balance_cents: number }>>([]);
   const [selectedPlan, setSelectedPlan] = useState("");
   const [plansError, setPlansError] = useState("");

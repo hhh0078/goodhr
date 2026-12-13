@@ -1,36 +1,71 @@
-/** 本文件展示官网免费试用与按量充值说明，旧会员套餐仅在文件底部注释保留。 */
+/** 本文件按后台配置展示注册赠送的 AI 余额和当前在售的订阅套餐。 */
 import Button from "antd/es/button";
 import type { Metadata } from "next";
 import Link from "next/link";
 import MarketingShell from "@/components/MarketingShell";
 import StructuredData from "@/components/StructuredData";
+import { getPublicPricing } from "@/lib/public-data";
+import { timePlanRates } from "@/lib/ai-time-plan-pricing";
 import { AUTO_REPLY_RELEASE_NOTICE } from "@/lib/recruitment-platforms";
 import { absoluteURL, createPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = createPageMetadata({
-  title: "GoodHR价格 - 免费试用，最低1元起充",
-  description: "GoodHR注册即送体验金额，先免费试用，满意再充值。无需购买会员，最低1元起充；部分模型1元可筛选上千份简历，实际消耗因模型与简历内容而异。",
+  title: "GoodHR 价格与订阅套餐 - 注册免费试用",
+  description: "查看 GoodHR 新用户注册赠送的 AI 余额、在售套餐价格和有效期。先试用 AI 简历筛选，再按招聘周期选择套餐。",
   path: "/pricing",
-  keywords: ["GoodHR价格", "招聘软件免费试用", "AI筛选简历费用", "最低1元起充"],
+  keywords: ["GoodHR价格", "招聘软件免费试用", "AI筛选简历费用", "GoodHR订阅套餐"],
 });
 
-/** PricingPage 以文本说明试用、充值和模型费用，不展示或请求会员套餐。 */
-export default function PricingPage() {
+/** PricingPage 使用本次读取的价格生成页面与搜索摘要，未读取到的金额不作承诺。 */
+export default async function PricingPage() {
+  const { plans, signupBonus } = await getPublicPricing();
+  const title = signupBonus ? `注册即送 ${signupBonus} 元` : "注册免费试用";
+  const description = signupBonus
+    ? "用赠送的 AI 余额试试简历筛选。用得顺手，再按招聘周期选套餐。"
+    : "先试试 AI 简历筛选，用得顺手再按招聘周期选套餐。";
   return <>
-    <StructuredData data={{ "@context": "https://schema.org", "@type": "WebPage", name: "GoodHR免费试用与充值说明", url: absoluteURL("/pricing"), description: "注册即送体验金额，最低1元起充，AI按模型实际用量计费。" }} />
-    <MarketingShell eyebrow="免费试用 · 按量充值" title="最低1元起充，满意再充值" description="注册就送体验金额，先让小助手认真干点活。用得顺手，再决定要不要充值。">
-      <section className="public-pricing-3">
+    <StructuredData data={{
+      "@context": "https://schema.org", "@type": "WebPage", name: "GoodHR 价格与订阅套餐",
+      url: absoluteURL("/pricing"), description: `${title}。${description}`,
+      ...(plans?.length ? { mainEntity: {
+        "@type": "OfferCatalog", name: "GoodHR 订阅套餐",
+        itemListElement: plans.map(plan => ({
+          "@type": "Offer", name: `${plan.name}（${plan.duration_days} 天）`,
+          price: (plan.price_cents / 100).toFixed(2), priceCurrency: "CNY", url: absoluteURL("/pricing"),
+        })),
+      } } : {}),
+    }} />
+    <MarketingShell eyebrow="免费试用 · 订阅套餐" title={title} description={description}>
+      <section className="public-pricing-3" aria-labelledby="pricing-plans">
         <div className="public-container public-pricing-copy">
-          <h2 className="public-text">先免费试用，不用买会员</h2>
-          <p className="public-text">注册即送体验金额，可以先体验 AI 筛选与招聘流程。使用满意了再充值，<strong>最低1元起充</strong>，按实际用量扣费。</p>
-          <h2 className="public-text">1元，也能认真筛简历</h2>
-          <p className="public-text"><strong>部分模型1元可筛选上千份简历。</strong>不同模型价格不同，简历内容长度和分析需求也会影响消耗，实际费用以所选模型及真实用量为准。</p>
-          <p className="public-text">在后台选择适合自己的模型，再开始筛选。先试一试，满意了再让小助手加班。</p>
-          <p className="public-release-notice">{AUTO_REPLY_RELEASE_NOTICE}</p>
+          <h2 className="public-text" id="pricing-plans">订阅套餐</h2>
+          {plans?.length ? (
+            <ul className="public-time-plans">
+              {plans.map(plan => {
+                const { daily, discount } = timePlanRates(plan, plans);
+                return (
+                  <li key={plan.id}>
+                    <h3>{plan.name}</h3>
+                    <div className="public-plan-price">
+                      <strong>￥{(plan.price_cents / 100).toFixed(2)}</strong>
+                      <span>/ {plan.duration_days} 天</span>
+                    </div>
+                    <span>{daily}</span>
+                    {discount ? <span className="public-plan-discount">{discount}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="public-text" role="status">{plans
+              ? "暂时没有在售套餐，可以先注册试用。"
+              : <>套餐价格暂时没读到，<a href="/pricing">刷新再试</a>。</>}</p>
+          )}
           <div className="public-pricing-actions">
             <Button href="/login" type="primary" size="large">注册免费试用</Button>
             <Link href="/download">下载试用</Link>
           </div>
+          <p className="public-release-notice">{AUTO_REPLY_RELEASE_NOTICE}</p>
         </div>
       </section>
     </MarketingShell>
