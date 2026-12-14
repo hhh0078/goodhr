@@ -31,13 +31,15 @@
   "entry_url": "https://h.liepin.com/search/getConditionItem",
   "_comment_entry_url": "主动打招呼流程找人页面地址。",
   "messages_url": "https://h.liepin.com/search/getConditionItem",
-  "_comment_messages_url": "旧配置没有独立消息页地址，接入自动回复前必须补齐。",
+  "_comment_messages_url": "猎聘猎头端通过找人页的联系人抽屉处理未读消息。",
   "scroll_distance": 620,
   "_comment_scroll_distance": "候选人列表每次真实滚轮的基础距离。",
   "max_items": 100,
   "_comment_max_items": "单次最多读取的候选人或会话数量。",
   "behavior": {
     "_comment": "猎聘猎头端页面行为开关。",
+    "auto_reply_send_enter_first": true,
+    "_comment_auto_reply_send_enter_first": "先核验当前岗位、聊天与来信，再按输入框的回车快捷键发送，回执不明时不补发。",
     "candidate_start_from_viewport": true,
     "_comment_candidate_start_from_viewport": "找人页每次启动只读定位当前屏幕首位完整候选人，不查旧断点、不预先滚动；后续翻页仍从新页开头处理。",
     "candidate_identity_field": "platform_candidate_id",
@@ -62,7 +64,7 @@
   "greeting_init_actions": [],
   "_comment_greeting_init_actions": "找人页面初始化动作，当前沿用用户手动准备的页面状态。",
   "message_init_actions": [],
-  "_comment_message_init_actions": "消息页面初始化动作，当前旧版没有可确认的动作。",
+  "_comment_message_init_actions": "聊天列表由平台运行时切换到未读，避免抢先打开其他会话。",
   "filter_actions": [],
   "_comment_filter_actions": "不自动改变用户手动设置的搜索和隐藏条件。",
   "_comment_selectors": "所有页面动作共用的 SelectorSpec 集合。",
@@ -1032,6 +1034,26 @@
       "state": "visible",
       "timeout_ms": 1500,
       "description": "猎聘猎头端联系人项目"
+    },
+    "message.closed_account_ack": {
+      "_comment": "仅处理猎聘明确声明对方已注销的不可读会话，不关闭其他提醒。",
+      "target": { "_comment": "只命中指定注销弹窗。", "selectors": [{ "_comment": "限定注销提示和知道了按钮。", "type": "css", "value": ".ant-im-modal-confirm-warning:has-text('对方已注销账号，信息将不可见') button.ant-im-btn-primary:has-text('知道了')" }] },
+      "state": "visible",
+      "timeout_ms": 400,
+      "description": "猎聘猎头端账号注销提示"
+    },
+    "message.thread_row": {
+      "_comment": "以从列表读取的十六进制会话标识定位。点击时仍按编号定位，不依赖动态列表的旧序号。",
+      "target": { "_comment": "限定在抽屉中的唯一会话。", "selectors": [{ "_comment": "可见联系人的会话标识。", "type": "css", "value": "#im-basic-contact .im-ui-contact-list-item.im-ui-contact-item[data-tlg-ext*='%22{{thread}}%22']" }] },
+      "state": "visible",
+      "timeout_ms": 1200,
+      "description": "猎聘猎头端指定联系人行"
+    },
+    "message.active_thread": {
+      "_comment": "当前展开聊天在联系人列表中的选中行，只读取该可见行的会话属性。",
+      "target": { "_comment": "选中的联系人。", "selectors": [{ "_comment": "当前高亮行。", "type": "css", "value": "#im-basic-contact .im-ui-contact-list-item.im-ui-contact-item.active" }] },
+      "state": "visible", "read_attribute": "data-tlg-ext", "timeout_ms": 650,
+      "description": "猎聘猎头端当前选中会话"
     },
     "message.contact_click_target": {
       "_comment": "联系人行内较小且远离右边缘的姓名点击目标。",

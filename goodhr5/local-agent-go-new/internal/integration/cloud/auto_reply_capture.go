@@ -45,3 +45,31 @@ func (c *Client) BeginAutoReplyCapture(ctx context.Context, credentials AgentCre
 		return tx.Put("conversations", item.ID, item)
 	})
 }
+
+// FinishClosedContactCapture 仅结束平台明确提示已注销的本次采集，不更改消息、资料、发送记录或其他账号的待办。
+func (c *Client) FinishClosedContactCapture(ctx context.Context, cred AgentCredentials, q AutoReplyCandidateLookup, intent AutoReplyCaptureIntent) error {
+	if q.PlatformID == "" || q.PlatformAccountID == "" || q.PlatformThreadID == "" || q.PlatformThreadID != intent.PlatformThreadID {
+		return fmt.Errorf("无法确认已注销会话的采集范围")
+	}
+	return c.autoReplyTransaction(ctx, cred, func(tx *storage.AutoReplyTx) error {
+		rows, err := listAutoReplyEntities[AutoReplyConversation](tx, "conversations", autoReplyFilter("platform_id", q.PlatformID), autoReplyFilter("account_id", q.PlatformAccountID), autoReplyFilter("thread_id", q.PlatformThreadID))
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].CaptureIntent == nil {
+			return nil
+		}
+		item := rows[0]
+		current := *item.CaptureIntent
+		if !current.ReplyAfter.Equal(intent.ReplyAfter) {
+			return nil
+		}
+		current.ReplyAfter = intent.ReplyAfter
+		if current != intent {
+			return nil
+		}
+		item.CaptureIntent = nil
+		item.UpdatedAt = time.Now().UTC()
+		return tx.Put("conversations", item.ID, item)
+	})
+}

@@ -27,14 +27,14 @@ func assertAutoReplyRolloutResponse(t *testing.T, w *httptest.ResponseRecorder) 
 	}
 }
 
-// TestAutoReplyRolloutPlatformPolicy 验证只开放三个平台，空值、未知平台及其余平台均拒绝。
+// TestAutoReplyRolloutPlatformPolicy 验证只开放四个平台，空值、未知平台及其余平台均拒绝。
 func TestAutoReplyRolloutPlatformPolicy(t *testing.T) {
-	for _, id := range []string{"boss", "liepin", "zhaopin", " BOSS "} {
+	for _, id := range []string{"boss", "liepin", "zhaopin", "hliepin", " HLIEPIN ", " BOSS "} {
 		if !autoReplyPlatformOpen(id) {
 			t.Fatalf("应开放的平台被拦截：%q", id)
 		}
 	}
-	for _, id := range []string{"", "hliepin", "51job", "unknown", "boss.example"} {
+	for _, id := range []string{"", "51job", "unknown", "boss.example"} {
 		w := httptest.NewRecorder()
 		if !rejectAutoReplyRollout(w, id) {
 			t.Fatalf("未开放平台被放行：%q", id)
@@ -80,11 +80,14 @@ func TestAutoReplyRolloutRuntimeUsesOwnedPosition(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer rollout-web-token")
 	r.Header.Set("X-GoodHR-Machine-ID", machine)
 	w := httptest.NewRecorder()
+	previous := forwarded.Load()
 	s.runtimeProxy(w, r)
-	assertAutoReplyRolloutResponse(t, w)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "PLATFORM_MISMATCH") || forwarded.Load() != previous {
+		t.Fatalf("猎聘岗位错用 BOSS 页面应在转发前停止：%d %s", w.Code, w.Body.String())
+	}
 }
 
-// newRolloutHTTPFixture 复用真实隔离资料构造已登录并携带本机连接编号的账号，不改变测试库之外的数据。
+// newRolloutHTTPFixture 复用真实隔离资料构造已登录并绑定设备的账号，不改变测试库之外的数据。
 func newRolloutHTTPFixture(t *testing.T) (editableFactFixture, *AutoReplyService, string) {
 	t.Helper()
 	f := newEditableFactFixture(t)
@@ -97,20 +100,20 @@ func newRolloutHTTPFixture(t *testing.T) (editableFactFixture, *AutoReplyService
 	tenants := NewMemoryTenantStore()
 	tenants.tenants[f.tenant] = Tenant{ID: f.tenant, OwnerEmail: email}
 	tenants.members[f.tenant] = []TenantMember{{Email: email, Role: "admin", Status: "active"}}
-
+	agents := NewMemoryAgentStore()
+	if _, err := agents.SaveBinding(AgentBinding{UserEmail: email, MachineID: machine}); err != nil {
+		t.Fatal(err)
+	}
 	positions := NewMemoryPositionStore()
 	positions.positions[f.pos] = Position{ID: f.pos, UserEmail: email, PlatformID: "liepin", Name: "开发工程师"}
-	wallet := NewMemoryAIWalletStore()
-	wallet.balances[email] = minimumPositionAIBalanceUnits
 	s := &AutoReplyService{
-		aiWallet: wallet,
-		auth:     &AuthService{store: auth, superAdmins: map[string]struct{}{email: {}}}, store: f.store,
-		tenants: tenants, positions: positions, subscriptions: NewMemorySubscriptionStore(), systemConfigs: NewMemorySystemConfigStore(),
+		auth: &AuthService{store: auth, superAdmins: map[string]struct{}{email: {}}}, store: f.store,
+		tenants: tenants, agents: agents, positions: positions, subscriptions: NewMemorySubscriptionStore(), systemConfigs: NewMemorySystemConfigStore(),
 	}
 	return f, s, machine
 }
 
-// TestAutoReplyRolloutKeepsAuthenticatedDrain 验证会员到期后仍可停止、查询和提交回执，且继续核对身份与设备编号。
+// TestAutoReplyRolloutKeepsAuthenticatedDrain 验证会员到期后仍可停止、查询和提交回执，且继续核对身份与设备绑定。
 func TestAutoReplyRolloutKeepsAuthenticatedDrain(t *testing.T) {
 	f, s, machine := newRolloutHTTPFixture(t)
 	s.subscriptions.(*MemorySubscriptionStore).items["fact-hr@example.test"] = Subscription{MemberType: memberTypeMax, ExpiresAt: time.Now().Add(-time.Hour)}
@@ -145,7 +148,7 @@ func TestAutoReplyRolloutKeepsAuthenticatedDrain(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.runtimeProxy(w, r)
 		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
-			t.Fatal("停止或回执入口绕过了登录和连接编号校验", w.Code, w.Body.String())
+			t.Fatal("停止或回执入口绕过了登录绑定校验", w.Code, w.Body.String())
 		}
 	}
 	if forwarded.Load() != 3 {
@@ -156,11 +159,11 @@ func TestAutoReplyRolloutKeepsAuthenticatedDrain(t *testing.T) {
 // TestAutoReplyRolloutConfigKeepsExistingEdits 验证历史开启配置可编辑和关闭，任何账号不能从关闭重新开启。
 func TestAutoReplyRolloutUnsupportedConfigKeepsExistingEdits(t *testing.T) {
 	f, s, _ := newRolloutHTTPFixture(t)
-	if _, err := f.db.Exec("UPDATE positions SET platform_id='hliepin' WHERE id=$1", f.pos); err != nil {
+	if _, err := f.db.Exec("UPDATE positions SET platform_id='51job' WHERE id=$1", f.pos); err != nil {
 		t.Fatal(err)
 	}
 	p := s.positions.(*MemoryPositionStore).positions[f.pos]
-	p.PlatformID = "hliepin"
+	p.PlatformID = "51job"
 	s.positions.(*MemoryPositionStore).positions[f.pos] = p
 	const email = "fact-hr@example.test"
 	s.subscriptions.(*MemorySubscriptionStore).items[email] = Subscription{MemberType: memberTypeMax, ExpiresAt: time.Now().Add(time.Hour)}
@@ -223,7 +226,7 @@ func TestAutoReplyRolloutUnsupportedConfigKeepsExistingEdits(t *testing.T) {
 // TestAutoReplyRolloutLegacyEnableChecksLockedRow 验证旧页面等待保存时，行锁内读取到关闭状态就不能重新开启。
 func TestAutoReplyRolloutLegacyEnableChecksLockedRow(t *testing.T) {
 	f := newEditableFactFixture(t)
-	if _, err := f.db.Exec("UPDATE positions SET platform_id='hliepin' WHERE id=$1", f.pos); err != nil {
+	if _, err := f.db.Exec("UPDATE positions SET platform_id='51job' WHERE id=$1", f.pos); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

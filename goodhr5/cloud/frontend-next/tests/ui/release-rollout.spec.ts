@@ -51,16 +51,17 @@ for(const width of [1366,390]) for(const platform of ["boss","liepin","zhaopin",
   await card.getByRole("button",{name:/自动回复设置$/}).click();
   const settings=page.getByRole("dialog",{name:/^自动回复 · /});
   await expect(settings.getByText(AUTO_REPLY_TEST_NOTICE,{exact:true})).toBeVisible();
+  await expect(settings.getByText(/目前支持 .*猎聘猎头端/)).toBeVisible();
   await expect(settings.getByRole("link",{name:"添加作者微信",exact:true})).toHaveAttribute("href","https://goodhr.58it.cn/contact");
   const toggle=settings.getByRole("switch",{name:"开启岗位自动回复",exact:true});
-  if(["boss","liepin","zhaopin"].includes(platform)) {
+  if(["boss","liepin","hliepin","zhaopin"].includes(platform)) {
    await expect(toggle).toBeEnabled();await toggle.click();await expect(toggle).toBeChecked();
   } else {
    await expect(toggle).toBeDisabled();await expect(settings.getByText(AUTO_REPLY_ROLLOUT_MESSAGE,{exact:true})).toBeVisible();
   }
   mkdirSync(output,{recursive:true});await settings.screenshot({path:resolve(output,`auto-reply-${platform}-${width}.png`),animations:"disabled"});
   await settings.getByRole("button",{name:"保存配置",exact:true}).click();await expect(settings).toBeHidden();
-  expect(state.config.enabled).toBe(["boss","liepin","zhaopin"].includes(platform));
+  expect(state.config.enabled).toBe(["boss","liepin","hliepin","zhaopin"].includes(platform));
   await page.getByTestId("auto-reply-global").click();
   const workspace=page.getByRole("dialog",{name:"自动回复",exact:true});
   await expect(workspace.getByText(AUTO_REPLY_TEST_NOTICE,{exact:true})).toBeVisible();
@@ -69,7 +70,7 @@ for(const width of [1366,390]) for(const platform of ["boss","liepin","zhaopin",
 }
 
 test("未开放平台仍可编辑和关闭已有配置，并停止既有运行",async({page})=>{
- const {state}=await rolloutFixture(page,{platform:"hliepin",enabled:true});state.running=true;
+ const {state}=await rolloutFixture(page,{platform:"51job",enabled:true});state.running=true;
  await page.goto("/admin/positions");const card=page.locator('.ant-card[data-position-id="uniform-position-1"]');
  await card.getByRole("button",{name:/自动回复设置$/}).click();const settings=page.getByRole("dialog",{name:/^自动回复 · /});
  await settings.getByRole("textbox",{name:"自动回复岗位描述",exact:true}).fill("保留可编辑正文");

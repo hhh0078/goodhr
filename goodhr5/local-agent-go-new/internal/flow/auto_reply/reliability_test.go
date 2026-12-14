@@ -341,3 +341,65 @@ func TestEnterSendDoesNotAcceptPreviousIdenticalBubble(t *testing.T) {
 		}
 	}
 }
+
+// hunterBatchResponder 将回复提议与送达后的目标复核分开统计，后者不产生新消息。
+type hunterBatchResponder struct {
+	reliabilityResponder
+	reviews int
+}
+
+// Reply 模拟候选人问答和送达后的只读目标复核。
+func (r *hunterBatchResponder) Reply(ctx context.Context, input ReplyContext) (ReplyDecision, error) {
+	if input.ConditionsOnly && input.MessageFollowup {
+		r.reviews++
+		return ReplyDecision{}, nil
+	}
+	return r.reliabilityResponder.Reply(ctx, input)
+}
+
+// TestHunterUnreadBatchLedger 让一百条合成来信经过岗位匹配、批次提议、重新核对、发送账本和回读，重放不再提议。
+func TestHunterUnreadBatchLedger(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auto-reply/agent/positions/position/snapshot" {
+			t.Errorf("意外请求 %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"position":{"id":"position","platform_id":"hliepin","name":"开发工程师"},"config":{"position_id":"position","enabled":true,"version":1},"company_profile":{"id":"company"},"subscription":{"active":true,"allow_auto_reply":true}}`))
+	}))
+	defer server.Close()
+	flow, p := newReliabilityFlow(t, server.URL)
+	p.Platform.ID = "hliepin"
+	p.Platform.Behavior.AutoReplySendEnterFirst = true
+	p.Request.PlatformAccountID = shared.AutoReplyAccountKey("hliepin", "合成账号")
+	flow.Browser = &autoReplyBrowserStub{pages: []contract.PageInfo{{URL: "https://h.liepin.com/", PageID: "0", Current: true}}}
+	positions := []cloud.AutoReplyPositionSnapshot{{Position: cloud.AutoReplyPosition{ID: "position", Name: "开发工程师"}, Config: cloud.PositionAutoReplyConfig{Version: 1}}}
+	ctx := context.Background()
+	for i := 0; i < 50; i++ {
+		thread := fmt.Sprintf("%032x", i+1)
+		item := model.Conversation{Key: thread, PlatformThreadID: thread, Name: "同名", CommunicationPosition: "开发工程师"}
+		msgs := []model.ConversationMessage{{PlatformMessageID: "a", Direction: "candidate", MessageType: "text", TextContent: "你好"}, {PlatformMessageID: "b", Direction: "candidate", MessageType: "text", TextContent: "可以聊聊岗位吗？"}}
+		reply := fmt.Sprintf("你好，可以聊聊第%d个项目吗？", i+1)
+		responder := &hunterBatchResponder{reliabilityResponder: reliabilityResponder{decision: ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: reply}}}}}
+		flow.Responder = responder
+		runtime := &answeringRuntime{autoReplyRuntimeStub: &autoReplyRuntimeStub{opened: model.AutoReplyConversationSnapshot{CandidateName: item.Name, PlatformThreadID: thread, PlatformCandidateID: "candidate-" + thread, CommunicationPosition: item.CommunicationPosition, Messages: msgs, HistoryComplete: true}, latestBefore: msgs[1]}}
+		if err := flow.processConversation(ctx, p, runtime, positions, item, nil, &shared.Stats{}); err != nil {
+			t.Fatal(i, err)
+		}
+		if len(runtime.replies) != 1 || runtime.replies[0] != reply || responder.calls != 1 || len(responder.pending) != 2 {
+			t.Fatalf("第%d次未合并两条来信：回复 %d，模型 %d，待处理 %d", i, len(runtime.replies), responder.calls, len(responder.pending))
+		}
+		state, err := flow.Cloud.AutoReplyCandidateState(ctx, credentials(p), cloud.AutoReplyCandidateLookup{PlatformID: p.Platform.ID, PlatformAccountID: p.Request.PlatformAccountID, PlatformThreadID: thread})
+		if err != nil || state.Conversation == nil {
+			t.Fatal("缺少会话账本", i, err)
+		}
+		status, claimed, err := flow.Cloud.ClaimAutoReplySend(ctx, credentials(p), state.Conversation.ID, "b", reply, 1)
+		if err != nil || claimed || status != "sent" {
+			t.Fatalf("第%d次回执无效 %v %v %s", i, err, claimed, status)
+		}
+		reviews := responder.reviews
+		runtime.opened.Messages = append(msgs, runtime.latestAfter)
+		if err = flow.processConversation(ctx, p, runtime, positions, item, nil, &shared.Stats{}); err != nil || len(runtime.replies) != 1 || responder.calls != 1 || responder.reviews != reviews {
+			t.Fatalf("第%d次重放未跳过 %v %d %d", i, err, len(runtime.replies), responder.calls)
+		}
+	}
+}

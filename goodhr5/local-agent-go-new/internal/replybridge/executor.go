@@ -99,6 +99,8 @@ func (e *Executor) Execute(ctx context.Context, command Command) Result {
 			result.Code = "REPLY_SUPERSEDED"
 		} else if errors.Is(err, model.ErrAutoReplyOnlineProfileUnavailable) {
 			result.Code = "ONLINE_PROFILE_UNAVAILABLE"
+		} else if errors.Is(err, model.ErrAutoReplyAccountClosed) {
+			result.Code = "CONTACT_ACCOUNT_CLOSED"
 		} else if errors.Is(err, model.ErrAutoReplyConversationNotOpen) {
 			result.Code = "CONVERSATION_NOT_OPEN"
 		} else if errors.Is(err, model.ErrAutoReplyResumeRequestUnavailable) {

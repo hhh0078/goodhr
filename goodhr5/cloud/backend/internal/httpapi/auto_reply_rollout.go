@@ -7,15 +7,15 @@ import (
 	"strings"
 )
 
-const autoReplyRolloutMessage = "这个平台暂未开放自动回复，目前仅支持 BOSS直聘、猎聘企业端和智联招聘。"
+const autoReplyRolloutMessage = "这个平台暂未开放自动回复，目前仅支持 BOSS直聘、猎聘企业端、猎聘猎头端和智联招聘。"
 const autoReplyRolloutCode = "AUTO_REPLY_ROLLOUT_CLOSED"
 
 var errAutoReplyRolloutClosed = errors.New(autoReplyRolloutMessage)
 
-// autoReplyPlatformOpen 仅允许已确认开放的三个平台，空值和未知平台默认拒绝。
+// autoReplyPlatformOpen 仅允许已确认开放的四个平台，空值和未知平台默认拒绝。
 func autoReplyPlatformOpen(platformID string) bool {
 	switch strings.ToLower(strings.TrimSpace(platformID)) {
-	case "boss", "liepin", "zhaopin":
+	case "boss", "liepin", "hliepin", "zhaopin":
 		return true
 	default:
 		return false

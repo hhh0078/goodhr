@@ -23,7 +23,7 @@ export const RECRUITMENT_PLATFORM_FACTS = [
     automationStatus: "已接入",
     automationDescription: "按岗位与搜索条件查找候选人，筛选后继续沟通；入库后可另行记录客户岗位的推荐进度。",
     resumeImportDescription: "简历插件支持猎头端候选人资料导入。",
-    autoReplyStatus: "暂未开放",
+    autoReplyStatus: "测试开放",
   },
   {
     id: "zhaopin",
@@ -47,4 +47,4 @@ export const RECRUITMENT_PLATFORM_SUMMARY =
   "招聘自动化已接入 BOSS直聘、猎聘企业端、猎聘猎头端和智联招聘；前程无忧（51job）人才推荐、搜索人才页已接入新版客户端，本次 Mac 安装包已更新，Windows 安装包随后更新。简历插件继续独立支持导入，各项能力以正式客户端和控制台为准。";
 
 export const AUTO_REPLY_RELEASE_NOTICE =
-  "自动回复正在测试中，目前仅支持 BOSS直聘、猎聘企业端和智联招聘。建议先添加作者微信后再使用，遇到问题可以及时联系作者。";
+  "自动回复正在测试中，目前仅支持 BOSS直聘、猎聘企业端、猎聘猎头端和智联招聘。建议先添加作者微信后再使用，遇到问题可以及时联系作者。";

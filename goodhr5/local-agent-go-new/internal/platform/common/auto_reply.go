@@ -23,6 +23,7 @@ type ConfiguredAutoReplyAdapter struct {
 	ParseCandidateID   func(string) string
 	CleanPosition      func(string) string
 	PositionMatches    func(string, string) bool
+	CheckOpenBlock     func(context.Context, model.Browser, model.Config) error
 }
 
 // InitializeConfiguredAutoReplyPage 清理遗留附件、聊天框和联系人列表。
@@ -428,6 +429,11 @@ func waitConfiguredAutoReplyConversation(ctx context.Context, browser model.Brow
 		name, found, err := ReadOptional(ctx, browser, cfg, "message.current_name")
 		if err != nil {
 			return "", "", err
+		}
+		if !found && adapter.CheckOpenBlock != nil {
+			if err = adapter.CheckOpenBlock(ctx, browser, cfg); err != nil {
+				return "", "", err
+			}
 		}
 		if found && CandidateNamesMatch(expectedName, name) {
 			position, _, readErr := ReadOptional(ctx, browser, cfg, "message.current_position")

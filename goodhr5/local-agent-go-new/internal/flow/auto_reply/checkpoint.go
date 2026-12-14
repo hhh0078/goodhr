@@ -29,6 +29,7 @@ type openAutoReplyConversation struct {
 
 // runLoop 持续读取实时开关和岗位快照，关闭后处理完当前会话再退出。
 func (f *Flow) runLoop(ctx context.Context, prepared shared.PreparedTask, runtime model.Runtime, replyRuntime model.AutoReplyRuntime, stats *shared.Stats) error {
+	f.closedContacts = nil
 	errorPolicy := &shared.ConsecutiveErrorPolicy{}
 	var openConversation *openAutoReplyConversation
 	historyRefreshQueued := false
@@ -292,6 +293,10 @@ func (f *Flow) processCheckpoint(ctx context.Context, prepared shared.PreparedTa
 			return processed, openConversation, nil
 		}
 		threadID := persistentConversationThreadID(conversation.PlatformThreadID, conversation.Key)
+		contact := [3]string{prepared.Platform.ID, firstNonEmpty(prepared.Request.PlatformAccountID, conversation.PlatformAccountID), threadID}
+		if f.closedContacts[contact] {
+			continue
+		}
 		review, hasReview := reviews[threadID]
 		if hasReview && conversation.ReplyAfter.IsZero() {
 			conversation.ReplyAfter, conversation.WitnessDigest = review.After, review.WitnessDigest
@@ -332,14 +337,26 @@ func (f *Flow) processCheckpoint(ctx context.Context, prepared shared.PreparedTa
 				return processed, openConversation, ackErr
 			}
 		}
-		// 未核实到删除后的新入站时只计跳过，保留名额给列表后面的会话。
-		if errors.Is(err, storage.ErrAutoReplyCandidateDeleted) {
+		// 平台明确告知注销时只跳过本会话，不能反复点击仍带未读数字的联系人。
+		if errors.Is(err, model.ErrAutoReplyAccountClosed) {
+			if f.closedContacts == nil {
+				f.closedContacts = make(map[[3]string]bool)
+			}
+			f.closedContacts[contact] = true
+			errorPolicy.ResetFor("conversation:" + threadID)
+		}
+		// 没有可读来信时只计跳过，保留名额给列表后面的会话。
+		if errors.Is(err, storage.ErrAutoReplyCandidateDeleted) || errors.Is(err, model.ErrAutoReplyAccountClosed) {
 			stats.Processed = countBefore
 			stats.Skipped++
 			if openConversation == current {
 				openConversation = nil
 			}
-			f.log(prepared.Request.TaskID, "process_conversation", "skipped", startedAt, nil)
+			var reason error
+			if errors.Is(err, model.ErrAutoReplyAccountClosed) {
+				reason = model.ErrAutoReplyAccountClosed
+			}
+			f.log(prepared.Request.TaskID, "process_conversation", "skipped", startedAt, reason)
 			continue
 		}
 		processed++

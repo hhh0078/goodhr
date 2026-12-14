@@ -112,6 +112,7 @@ type ReplyDecision struct {
 
 // Flow 组装自动回复主流程依赖。
 type Flow struct {
+	closedContacts      map[[3]string]bool // 本次任务中平台明确提示注销的账号，按平台、招聘账号和会话隔离。
 	serverAnswers       map[string][]cloud.AutoReplyAnswer
 	Browser             Browser
 	Store               *storage.Store
