@@ -145,6 +145,84 @@ test("当前账号返回401仍清理自身Token并保留原来的返回地址", 
   });
 });
 
+const waitingForAccount = {
+  agent_version: "6.3.4.6", platform: "win-x64", node_installed: true, camoufox_installed: false,
+  install_progress: { component: "camoufox", stage: "queued", running: false, percent: 0 },
+};
+
+test("6.3.4.6 首次检查和安装时重启都只确认一次当前账号，不重复安装", async () => {
+  const base = "http://127.0.0.1:43139";
+  const token = "synthetic-legacy";
+  for (const restart of [false, true]) {
+    await withFakeAgent("43139", { storage: { goodhr5_access_token: token } }, async (api, calls, values) => {
+      let confirmed = false;
+      globalThis.fetch = async (url, options) => {
+        const path = new URL(url).pathname;
+        calls.push(path);
+        if (path.endsWith("/install")) {
+          return Response.json({ ok: false, error: { code: "SESSION_BIND_REQUIRED", message: "请刷新后台重新连接账号" } }, { status: 401 });
+        }
+        if (path.endsWith("/session") || path.endsWith("/bind")) {
+          assert.equal(options.method, "POST");
+          assert.deepEqual(JSON.parse(options.body), { token });
+          if (path.endsWith("/bind")) confirmed = true;
+          return Response.json({ ok: true });
+        }
+        return Response.json({ ok: true, data: confirmed
+          ? { camoufox_installed: true, install_progress: { stage: "installed", running: false } }
+          : waitingForAccount });
+      };
+      if (restart) await api.startRuntimeInstall(base, {}, token);
+      else await api.ensureLocalAgentReady(base);
+      assert.deepEqual(calls, [
+        ...(restart ? ["/api/v1/runtime/install"] : []),
+        "/api/v1/cloud/session", "/api/v1/runtime/status", "/api/v1/session/bind", "/api/v1/runtime/status",
+      ]);
+      assert.equal(values.get("goodhr5_access_token"), token);
+    });
+  }
+});
+
+test("新版、未知版本、安装中、检查失败或切换账号时不调用旧版确认接口", async () => {
+  const token = "synthetic-current";
+  await withFakeAgent("43139", { storage: { goodhr5_access_token: token } }, async (api, _calls, values) => {
+    for (const changes of [
+      { agent_version: "6.3.4.18" }, { agent_version: "6.3.4.27" }, { agent_version: "" },
+      { camoufox_installed: true }, { install_progress: { ...waitingForAccount.install_progress, running: true } },
+      { install_progress: { ...waitingForAccount.install_progress, stage: "failed" } }, { install_progress: null },
+      { install_progress: { ...waitingForAccount.install_progress, component: "node_runtime" } }, {},
+    ]) {
+      const switched = !Object.keys(changes).length;
+      globalThis.fetch = async (url) => {
+        assert.equal(new URL(url).pathname, "/api/v1/runtime/status");
+        if (switched) values.set("goodhr5_access_token", "other-account");
+        return Response.json({ ...waitingForAccount, ...changes });
+      };
+      const request = api.readRuntimeAfterSession("http://127.0.0.1:43139", token);
+      if (switched) await assert.rejects(request, /登录账号已变化/);
+      else await request;
+    }
+  });
+});
+
+test("普通安装错误原样返回，重新连接后仍未启动检查时立即给出升级建议", async () => {
+  const token = "synthetic-current";
+  await withFakeAgent("43139", { storage: { goodhr5_access_token: token } }, async (api) => {
+    for (const code of ["AUTH_EXPIRED", "SESSION_BIND_REQUIRED"]) {
+      const paths = [];
+      globalThis.fetch = async (url) => {
+        const path = new URL(url).pathname;
+        paths.push(path);
+        if (path.endsWith("/install")) return Response.json({ ok: false, error: { code, message: "原始错误" } }, { status: 401 });
+        return Response.json(path.endsWith("/status") ? waitingForAccount : { ok: true });
+      };
+      const request = api.startRuntimeInstall("http://127.0.0.1:43139", {}, token);
+      await assert.rejects(request, code === "AUTH_EXPIRED" ? /原始错误/ : /更新 GoodHR 本地程序/);
+      assert.equal(paths.length, code === "AUTH_EXPIRED" ? 1 : 5);
+    }
+  });
+});
+
 test("同端口重启后每次打开先同步会话，检查完成后才请求打开", async () => {
   await withFakeAgent("43139", { storage: { goodhr5_access_token: "synthetic-rebind" } }, async (api) => {
     const paths = [];

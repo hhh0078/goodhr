@@ -63,6 +63,7 @@ import {
   captureLocalAgentPortFromURL,
   cloudRequest,
   getToken,
+  readRuntimeAfterSession,
   detectLocalAgent,
   formatDate,
   localRequest,
@@ -319,13 +320,14 @@ export default function AdminApp({ children }: { children: ReactNode }) {
         agentBaseRef.current = nextBase;
         setAgentBase(nextBase);
         setAgentVersion("");
-        await syncCloudSessionToLocalAgent(nextBase);
+        const token = getToken();
+        await syncCloudSessionToLocalAgent(nextBase, 45000, token);
         void reportUserFlow({
           step: "agent_detected",
           source: "frontend_agent_probe",
         });
         const [runtimeResult, healthResult] = await Promise.allSettled([
-          localRequest(nextBase, "/api/v1/runtime/status"),
+          readRuntimeAfterSession(nextBase, token),
           localRequest(nextBase, "/health"),
         ]);
         const health =

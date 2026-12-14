@@ -666,6 +666,62 @@ test("教程等首轮结果时掉线，去组件页下载后仍续读原岗位",
   await expect.poll(() => calls.some(({ path }) => path === `/api/v1/local/positions/${positionId}/status`)).toBe(true);
 });
 
+test.describe("旧版本地程序的浏览器检查", () => {
+  const token = "synthetic-legacy-session";
+  test.use({ storageState: { cookies: [], origins: [{
+    origin: new URL(process.env.UI_TEST_BASE_URL || "http://127.0.0.1:5190").origin,
+    localStorage: [{ name: "goodhr5_access_token", value: token }],
+  }] } });
+
+  for (const width of [1366, 390]) {
+    test(`6.3.4.6 ${width === 1366 ? "连接时" : "安装遇到进程重启时"}自动恢复检查 ${width}px`, async ({ page }, testInfo) => {
+      const calls = await mockSession(page, { signedOut: true, tutorialState: "completed" });
+      await page.setViewportSize({ width, height: 900 });
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
+      const asset = { version: "synthetic", url: "https://example.invalid/runtime.zip", sha256: "a".repeat(64) };
+      const restart = width === 390;
+      let pending = !restart, completed = false, confirmations = 0, attempts = 0;
+      await page.route("**/api/runtime/config", (route) => route.fulfill({ headers, json: { config: { runtime_components: {
+        node_runtime: { "win-x64": asset }, camoufox: { "win-x64": asset },
+      } } } }));
+      await page.route("**/api/v1/runtime/status", (route) => route.fulfill({ headers, json: { ok: true, data: {
+        agent_version: "6.3.4.6", platform: "win-x64", node_installed: true, camoufox_installed: completed,
+        system_runtime: { required: true, ready: true },
+        install_progress: {
+          component: "camoufox", stage: completed ? "installed" : pending ? "queued" : "idle",
+          running: confirmations > 0 && !completed, percent: completed ? 100 : confirmations ? 1 : 0,
+          message: completed ? "检查完成" : confirmations ? "正在检查浏览器修补包，请稍等" : "正在等账号连接，随后自动检查浏览器修补包",
+        },
+      } } }));
+      await page.route("**/api/v1/runtime/install", async (route) => {
+        if (route.request().method() === "OPTIONS") return route.fallback();
+        attempts++;
+        pending = true;
+        await route.fulfill({ status: 401, headers, json: { ok: false, error: { code: "SESSION_BIND_REQUIRED", message: "请刷新后台重新连接账号，再检查浏览器更新" } } });
+      });
+      await page.route("**/api/v1/session/bind", async (route) => {
+        if (route.request().method() === "OPTIONS") return route.fallback();
+        expect(route.request().postDataJSON()).toEqual({ token });
+        expect(calls.filter(({ path }) => path === "/api/v1/cloud/session").length).toBeGreaterThanOrEqual(restart ? 2 : 1);
+        confirmations++;
+        await route.fulfill({ headers, json: { ok: true, data: {} } });
+      });
+      await page.goto("/admin/accounts");
+      const dialog = page.getByRole("dialog", { name: "准备必要组件", exact: true });
+      if (restart) await dialog.locator('[data-onboarding="runtime-install"]').click();
+      await expect(dialog.getByText("正在检查浏览器修补包，请稍等")).toBeVisible();
+      await expect(dialog.getByText("未安装", { exact: true })).toHaveCount(0);
+      await expect(dialog.getByText(/请刷新后台/)).toHaveCount(0);
+      await expect(dialog).toHaveCSS("transform", "none");
+      await page.screenshot({ path: testInfo.outputPath(`legacy-check-${width}.png`), animations: "disabled" });
+      completed = true;
+      await expect(dialog).toBeHidden();
+      expect(confirmations).toBe(1);
+      expect(attempts).toBe(restart ? 1 : 0);
+    });
+  }
+});
+
 test("必要组件缺失时不能用遮罩或 Escape 关闭弹窗", async ({ page }) => {
   await mockSession(page, { missingRuntime: true, tutorialState: "completed" });
   await page.goto("/admin/accounts");

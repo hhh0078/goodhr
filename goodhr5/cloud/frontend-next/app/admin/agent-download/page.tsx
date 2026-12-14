@@ -8,7 +8,7 @@ import {
 } from "@ant-design/icons";
 import styles from "./page.module.css";
 import { useEffect, useState } from "react";
-import { cloudRequest, localRequest } from "@/lib/admin-api";
+import { cloudRequest, getToken, localRequest, startRuntimeInstall } from "@/lib/admin-api";
 import {
   buildRuntimeInstallPayload,
   missingRequiredRuntimeURLs,
@@ -76,6 +76,7 @@ export default function AgentDownloadPage() {
     }
     setLoading(true);
     try {
+      const token = getToken();
       let config: unknown = onboardingConfig;
       let missing = missingRequiredRuntimeURLs(
         config,
@@ -94,10 +95,7 @@ export default function AgentDownloadPage() {
           `运行组件下载地址没拿到：${missing.join("、")}。我重新拉了一次还是空，请检查系统配置。`,
         );
       }
-      await localRequest(agentBase, "/api/v1/runtime/install", {
-        method: "POST",
-        body: buildRuntimeInstallPayload(config),
-      });
+      await startRuntimeInstall(agentBase, buildRuntimeInstallPayload(config), token);
       await waitForRuntimeInstall(
         () => localRequest(agentBase, "/api/v1/runtime/status"),
         (status) => setRuntime(status),

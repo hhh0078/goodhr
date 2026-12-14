@@ -8,7 +8,7 @@ import {
 import { DownloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Flex, Progress, Tag, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cloudRequest, localRequest } from "@/lib/admin-api";
+import { cloudRequest, getToken, localRequest, startRuntimeInstall } from "@/lib/admin-api";
 import { subscribeOnboardingEvents } from "@/lib/onboarding-events";
 import {
   buildRuntimeInstallPayload,
@@ -69,6 +69,10 @@ export default function RequiredRuntimeInstaller({
       components.some((item) => !item.installed),
   );
   const running = Boolean(installing || progress?.running);
+  // 本地程序在首次校验通过前会暂时报未安装，此时还不能判断是否需要下载。
+  const browserCheck = progress.component === "camoufox" && ["queued", "check"].includes(progress.stage);
+  const checkingBrowser = browserCheck && progress.running;
+  const browserLabel = checkingBrowser ? "检查中" : "等账号连接";
   useAdminOverlay(visible || (!deferred && (running || checkingSystem)));
   const percent = clampPercent(progress?.percent);
   const progressBytes = progress?.received
@@ -107,6 +111,7 @@ export default function RequiredRuntimeInstaller({
     setError("");
     startPolling();
     try {
+      const token = getToken();
       let config = onboardingConfig;
       let missing = missingRequiredRuntimeURLs(config, runtime?.platform);
       if (missing.length) {
@@ -119,10 +124,7 @@ export default function RequiredRuntimeInstaller({
           `运行组件下载地址没拿到：${missing.join("、")}。我重新拉了一次还是空，请检查系统配置。`,
         );
       }
-      await localRequest(agentBase, "/api/v1/runtime/install", {
-        method: "POST",
-        body: buildRuntimeInstallPayload(config),
-      });
+      await startRuntimeInstall(agentBase, buildRuntimeInstallPayload(config), token);
       const finalStatus = await waitForRuntimeInstall(
         () => localRequest(agentBase, "/api/v1/runtime/status"),
         (status) => setRuntime(status),
@@ -253,7 +255,7 @@ export default function RequiredRuntimeInstaller({
         本地程序需要这些组件才能控制浏览器。没装好前，我先拦一下，免得岗位运行跑到半路掉链子。
       </Typography.Paragraph>
       <Tag color={running || checkingSystem ? "warning" : "error"}>
-        {running ? "安装中" : checkingSystem ? "检查中" : "必须完成"}
+        {checkingBrowser || checkingSystem ? "检查中" : running ? "安装中" : "必须完成"}
       </Tag>
       <Flex vertical gap={10} style={{ marginBlock: 20 }}>
         {components.map((item) => (
@@ -265,7 +267,9 @@ export default function RequiredRuntimeInstaller({
                   ? "已可用"
                   : item.key === "system_runtime"
                     ? "需安装或修复"
-                    : "未安装"}
+                    : item.key === "camoufox" && browserCheck
+                      ? browserLabel
+                      : "未安装"}
               </Tag>
             </Flex>
           </Card>
@@ -315,7 +319,7 @@ export default function RequiredRuntimeInstaller({
       ) : running || progress?.message ? (
         <Card size="small" style={{ marginTop: 16 }}>
           <Typography.Text strong>
-            {runtimeProgressTitle(progress?.stage)}
+            {browserCheck ? "检查浏览器组件" : runtimeProgressTitle(progress?.stage)}
           </Typography.Text>
           <Progress percent={percent} />
           <Typography.Paragraph type="secondary">
@@ -327,7 +331,17 @@ export default function RequiredRuntimeInstaller({
         </Card>
       ) : null}
       {error ? (
-        <Alert type="error" title={error} showIcon style={{ marginTop: 16 }} />
+        <Alert
+          type="error"
+          title={error}
+          showIcon
+          style={{ marginTop: 16 }}
+          description={browserCheck && !running ? (
+            <Typography.Link href="/download" target="_blank" rel="noreferrer">
+              下载新版 GoodHR 本地程序
+            </Typography.Link>
+          ) : null}
+        />
       ) : null}
       {missingDownloadable ? (
         <Button
@@ -339,7 +353,7 @@ export default function RequiredRuntimeInstaller({
           onClick={() => void installRuntime()}
           style={{ marginTop: 20 }}
         >
-          {running ? "正在安装..." : "安装必要组件"}
+          {checkingBrowser ? "正在检查..." : running ? "正在安装..." : "安装必要组件"}
         </Button>
       ) : null}
     </Modal>
