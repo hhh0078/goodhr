@@ -130,3 +130,11 @@ test("旧模式或云端重建标记任一命中即拦截，展示转换与缺�
     { common_config: { mode_default: "ai", detail_mode: "dom" } },
   ]) assert.equal(positionRequiresRecreate(position), false);
 });
+
+test("新版关键词可运行，BOSS 为图片回退保留 AI 检查，旧详情仍然拦截", () => {
+  const position = { platform_id: "boss", common_config: { mode_default: "keyword", detail_mode: "ai" }, keyword_config: { rules_version: "v1" } };
+  assert.equal(positionRequiresRecreate(position), false);
+  assert.equal(positionUsesAI(position), true);
+  assert.equal(positionUsesAI({ ...position, platform_id: "liepin" }), false);
+  assert.equal(positionRequiresRecreate({ ...position, common_config: { ...position.common_config, detail_mode: "ocr" } }), true);
+});

@@ -3,11 +3,13 @@ package greeting
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"goodhr5/local-agent-go-new/internal/browser/contract"
 	"goodhr5/local-agent-go-new/internal/flow/shared"
@@ -16,49 +18,119 @@ import (
 	"goodhr5/local-agent-go-new/internal/system/failurediag"
 )
 
-// readDetailWithOCR 截取当前详情页并在本地识别文字。
-func (f *Flow) readDetailWithOCR(ctx context.Context, prepared shared.PreparedTask, candidate model.Candidate, detail model.CandidateDetail, clean func(string) string) (model.CandidateDetail, error) {
-	parts, err := f.captureDetailScreenshots(ctx, prepared, candidate)
-	if err != nil {
-		return detail, err
-	}
-	ocrTexts := make([]string, 0, len(parts))
-	for _, part := range parts {
-		result, recognizeErr := f.OCR.Recognize(ctx, part.Path)
-		if recognizeErr != nil {
-			if ocr.IsNoText(recognizeErr) {
-				continue
-			}
-			return detail, recognizeErr
-		}
-		if text := clean(result.Text); text != "" {
-			ocrTexts = append(ocrTexts, text)
-			shared.ReportProgress(f.Logger, prepared.Request.TaskID, fmt.Sprintf("OCR 已识别 %s：%d 字", part.Filename, len([]rune(text))))
-		}
-	}
-	if len(ocrTexts) == 0 {
-		return detail, &ocr.Error{Code: ocr.ErrorNoText, Message: "候选人详情截图没有识别到文字"}
-	}
-	// DOM 和每份 OCR 分别清理后才合并，避免 DOM 页尾标记截掉后续 OCR 正文。
-	detail.Text = strings.TrimSpace(detail.Text + "\n" + strings.Join(ocrTexts, "\n"))
-	return detail, nil
+// detailOCR 复用本地常驻 OCR 进程，支持按截图设置超时。
+type detailOCR interface {
+	Ready() error
+	Recognize(context.Context, string) (ocr.Result, error)
 }
 
-// readDetailImages 读取候选人详情分段截图，供多模态 AI 在本次任务内使用。
-func (f *Flow) readDetailImages(ctx context.Context, prepared shared.PreparedTask, candidate model.Candidate) ([][]byte, error) {
+// readableDetail 检查清洗后是否仍有可用的中英文正文，避免标点、页码或空片段被当作成功。
+func readableDetail(text string) bool {
+	letters := 0
+	for _, r := range text {
+		if unicode.IsLetter(r) {
+			letters++
+		}
+		if letters >= 4 {
+			return true
+		}
+	}
+	return false
+}
+
+// recognizeParts 严格逐段读取，任一段失败即放弃所有局部结果，不能拿半份简历判断排除词。
+func (f *Flow) recognizeParts(ctx context.Context, parts []contract.ScreenshotPart, clean func(string) string) (string, string) {
+	if f.OCR == nil || f.OCR.Ready() != nil {
+		return "", "本地 OCR 组件不可用"
+	}
+	var texts []string
+	for index, part := range parts {
+		partCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		result, err := f.OCR.Recognize(partCtx, part.Path)
+		timedOut := errors.Is(err, context.DeadlineExceeded) || partCtx.Err() != nil
+		cancel()
+		text := strings.TrimSpace(clean(result.Text))
+		switch {
+		case timedOut:
+			return "", fmt.Sprintf("本地 OCR 第 %d 段超时", index+1)
+		case err != nil && !ocr.IsNoText(err):
+			return "", fmt.Sprintf("本地 OCR 第 %d 段识别出错", index+1)
+		case err != nil || !readableDetail(text):
+			return "", fmt.Sprintf("本地 OCR 第 %d 段没读到有效文字", index+1)
+		}
+		texts = append(texts, text)
+	}
+	return strings.Join(texts, "\n"), ""
+}
+
+// readBossDetail 只截取当前候选人一次，优先识别原始分段，回退时复用同批画面。
+func (f *Flow) readBossDetail(ctx context.Context, prepared shared.PreparedTask, candidate model.Candidate, clean func(string) string) (string, [][]byte, error) {
+	prepared.Position.RequiresOCR = true
 	parts, err := f.captureDetailScreenshots(ctx, prepared, candidate)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	started := time.Now()
+	text, reason := f.recognizeParts(ctx, parts, clean)
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	if text != "" {
+		shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), fmt.Sprintf("本地 OCR 已读完 %d 段，共 %d 字，用时 %d 毫秒", len(parts), len([]rune(text)), time.Since(started).Milliseconds()), "success", nil)
+		return text, nil, nil
+	}
+	shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), reason+"，改用 AI 图片识别", "running", nil)
+	if prepared.Platform.Behavior.StitchDetailScreenshots && len(parts) > 1 {
+		path := filepath.Join(f.currentTaskScreenshotsDir(), f.nextCandidateScreenshotFilename()+".stitched.png")
+		if stitched, err := stitchScreenshotParts(parts, path); err == nil {
+			parts = []contract.ScreenshotPart{stitched}
+		}
+	}
+	images, err := readDetailImages(parts)
+	return "", images, err
+}
+
+// transcribeKeywordDetail 仅在关键词模式的 OCR 失败后读取图片文字，按当前会话取配置，不调用评分。
+func (f *Flow) transcribeKeywordDetail(ctx context.Context, prepared shared.PreparedTask, candidate model.Candidate, images [][]byte, clean func(string) string) (string, error) {
+	cfg := prepared.Position.AI
+	if f.AI == nil {
+		return "", fmt.Errorf("图片识别还没准备好，本次先跳过")
+	}
+	if cfg.BaseURL == "" && f.Cloud != nil {
+		var err error
+		cfg, err = f.Cloud.EffectiveAI(ctx, prepared.Request.Token)
+		if err != nil {
+			return "", fmt.Errorf("读取图片识别配置失败：%w", err)
+		}
+	}
+	ctx = shared.WithAIBilling(ctx, f.Logger, prepared.Request.TaskID, prepared.Position.ID, candidateDisplayName(candidate), "AI 简历图片转录")
+	text, err := f.AI.ReadDetailTextVision(ctx, cfg, images)
+	if err != nil {
+		return "", fmt.Errorf("读取 AI 详情关键词文字失败：%w", err)
+	}
+	text = strings.TrimSpace(clean(text))
+	if !readableDetail(text) {
+		return "", fmt.Errorf("AI 图片识别也没读到有效正文，本次不打招呼")
+	}
+	shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), fmt.Sprintf("AI 图片识别已读到 %d 字，开始核对关键词", len([]rune(text))), "success", nil)
+	return text, nil
+}
+
+// readDetailImages 读取已确认完整的截图供本次图片识别使用，任何空文件都不能静默忽略。
+func readDetailImages(parts []contract.ScreenshotPart) ([][]byte, error) {
 	images := make([][]byte, 0, len(parts))
 	for _, part := range parts {
 		content, readErr := os.ReadFile(part.Path)
 		if readErr != nil {
 			return nil, fmt.Errorf("读取候选人详情截图失败：%w", readErr)
 		}
-		if len(content) > 0 {
-			images = append(images, content)
+		if len(content) == 0 {
+			return nil, fmt.Errorf("候选人详情截图分段为空")
 		}
+		images = append(images, content)
 	}
 	if len(images) == 0 {
 		return nil, fmt.Errorf("候选人详情截图为空")

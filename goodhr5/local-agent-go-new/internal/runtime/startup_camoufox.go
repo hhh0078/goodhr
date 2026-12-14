@@ -6,10 +6,12 @@ import (
 	"debug/macho"
 	"debug/pe"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"time"
 )
 
 // startupCamoufoxPlatformSupported 只允许 Windows x64 与 Mac 双架构启用首次浏览器同步。
@@ -121,8 +123,19 @@ func (m *Manager) SyncStartupCamoufox(ctx context.Context, manifest Manifest, be
 			return err
 		}
 	}
+	// 首次账号连接后直接补齐必要组件，复用同一份可信清单和安装锁。
+	if node, ok := startupAsset(manifest.NodeRuntime, platformKey()); ok && m.CheckNode() != nil {
+		if err = m.installAsset(ctx, "node_runtime", "Node 运行环境", "node", node); err != nil {
+			return err
+		}
+	}
+	m.installOptionalOCR(ctx, manifest)
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	m.ensureCamoufoxInterface()
 	m.configureWorkerEnvironment()
+	m.InvalidateSystemRuntimeStatus()
 	if err = m.completeStartupCamoufoxSync(); err != nil {
 		return err
 	}
@@ -132,31 +145,21 @@ func (m *Manager) SyncStartupCamoufox(ctx context.Context, manifest Manifest, be
 
 // startupCamoufoxAsset 按系统和架构选包；Windows 兼容既有 win 别名，Mac Intel 不借用 Apple 芯片别名。
 func startupCamoufoxAsset(manifest Manifest, platform string) (Asset, error) {
-	aliases := []string{}
-	switch platform {
-	case "win-x64":
-		aliases = []string{"win-x64", "windows-x64", "win", "windows"}
-	case "darwin-arm64":
-		aliases = []string{"darwin-arm64", "mac-arm64", "macos-arm64", "mac", "macos", "darwin"}
-	case "darwin-x64":
-		aliases = []string{"darwin-x64"}
-	default:
+	if !startupCamoufoxPlatformSupported(platform) {
 		return Asset{}, fmt.Errorf("当前系统 %s 暂不支持浏览器启动更新", platform)
 	}
-	for _, alias := range aliases {
-		if asset, ok := manifest.Camoufox[alias]; ok {
-			asset.Version, asset.URL, asset.SHA256 = strings.TrimSpace(asset.Version), strings.TrimSpace(asset.URL), strings.ToLower(strings.TrimSpace(asset.SHA256))
-			if asset.Version == "" {
-				return Asset{}, fmt.Errorf("浏览器修补包缺少版本号")
-			}
-			if err := validateAssetURL(asset.URL); err != nil {
-				return Asset{}, fmt.Errorf("浏览器修补包地址没准备好：%w", err)
-			}
-			if err := validateSHA256(asset.SHA256); err != nil {
-				return Asset{}, fmt.Errorf("浏览器修补包摘要没准备好：%w", err)
-			}
-			return asset, nil
+	if asset, ok := startupAsset(manifest.Camoufox, platform); ok {
+		asset.Version, asset.URL, asset.SHA256 = strings.TrimSpace(asset.Version), strings.TrimSpace(asset.URL), strings.ToLower(strings.TrimSpace(asset.SHA256))
+		if asset.Version == "" {
+			return Asset{}, fmt.Errorf("浏览器修补包缺少版本号")
 		}
+		if err := validateAssetURL(asset.URL); err != nil {
+			return Asset{}, fmt.Errorf("浏览器修补包地址没准备好：%w", err)
+		}
+		if err := validateSHA256(asset.SHA256); err != nil {
+			return Asset{}, fmt.Errorf("浏览器修补包摘要没准备好：%w", err)
+		}
+		return asset, nil
 	}
 	return Asset{}, fmt.Errorf("浏览器修补包没有当前系统 %s 的下载配置", platform)
 }
@@ -287,4 +290,39 @@ func checkStartupCamoufoxWindowsExecutable(path string) error {
 		return fmt.Errorf("浏览器启动文件的入口不在有效的可执行程序段内")
 	}
 	return nil
+}
+
+// startupAsset 按系统取云端资源，Windows x64 兼容 win，Apple 芯片兼容 mac，Intel 只认 darwin-x64。
+func startupAsset(assets map[string]Asset, platform string) (Asset, bool) {
+	aliases := []string{}
+	switch platform {
+	case "win-x64":
+		aliases = []string{"win-x64", "windows-x64", "win", "windows"}
+	case "darwin-arm64":
+		aliases = []string{"darwin-arm64", "mac-arm64", "macos-arm64", "mac", "macos", "darwin"}
+	case "darwin-x64":
+		aliases = []string{"darwin-x64"}
+	default:
+		return Asset{}, false
+	}
+	for _, alias := range aliases {
+		if asset, ok := assets[alias]; ok {
+			return asset, true
+		}
+	}
+	return Asset{}, false
+}
+
+// installOptionalOCR 在持有安装锁时自动补装 OCR。Mac 使用 Vision，Windows 使用带中文模型的 RapidOCR。
+// 缺包、校验失败或网络超时不阻断启动，下一次启动再试，本轮岗位可使用图片 AI。
+func (m *Manager) installOptionalOCR(ctx context.Context, manifest Manifest) {
+	asset, ok := startupAsset(manifest.OCR, platformKey())
+	if !ok || m.OCRInstalled() {
+		return
+	}
+	installCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	if err := m.installAsset(installCtx, "ocr", "本地文字识别", "ocr", asset); err != nil {
+		log.Printf("[运行组件] 本地 OCR 未装好，图片识别将使用 AI：%v", err)
+	}
 }

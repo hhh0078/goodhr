@@ -46,8 +46,9 @@ test.describe("教程中编辑已有岗位", () => {
     await expect(dialog.getByRole("radio", { name: /前程无忧/ })).toBeChecked();
     await dialog.getByRole("textbox", { name: "岗位名称", exact: true }).fill("合成高级软件工程师");
     await page.keyboard.press("Tab");
-    await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", "position-detail-mode");
-    await dialog.getByRole("radio", { name: /^页面文字识别/ }).click();
+    await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", "position-requirement");
+    await dialog.getByRole("textbox", { name: "岗位要求", exact: true }).fill("需要能独立分析复杂的生产问题");
+    await page.keyboard.press("Tab");
     await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", "position-save");
     await dialog.getByRole("button", { name: "保存修改", exact: true }).click();
     await expect(dialog).toBeHidden();
@@ -59,7 +60,7 @@ test.describe("教程中编辑已有岗位", () => {
 });
 
 for (const width of [1440, 390]) {
-  test(`${width}px 编辑同一岗位可换前程无忧并自动使用DOM，切回BOSS恢复OCR`, async ({ page }) => {
+  test(`${width}px 编辑同一岗位可换前程无忧并自动使用DOM，切回 BOSS 使用截图识别且不写旧 OCR 标记`, async ({ page }) => {
     const { state, base } = await platformFixture(page);
     await page.setViewportSize({ width, height: 960 });
     await page.goto("/admin/positions");
@@ -94,7 +95,7 @@ for (const width of [1440, 390]) {
     await dialog.getByRole("radio", { name: /^Boss直聘/i }).click();
     await dialog.getByRole("button", { name: "保存修改", exact: true }).click();
     await expect(dialog).toBeHidden();
-    expect(state.saves[1]).toMatchObject({ id: "platform-position", platform_id: "boss", common_config: { detail_mode: "ocr" } });
+    expect(state.saves[1]).toMatchObject({ id: "platform-position", platform_id: "boss", common_config: { detail_mode: "ai" } });
     expect(state.saves).toHaveLength(2);
     expect(base.writes).toEqual([]);
     expect(base.errors).toEqual([]);

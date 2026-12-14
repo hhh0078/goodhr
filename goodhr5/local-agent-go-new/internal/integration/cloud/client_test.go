@@ -468,3 +468,15 @@ func TestPositionKeepsLegacyMarkerBeforeNormalization(t *testing.T) {
 		})
 	}
 }
+
+// TestCurrentKeywordSnapshot 验证新规则随岗位传给本地，不能误当作平台搜索词、AI 评分或旧岗位。
+func TestCurrentKeywordSnapshot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"position":{"id":"synthetic","platform_id":"boss","keywords":["Spring Boot"],"exclude_keywords":["销售"],"is_and_mode":true,"keyword_config":{"rules_version":"v1","selection":"auto"},"common_config":{"mode_default":"keyword","detail_mode":"ai"}}}`))
+	}))
+	defer server.Close()
+	position, err := New(server.URL).Position(context.Background(), "synthetic", "synthetic")
+	if err != nil || position.RequiresRecreate || position.RequiresAI || !position.UsesKeywordRules() || !position.IsAndMode || position.Keyword != "" || position.Keywords[0] != "Spring Boot" || position.ExcludeKeywords[0] != "销售" {
+		t.Fatalf("新岗位参数丢失：%+v %v", position, err)
+	}
+}

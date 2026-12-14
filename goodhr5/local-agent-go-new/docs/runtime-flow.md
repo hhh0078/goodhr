@@ -2,13 +2,17 @@
 
 # 本地程序流程
 
-## 2026-11-10 当前详情策略与 OCR 停用范围
+## 2026-12-15 岗位筛选与 BOSS 本机识别
 
-岗位详情识别由平台固定：BOSS 使用 AI，其余平台使用 DOM。后台表单不再展示详情方式选择，原 JSX 注释保留；历史 `ocr`、`ai`、`dom` 配置在云端读写、本地岗位快照和新手引导恢复时统一按平台兼容。公共 Go 入口是 `model.DetailRecognitionMode`，前端入口是 `positionDetailMode`，不能再用旧 `requires_ocr` 标志恢复本机 OCR。BOSS 关键词岗位需要 AI 详情时仍检查会员和 AI 配置。
+保存岗位时，云端只用岗位要求判断能否直接按字词筛选。要求不变时复用已成功的分析，手动指定模式或编辑词条后优先按人工选择执行。`keyword_config.rules_version=v1` 表示新版规则，`keywords` 与 `exclude_keywords` 为两个数组。未标记的历史关键词配置或旧 `detail_mode=ocr` 仍拦截。新程序在 `/health` 返回 `keyword_rules=v1`，旧程序需要更新才能运行新版关键词岗位。
 
-当前运行组件只安装 Node 和 Camoufox。组件页、安装请求、预检、诊断和开发预览打包均不检查或下载安装 OCR。旧 OCR 源码、组件清单字段、安装记录和已下载文件保留，不删除用户文件；旧状态接口返回停用状态，旧识别接口返回 `410 OCR_DISABLED`。本文标注日期的十月 OCR 验证记录仅是历史依据，不代表当前仍启用。
+首次连接账号后，`internal/runtime/startup_camoufox.go` 在同一安装锁内核对浏览器、自动补齐缺少的 Node 及可选 OCR，无需手动确认。已有可用 OCR 直接复用，安装失败不会阻塞岗位，下次启动再试。Windows x64 取 `win-x64` 或 `win`，检查 RapidOCR 可执行文件和中文 ONNX 模型。Apple 芯片取 `darwin-arm64` 或 `mac`，Intel 只取 `darwin-x64`。Mac 由系统 Vision 识别，检查可执行权限，不依赖 Windows 模型。系统级 VC++ 修复仍由 Windows 安装程序处理。
 
-自动回复的扫描附件由服务器 AI 图像能力识别，不在本机启动 OCR。本地手动导入入口暂未提供 AI 图片解析：遇到图片或扫描 PDF 明确提示改传文字版 PDF / DOCX，不能默默跳过页面或自动安装 OCR。三种系统共用此策略；本次已通过 Windows x64、macOS arm64、macOS amd64 编译和组件/兼容接口回归，Windows 与 Intel Mac 的实际安装仍需在对应系统验证。
+BOSS 的 `detail_mode=ai` 仍表示截图通道。`internal/flow/greeting/detail.go` 对当前候选人完整截图后按原分段做 OCR，每段最多 15 秒。组件不可用、超时、报错或任一段有效文字不足时，复用同次截图走图片 AI。关键词模式只需转录，不做 AI 评分。转录也失败时不打招呼。未命中本身不会触发图片回退。AI 模式正常评分，本机识别成功时仅提交文字。其它平台仍读取页面文字。自动回复的服务器附件识别和手动导入保持原流程。
+
+`internal/flow/greeting/analysis.go` 在当前详情正文中匹配，不向工具传整份简历。排除词优先，匹配词按全部或任意判断。运行日志记录识别来源、回退原因、命中和未命中词。关键词模式无 AI 分数，因此不执行按分数索要或收藏。
+
+本轮在 Apple Silicon 上用独立数据目录启动新程序，检查健康与组件状态。`TestMacVisionInstallation` 以 `GOODHR_TEST_VISION_INSTALL` 指定新的绝对目录，校验并安装 Mac 通用组件。`TestBossKeywordOCR` 以 `GOODHR_TEST_VISION` 指定识别程序、`GOODHR_TEST_IMAGE` 指定含半导体、光刻、刻蚀与 SPC 的合成简历，实测通过。浏览器、发送和 AI 响应使用隔离样本。三种架构均已编译，Windows 与 Intel Mac 尚未真机测试。
 
 ## 支持的平台与运行组件安装
 
@@ -19,7 +23,7 @@
 | 下载资源 | `win-x64` 清单 | 按芯片选择 `darwin-arm64` / `darwin-x64` 清单 | `internal/runtime/installer.go` 的 `platformKey` |
 | Node 查找与安装 | 查找 `node.exe`，原地解压并检查版本 | 查找 `node`，保留 ZIP / tar.gz 的可执行权限与 `bin` 目录，原地检查版本 | `internal/runtime/installer.go`、`manager.go`、`node_executable.go` |
 | Camoufox 查找与安装 | 查找 `camoufox.exe`，原地登记实际组件目录 | 保留 `.app/Contents/MacOS` 与 `.app/Contents/Resources`，检查执行权限 | `internal/runtime/component_paths.go`、`installer.go`、`manager.go` |
-| 历史 OCR 源码保留 | 不执行查找、校验或安装 | 不执行查找、校验或安装 | `internal/runtime/ocr_retired_test.go`、`internal/api/ocr_retired_test.go` |
+| BOSS 本地 OCR | RapidOCR 与中文模型 | Vision 通用可执行文件 | `internal/runtime/startup_components_test.go`、`internal/flow/greeting/keyword_ocr_test.go` |
 | 短命令执行 | 隐藏临时控制台窗口 | 使用普通可取消子进程，不引用 Windows API | `internal/runtime/command_windows.go` / `command_other.go` |
 | 原生运行库 | 检查 VC++ x64 运行库 | 不执行 Windows 运行库检查 | `internal/runtime/system_runtime_windows.go` / `system_runtime_other.go` |
 
@@ -27,7 +31,7 @@ Node 和 Camoufox 使用免安装压缩包，不调用系统安装器。安装�
 
 Camoufox 的 `version.json` 写在实际组件根目录；Worker 的 `CAMOUFOX_INSTALL_DIR`、`CAMOUFOX_BINARY_PATH`、UBO、语言包、字体与浏览器原生资源补丁统一使用这个目录。Mac 中组件根目录是 `Camoufox.app` 的父目录，不能设成 `Contents/MacOS`。显式 `CAMOUFOX_BINARY_PATH` 仍优先，根目录按对应系统的应用结构解析。浏览器文件检查通过只能说明文件已安装，不能代表系统一定允许启动；真正的系统执行策略问题仍需启动日志确认。
 
-历史 OCR 客户端的延迟构造与解析实现保留，当前所有业务入口均不调用它。组件更新不关闭用户正在使用的浏览器，也不触碰历史 OCR 目录。
+本地 OCR 客户端延迟构造，启动时按登记的路径查找。组件更新不关闭用户正在使用的浏览器，也不触碰历史 OCR 目录。
 
 Windows 的 `rename ... Access is denied` 只能确认目录移动被拒绝，不能单凭报错断言安全中心拦截；文件或目录占用、访问权限和安全软件都可能涉及。新流程减少对目录重命名权限及文件占用时机的依赖。若可执行文件本身仍被禁止启动，安装应在版本检查阶段明确失败，不能登记为可用。安装失败日志保留系统、组件、阶段、路径和原始错误，便于进一步区分原因。
 
@@ -184,7 +188,7 @@ GreetingFlow
 
 下拉展开动画会暂时缩小列表视口。选岗在视口与内容的位置和尺寸稳定后才扫描，不会把已经完整显示的短列表误判为需要继续滚动。回归测试模拟首轮视口偏小，核对完整岗位名可选、简称被拒绝且短列表无需滚动。
 
-需要 AI 详情时，Go 调用通用长截图能力。Worker 只用真实鼠标滚轮生成分段，截图交给 AI 识别；任何详情读取失败都会执行详情补关。智联和猎聘猎头端在 AI 判断前还会调用平台详情浏览能力，用真实滚轮模拟查看，不使用 JS 滚动。本机 OCR 分支保留源码但不可由岗位配置启用。
+需要 AI 详情时，Go 调用通用长截图能力。Worker 只用真实鼠标滚轮生成分段，先用本机 OCR，失败时交给 AI 识别；任何详情读取失败都会执行详情补关。智联和猎聘猎头端在 AI 判断前还会调用平台详情浏览能力，用真实滚轮模拟查看，不使用 JS 滚动。BOSS 的本机识别由运行流程自动选择。
 
 每批候选人开始前重新检查云端登录态。401/403 会停止任务；临时网络错误只记录 warning，避免短暂断网误停。个人配置中的列表停留、详情前后等待、打招呼前等待、滚动等待和模拟休息都使用可取消定时器；模拟休息只写本地日志，不修改招聘页面。
 
@@ -339,9 +343,9 @@ StopTask
 ## 12. 运行组件安装流程
 
 ```text
-控制台提交强类型 manifest
+手动重试时控制台提交强类型 manifest
   -> 校验当前系统资源、HTTPS 地址和完整 SHA256
-  -> 按 Node、Camoufox 顺序处理，忽略历史 OCR 资源字段
+  -> 按 Node、Camoufox 顺序处理，OCR 只从首次账号连接获取的云端清单补装
   -> 下载到临时文件并报告进度
   -> 校验 SHA256
   -> 安全解压到临时目录
@@ -350,7 +354,7 @@ StopTask
   -> 更新 Worker 的 Node 和 Camoufox 路径
 ```
 
-Node 必须为 22 或更高。Worker 就绪检查同时验证编译入口和 `cloakbrowser` Node 依赖。安装包有额外单层目录时，运行管理器递归查找可执行文件；历史 OCR 资源不参与本次安装、校验或就绪判断。
+Node 必须为 22 或更高。Worker 就绪检查同时验证编译入口和 `cloakbrowser` Node 依赖。安装包有额外单层目录时，运行管理器递归查找可执行文件；OCR 是可选组件，失败不影响必要组件就绪。
 
 ## 13. 本地程序更新流程
 

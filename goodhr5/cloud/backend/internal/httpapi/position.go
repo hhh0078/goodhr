@@ -33,6 +33,7 @@ type PositionService struct {
 	subscriptions SubscriptionStore
 	systemConfigs SystemConfigStore
 	aiConfigStore AIConfigStore
+	modeAI        *AIConfigService
 	userFlow      UserFlowStore
 	httpClient    *http.Client
 }
@@ -67,6 +68,7 @@ func NewPositionService(auth *AuthService, store PositionStore, subscriptions Su
 		subscriptions: subscriptions,
 		systemConfigs: systemConfigs,
 		aiConfigStore: aiConfigStore,
+		modeAI:        NewAIConfigService(auth, aiConfigStore, systemConfigs),
 		userFlow:      userFlow,
 		httpClient:    &http.Client{Timeout: aiRequestTimeout},
 	}
@@ -196,6 +198,23 @@ func (s *PositionService) Save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var previous Position
+	if position.ID != "" {
+		var err error
+		previous, err = s.store.PositionByID("", session.Email, position.ID, false)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "position not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "读取岗位失败，请稍后重试")
+			return
+		}
+	}
+	if err := s.configurePositionMode(r.Context(), &position, previous); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	// 调用岗位存储保存岗位配置，用于后续岗位运行快速选择筛选条件。
 	saved, err := s.store.SavePosition(position)
 	if errors.Is(err, ErrNotFound) {
@@ -449,7 +468,7 @@ func normalizePositionPlatformID(platformID string) string {
 }
 
 // applyPositionPlatformRules 根据平台修正岗位模板参数。
-// position 为岗位模板；BOSS固定AI，其它平台固定DOM，兼容历史ocr/ai/dom配置。
+// position 为岗位模板；BOSS 使用截图（本地 OCR 优先），其它平台读取 DOM。
 func applyPositionPlatformRules(position *Position) {
 	if position == nil {
 		return
@@ -461,7 +480,9 @@ func applyPositionPlatformRules(position *Position) {
 		position.CommonConfig["output_structured_resume"] = false
 	}
 	position.CommonConfig["detail_mode"] = positionDetailMode(position.PlatformID)
-	// 关键词筛选暂不开放，原配置和关键词保留，运行统一使用 AI。
+	if currentKeywordRules(*position) && positionConfigString(position.CommonConfig, "mode_default") == "keyword" {
+		return
+	}
 	position.CommonConfig["mode_default"] = "ai"
 }
 

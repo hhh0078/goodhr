@@ -128,11 +128,14 @@ type UserPreferences struct {
 
 // PositionSnapshot 表示任务启动时冻结的岗位配置。
 type PositionSnapshot struct {
-	ID              string               `json:"id"`
-	Name            string               `json:"name"`
-	PlatformID      string               `json:"platform_id"`
-	ProfileID       string               `json:"profile_id"`
-	Keyword         string               `json:"keyword"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	PlatformID    string `json:"platform_id"`
+	ProfileID     string `json:"profile_id"`
+	Keyword       string `json:"keyword"`
+	KeywordConfig struct {
+		RulesVersion string `json:"rules_version"`
+	} `json:"keyword_config"`
 	Keywords        []string             `json:"keywords"`
 	ExcludeKeywords []string             `json:"exclude_keywords"`
 	IsAndMode       bool                 `json:"is_and_mode"`

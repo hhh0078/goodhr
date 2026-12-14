@@ -8,6 +8,6 @@ const positionRecreateRequiredMessage = "这个岗位还在使用旧版配置，
 // positionRequiresRecreate 判断原始配置是否包含已停用的关键词模式或OCR详情识别。
 // position 为未执行平台模式转换的岗位，返回是否必须重新创建。
 func positionRequiresRecreate(position Position) bool {
-	return strings.EqualFold(strings.TrimSpace(positionConfigString(position.CommonConfig, "mode_default")), "keyword") ||
+	return !currentKeywordRules(position) && strings.EqualFold(strings.TrimSpace(positionConfigString(position.CommonConfig, "mode_default")), "keyword") ||
 		strings.EqualFold(strings.TrimSpace(positionConfigString(position.CommonConfig, "detail_mode")), "ocr")
 }

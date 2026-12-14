@@ -398,7 +398,7 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
         if (event.completed) completedFields.push(event.field!);
         const platformChanged = event.field === "platform" && event.platformId !== value.platformId;
         const fields = platformChanged ? completedFields.filter((field) => field !== "detail-mode" && field !== "name") : completedFields;
-        const next = { ...value, completedFields: fields, ...(event.field === "platform" ? { platformId: event.platformId || "", detailMode: positionDetailMode(event.platformId), platformLoggedIn: false } : {}), ...(event.field === "filter-mode" ? { filterMode: "ai" as const } : {}), ...(event.field === "detail-mode" ? { detailMode: event.mode || value.detailMode } : {}) };
+        const next = { ...value, completedFields: fields, ...(event.field === "platform" ? { platformId: event.platformId || "", detailMode: positionDetailMode(event.platformId), platformLoggedIn: false } : {}), ...(event.field === "filter-mode" ? { filterMode: event.mode === "keyword" ? "keyword" as const : "ai" as const } : {}), ...(event.field === "detail-mode" ? { detailMode: event.mode || value.detailMode } : {}) };
         return { ...next, step: nextOnboardingFormStep(next) };
       });
     }
@@ -658,7 +658,7 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
       publishOnboardingEvent({ type: "position-start-close-requested" });
       return;
     }
-    const previous: Partial<Record<OnboardingStep, OnboardingStep>> = { "agent-connect": "agent-download", "platform-login": "platform-filter", "position-create": "position-menu", "position-platform": "position-create", "position-name": "position-platform", "position-filter-mode": "position-name", "position-detail-mode": "position-name", "position-requirement": "position-name", "position-keywords": "position-requirement", "position-save": "position-requirement", "platform-filter": "position-start", "position-run": "platform-filter", "first-result": "position-start" };
+    const previous: Partial<Record<OnboardingStep, OnboardingStep>> = { "agent-connect": "agent-download", "platform-login": "platform-filter", "position-create": "position-menu", "position-platform": "position-create", "position-name": "position-platform", "position-filter-mode": "position-name", "position-detail-mode": "position-name", "position-requirement": "position-name", "position-keywords": "position-name", "position-save": state.filterMode === "keyword" ? "position-keywords" : "position-requirement", "platform-filter": "position-start", "position-run": "platform-filter", "first-result": "position-start" };
     update((value) => ({ ...value, step: previous[step] || value.step })); setError("");
   }
   /** openAgentComponents 仅在用户主动选择时前往组件页，保留当前教程和岗位进度。 */

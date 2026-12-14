@@ -1,4 +1,4 @@
-/** 本文件仅在当前浏览器按账号及可选岗位ID保存新手表单的六项核心草稿，不上传云端或保存账号数据。 */
+/** 本文件仅在当前浏览器按账号及可选岗位ID保存新手表单的核心草稿，不上传云端或保存账号数据。 */
 import { positionDetailMode } from "./position-detail-mode.ts";
 
 const DRAFT_VERSION = 1;
@@ -12,6 +12,9 @@ export type OnboardingPositionDraft = {
   detail_mode: string;
   position_requirement: string;
   keywords: string;
+  filter_selection?: string;
+  exclude_keywords?: string;
+  is_and_mode?: boolean;
 };
 
 /** onboardingPositionDraftKey 按账号和可选岗位隔离缓存，新建草稿保留原键且不会被岗位复核覆盖。 */
@@ -47,7 +50,7 @@ export function readOnboardingPositionDraft(
   }
 }
 
-/** saveOnboardingPositionDraft 仅写入六项允许字段，完整表单和额外账号信息不会进入缓存。 */
+/** saveOnboardingPositionDraft 仅写入允许字段，完整表单和额外账号信息不会进入缓存。 */
 export function saveOnboardingPositionDraft(
   identity: string,
   draft: OnboardingPositionDraft,
@@ -90,7 +93,12 @@ function coreOnboardingPositionDraft(draft: OnboardingPositionDraft): Onboarding
     ...(draft.position_id?.trim() ? { position_id: draft.position_id.trim() } : {}),
     name: draft.name,
     platform_id: draft.platform_id,
-    mode_default: "ai",
+    mode_default: draft.filter_selection && draft.mode_default === "keyword" ? "keyword" : "ai",
+    ...(["auto","keyword","ai"].includes(draft.filter_selection || "") ? {
+      filter_selection: draft.filter_selection,
+      exclude_keywords: typeof draft.exclude_keywords === "string" ? draft.exclude_keywords : "",
+      is_and_mode: draft.is_and_mode === true,
+    } : {}),
     detail_mode: positionDetailMode(draft.platform_id),
     position_requirement: draft.position_requirement,
     keywords: draft.keywords,

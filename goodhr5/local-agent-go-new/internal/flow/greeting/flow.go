@@ -14,7 +14,6 @@ import (
 	"goodhr5/local-agent-go-new/internal/flow/shared"
 	"goodhr5/local-agent-go-new/internal/integration/ai"
 	"goodhr5/local-agent-go-new/internal/integration/cloud"
-	"goodhr5/local-agent-go-new/internal/integration/ocr"
 	"goodhr5/local-agent-go-new/internal/platform/model"
 	"goodhr5/local-agent-go-new/internal/profile"
 	"goodhr5/local-agent-go-new/internal/storage"
@@ -25,7 +24,7 @@ import (
 type Flow struct {
 	Browser        *client.Client
 	AI             *ai.Client
-	OCR            *ocr.Client
+	OCR            detailOCR
 	Store          *storage.Store
 	Cloud          *cloud.Client
 	Notifier       *notification.Notifier
@@ -426,21 +425,19 @@ func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.Prep
 	detailMode := model.DetailRecognitionMode(prepared.Platform.ID)
 	needsDetail := needsCandidateDetail(prepared) // 读取旧配置前先保留原有是否查看详情的判断。
 	prepared.Position.CommonConfig.DetailMode = detailMode
-	prepared.Position.RequiresOCR = false // OCR实现保留，岗位固定策略不再进入本机OCR分支。
-	if detailMode == "ai" {
+	prepared.Position.RequiresOCR = false
+	if detailMode == "ai" && !isKeywordMode(prepared.Position) {
 		prepared.Position.RequiresAI = true
 	}
 	deferKeywordDecision := isKeywordMode(prepared.Position) && needsDetail
-	if !deferKeywordDecision {
+	if isKeywordMode(prepared.Position) && !deferKeywordDecision {
 		keywordStarted := time.Now()
 		keywordMatch := matchKeywords(candidate, "", prepared.Position)
-		if isKeywordMode(prepared.Position) {
-			if err := f.recordKeywordScreening(ctx, prepared, candidate, attemptID, keywordStarted, keywordMatch); err != nil {
-				return err
-			}
-			result := reportKeywordMatch(f.Logger, prepared.Request.TaskID, candidate, keywordMatch, !keywordMatch.Accepted || !prepared.Position.RequiresAI)
-			f.recordScreeningResult(ctx, prepared, stats, result)
+		if err := f.recordKeywordScreening(ctx, prepared, candidate, attemptID, keywordStarted, keywordMatch); err != nil {
+			return err
 		}
+		result := reportKeywordMatch(f.Logger, prepared.Request.TaskID, candidate, keywordMatch, !keywordMatch.Accepted || !prepared.Position.RequiresAI)
+		f.recordScreeningResult(ctx, prepared, stats, result)
 		if !keywordMatch.Accepted {
 			stats.Skipped++
 			f.saveCandidate(ctx, prepared, candidate, "filter", "skipped", keywordMatch.Reason)
@@ -504,7 +501,7 @@ func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.Prep
 		detailOpened = true
 		shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), "正在查看详情页", "running", nil)
 		// 截图模式自身从顶部完整滚动；DOM 模式先浏览以加载详情，再读取正文。
-		if detailMode != "ai" && !prepared.Position.RequiresOCR {
+		if detailMode != "ai" {
 			if detailBrowser, ok := runtime.(model.DetailBrowser); ok {
 				startedAt := time.Now()
 				f.log(prepared.Request.TaskID, "browse_candidate_detail", "start", startedAt, nil)
@@ -518,7 +515,7 @@ func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.Prep
 		}
 		var err error
 		// 图片详情没有 DOM 正文；OCR 和 AI 看图直接读取截图，避免被空正文提前拦截。
-		if detailMode != "ai" && !prepared.Position.RequiresOCR {
+		if detailMode != "ai" {
 			detail, err = runtime.ExtractCandidateDetail(ctx, f.Browser, prepared.Platform, candidate)
 			if err != nil {
 				stats.Failed++
@@ -527,37 +524,24 @@ func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.Prep
 			}
 			detail.Text = runtime.CleanCandidateDetailText(detail.Text)
 		}
-		if prepared.Position.RequiresOCR {
-			ocrStartedAt := time.Now()
-			f.log(prepared.Request.TaskID, "ocr", "start", ocrStartedAt, nil)
-			detail, err = f.readDetailWithOCR(ctx, prepared, candidate, detail, runtime.CleanCandidateDetailText)
+		if detailMode == "ai" {
+			detail.Text, detailImages, err = f.readBossDetail(ctx, prepared, candidate, runtime.CleanCandidateDetailText)
 			if err != nil {
-				f.log(prepared.Request.TaskID, "ocr", "failed", ocrStartedAt, err)
-				if ocr.IsNoText(err) {
-					stats.Skipped++
-					f.saveCandidate(ctx, prepared, candidate, "ocr", "skipped", err.Error())
-					return nil
-				}
 				stats.Failed++
-				f.saveCandidate(ctx, prepared, candidate, "ocr", "failed", err.Error())
-				return fmt.Errorf("识别候选人详情失败：%w", err)
+				f.saveCandidate(ctx, prepared, candidate, "detail", "failed", err.Error())
+				return err
 			}
-			f.log(prepared.Request.TaskID, "ocr", "success", ocrStartedAt, nil)
-		}
-		if deferKeywordDecision && detailMode == "ai" {
-			startedAt := time.Now()
-			f.log(prepared.Request.TaskID, "vision_keyword_text", "start", startedAt, nil)
-			detailImages, err = f.readDetailImages(ctx, prepared, candidate)
-			if err == nil {
-				detail.Text, err = f.AI.ReadDetailTextVision(ctx, prepared.Position.AI, detailImages)
+			if len(detailImages) == 0 {
+				// 本地 OCR 已取得完整正文，AI 模式只提交文字。
+				detailMode = "text"
+			} else if deferKeywordDecision {
+				detail.Text, err = f.transcribeKeywordDetail(ctx, prepared, candidate, detailImages, runtime.CleanCandidateDetailText)
+				if err != nil {
+					stats.Failed++
+					f.saveCandidate(ctx, prepared, candidate, "vision_keyword_text", "failed", err.Error())
+					return err
+				}
 			}
-			if err != nil {
-				f.log(prepared.Request.TaskID, "vision_keyword_text", "failed", startedAt, err)
-				return fmt.Errorf("读取 AI 详情关键词文字失败：%w", err)
-			}
-			detail.Text = runtime.CleanCandidateDetailText(detail.Text)
-			f.log(prepared.Request.TaskID, "vision_keyword_text", "success", startedAt, nil)
-			shared.ReportProgress(f.Logger, prepared.Request.TaskID, fmt.Sprintf("AI 详情已读取 %d 字，开始核对关键词", len([]rune(detail.Text))))
 		}
 		if err := waitRandomSeconds(
 			ctx, f.Logger, prepared.Request.TaskID, "detail_view",
@@ -623,26 +607,17 @@ func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.Prep
 		evaluationCancel = cancelEvaluation
 		// 等待评分时遵守候选人总时限；评分已返回后撤销关联，保留后台完整输出。
 		if detailMode == "ai" {
-			images := detailImages
-			var imageErr error
-			if len(images) == 0 {
-				images, imageErr = f.readDetailImages(ctx, prepared, candidate)
+			var startErr error
+			if decisionStartedAt, startErr = f.startScreeningRound(ctx, attemptID, 2, "ai"); startErr != nil {
+				stopEvaluationOnCandidateEnd()
+				cancelEvaluation()
+				evaluationCancel = nil
+				return startErr
 			}
-			if imageErr != nil {
-				decisionErr = imageErr
-			} else {
-				var startErr error
-				if decisionStartedAt, startErr = f.startScreeningRound(ctx, attemptID, 2, "ai"); startErr != nil {
-					stopEvaluationOnCandidateEnd()
-					cancelEvaluation()
-					evaluationCancel = nil
-					return startErr
-				}
-				secondInvoked = true
-				evaluation, decisionErr = f.AI.EvaluateCandidateVisionEarly(
-					evaluationCtx, prepared.Position.AI, prepared.Position, candidate, detail, images,
-				)
-			}
+			secondInvoked = true
+			evaluation, decisionErr = f.AI.EvaluateCandidateVisionEarly(
+				evaluationCtx, prepared.Position.AI, prepared.Position, candidate, detail, detailImages,
+			)
 		} else {
 			var startErr error
 			if decisionStartedAt, startErr = f.startScreeningRound(ctx, attemptID, 2, "ai"); startErr != nil {

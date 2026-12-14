@@ -239,6 +239,47 @@ export async function syncCloudSessionToLocalAgent(baseURL: string, timeoutMS = 
   });
 }
 
+/** checkRuntimeAccount 防止切换账号后继续向本地程序发送上一个账号的凭证。 */
+function checkRuntimeAccount(token: string) {
+  if (!token || getToken() !== token) throw new Error("登录账号已变化，请重新操作");
+}
+
+/** readRuntimeAfterSession 在云端会话同步后，仅为仍在等待账号的旧版程序启动首次浏览器检查。 */
+export async function readRuntimeAfterSession(baseURL: string, token: string) {
+  checkRuntimeAccount(token);
+  const status = await localRequest(baseURL, "/api/v1/runtime/status");
+  checkRuntimeAccount(token);
+  const progress = status?.install_progress;
+  const version = /^v?6\.3\.4\.(\d+)$/i.exec(String(status?.agent_version || status?.version || "").trim());
+  // 6.3.4.18 已由 cloud/session 启动校验。旧版必须单独确认一次，普通进度轮询不走这里。
+  if (!version || Number(version[1]) >= 18 || status.camoufox_installed !== false ||
+      progress?.component !== "camoufox" || progress.stage !== "queued" ||
+      progress.running !== false || progress.percent !== 0) return status;
+  await bindDetectedLocalAgent(baseURL, 45000, token);
+  checkRuntimeAccount(token);
+  const refreshed = await localRequest(baseURL, "/api/v1/runtime/status");
+  checkRuntimeAccount(token);
+  return refreshed;
+}
+
+/** startRuntimeInstall 处理本地程序重启后丢失会话的情况，账号确认会自行启动检查，无需重复提交安装。 */
+export async function startRuntimeInstall(baseURL: string, body: unknown, token: string) {
+  checkRuntimeAccount(token);
+  try {
+    await localRequest(baseURL, "/api/v1/runtime/install", { method: "POST", body });
+  } catch (error) {
+    if (!(error instanceof APIRequestError) || error.code !== "SESSION_BIND_REQUIRED") throw error;
+    checkRuntimeAccount(token);
+    await syncCloudSessionToLocalAgent(baseURL, 45000, token);
+    const status = await readRuntimeAfterSession(baseURL, token);
+    const progress = status?.install_progress;
+    if (!progress?.running && !["installed", "skipped", "failed"].includes(progress?.stage)) {
+      throw new Error("浏览器检查还没启动，请更新 GoodHR 本地程序后重试");
+    }
+  }
+  checkRuntimeAccount(token);
+}
+
 /** ensureLocalAgentReady 在用户执行浏览器动作前重新绑定当前账号，并串行等待本次进程的浏览器检查，避免同端口重启后沿用旧连接状态。 */
 export async function ensureLocalAgentReady(baseURL: string) {
   const token = getToken();

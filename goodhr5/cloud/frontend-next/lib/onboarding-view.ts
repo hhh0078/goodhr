@@ -61,16 +61,15 @@ export type OnboardingExperienceProps = {
 type StepCopy = { title: string; description: string; hint: string; estimate: string };
 // 教程与普通岗位表单共用费用和适用场景，避免两处说明不一致。
 export const ONBOARDING_FILTER_MODE_OPTIONS = [
-  /* 关键词模式暂停，原选项保留。
-  { value: "keyword", label: "关键词筛选（免费模式）", description: "适合单一、简单的条件，按技能词、排除词匹配，不判断复杂要求。基础筛选免费。" },
-  */
-  { value: "ai", label: "AI 筛选（付费模式）", description: "适合多项、复杂要求，结合经历和岗位要求判断。无需额外购买会员，内置 AI 按实际用量扣余额。" },
+  { value: "auto", label: "自动选择", description: "保存岗位时根据要求选择筛选方式。" },
+  { value: "keyword", label: "关键词", description: "逐字匹配，不做 AI 评分。图片识别失败时会使用 AI。" },
+  { value: "ai", label: "AI 筛选", description: "适合多项、复杂要求，结合经历和岗位要求判断。无需额外购买会员，内置 AI 按实际用量扣余额。" },
 ];
 const stepCopy: Record<OnboardingStep, StepCopy> = {
   "agent-menu": { title: "先把本地小助手请到岗", description: "点击左侧“组件信息”。GoodHR 的浏览器操作在你的电脑上完成，需要先安装并启动本地程序。", hint: "装过也没关系，连接成功后我会自动跳过。", estimate: "首次安装约 3–8 分钟" },
   "agent-download": { title: "下载并安装本地程序", description: "还没安装就点“下载本地程序”，选择你的电脑系统。装好了就双击 GoodHR 图标启动，回来检查连接。", hint: "下载页会另外打开，这里的教程进度会留着。", estimate: "约 3–8 分钟，取决于网络" },
   "agent-connect": { title: "我在等本地小助手打卡", description: "安装好了就双击 GoodHR 图标。点击“检查连接”，连接好后会自动往下走，不需要重新注册。", hint: "程序开着仍连不上？看看浏览器是否允许“设备上的应用”。", estimate: "启动后通常约 10–30 秒" },
-  "runtime-install": { title: "把必要组件准备好", description: "点击现有弹框的“安装必要组件”。组件负责打开浏览器和读取页面，安装结束后我会自动接着带路。", hint: "如果还有 Windows 运行库提示，按弹框安装或修复后重新检查。", estimate: "约 2–8 分钟，取决于网络" },
+  "runtime-install": { title: "把必要组件准备好", description: "连接账号后会自动安装缺少的组件。装好后我会接着带路，没装好可以点重试。", hint: "如果还有 Windows 运行库提示，按弹框安装或修复后重新检查。", estimate: "约 2–8 分钟，取决于网络" },
   "runtime-system": { title: "先把 Windows 运行库补齐", description: "点击“下载微软运行库”，打开安装包并选择安装；如果已经装过，就选择修复。完成后回来点击“安装或修复后重新检查”。", hint: "运行库检查通过后，再安装剩余必要组件。我会接着带路，进度不用重来。", estimate: "约 1–3 分钟，取决于安装情况" },
   "platform-select": { title: "先去创建第一个岗位", description: "平台会在岗位表单里选择。先点击左侧“岗位管理”，把这次要招的岗位建好。", hint: "岗位保存成功后，我再带你打开对应的招聘平台。", estimate: "约 5 秒" },
   "platform-open": { title: "从岗位“开始”进入准备弹框", description: "点击这个岗位的“开始”，再在弹框里打开对应招聘平台，登录并设置筛选条件。", hint: "这时还不会运行任务，先把平台里的准备工作做好。", estimate: "约 5 秒" },
@@ -80,10 +79,10 @@ const stepCopy: Record<OnboardingStep, StepCopy> = {
   "position-edit": { title: "回头检查刚才的岗位", description: "点击这个岗位的“编辑”，回到刚才的填写步骤。已经保存的内容会带回来，修改后仍保存到同一个岗位。", hint: "不用再建一份。想从第一步重新听一遍，点顶部“从头开始”。", estimate: "约 5 秒" },
   "position-platform": { title: "这个岗位在哪个平台招人？", description: "选择岗位实际所在的招聘平台。先把岗位建好，保存后我再带你打开招聘浏览器登录。", hint: "猎聘企业端和猎头端要选对；暂未开放的平台不能选择。", estimate: "约 10 秒" },
   "position-name": { title: "把平台里的完整岗位名搬过来", description: "到你选择的招聘平台“岗位管理”复制完整岗位名称，原样粘贴到这里，保持一致，我才能找到对应岗位。", hint: "填好后按回车或按 Tab 离开输入框，会自动引导下一项。", estimate: "约 20–30 秒" },
-  "position-filter-mode": { title: "筛选方式已经安排好", description: "岗位统一使用 AI 筛选，不用再选择模式。", hint: "只需填写岗位要求，内置 AI 按用量扣余额；启动至少需要 0.10 元。", estimate: "约 10–20 秒" },
-  "position-detail-mode": { title: "详情识别已按平台安排", description: "BOSS 固定用 AI，其它平台直接读取页面文字；不再需要安装本地文字识别组件。", hint: "BOSS 的 AI 详情需要内置 AI、充足余额和岗位要求。", estimate: "约 10–20 秒" },
+  "position-filter-mode": { title: "筛选方式已经安排好", description: "保存时我会判断是否适合按词匹配，也可以自己指定。", hint: "只需填写岗位要求，内置 AI 按用量扣余额；启动至少需要 0.10 元。", estimate: "约 10–20 秒" },
+  "position-detail-mode": { title: "详情识别已按平台安排", description: "BOSS 先用本机 OCR，读不清再用 AI 看图。其它平台直接读取页面文字。", hint: "缺少的 OCR 组件会自动安装。", estimate: "约 10–20 秒" },
   "position-requirement": { title: "把岗位要求告诉 AI", description: "粘贴真实 JD 或写清经验、技能、学历等要求。写能从简历里判断的条件，AI 才有明确标准。", hint: "填好后点一下这段说明，或按键盘 Tab 离开文本框，我就接着带路。", estimate: "约 1–2 分钟" },
-  "position-keywords": { title: "把岗位要求告诉 AI", description: "关键词模式已暂停，请直接填写岗位要求。", hint: "填写岗位要求后离开输入框，我就接着带路。", estimate: "约 30–60 秒" },
+  "position-keywords": { title: "写下要找的关键词", description: "输入匹配词或排除词，按回车添加。排除词命中一个就跳过。", hint: "填好后按 Tab 离开，规则以后也能修改。", estimate: "约 30–60 秒" },
   "position-save": { title: "把这个岗位存下来", description: "点击“创建岗位”。保存成功后，我会带你点这个岗位的“开始”，在弹框里准备平台登录和筛选条件。", hint: "如果缺少必填内容，按表单提示补好即可，之前的步骤不用重来。", estimate: "约 5–10 秒" },
   "position-start": { title: "岗位存好了，点这里“开始”", description: "点击这个岗位的“开始”，打开准备弹框。下一步在弹框里打开对应平台、登录并设置基础筛选条件。", hint: "这一步只打开确认弹框，确认准备好后才会运行。", estimate: "约 5 秒" },
   "platform-filter": { title: "从这个弹框打开招聘平台", description: "点击“打开平台，并筛选条件”。在打开的招聘浏览器里登录账号，并设置年龄、学历、地区等基础筛选条件。", hint: "准备好后回到这个弹框，再确认开始；这些平台条件需要你亲自设置。", estimate: "约 1–2 分钟" },
