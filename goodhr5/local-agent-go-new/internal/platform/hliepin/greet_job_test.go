@@ -65,8 +65,14 @@ func (b *greetingJobBrowser) Find(_ context.Context, req contract.ElementFindReq
 		box.Y, box.Height = float64(-b.offset), float64(max(120, len(b.titles)*40))
 	case "candidate.greet_job_item":
 		box.Y, box.Height = float64((b.offset/40+*req.Selector.Target.Index)*40-b.offset), 40
+	case "candidate.greet_job_click_title":
+		index := slices.Index(b.titles, req.Selector.Target.Text)
+		if index < 0 || index*40+40 <= b.offset || index*40 >= b.offset+120 {
+			return contract.FindResult{}, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ELEMENT_NOT_FOUND"}}
+		}
+		box.Y, box.Height = float64(index*40-b.offset+10), 20
 	}
-	return contract.FindResult{View: contract.ElementView{Box: box}}, nil
+	return contract.FindResult{View: contract.ElementView{Box: box, Visible: true}}, nil
 }
 
 // FindAll 返回当前渲染的岗位行和打开的弹层。
@@ -138,6 +144,83 @@ func (b *greetingJobBrowser) Click(_ context.Context, req contract.ElementClickR
 // Read 回显当前实际选中的标题。
 func (b *greetingJobBrowser) Read(context.Context, contract.ElementReadRequest) (contract.ReadResult, error) {
 	return contract.ReadResult{Value: b.selectedName}, nil
+}
+
+// returningJobBrowser 在回滚阶段按诊断坐标返回列表位置，模拟首行移出虚拟列表和延迟渲染。
+type returningJobBrowser struct {
+	greetingJobBrowser
+	offsets      []float64
+	probes       int
+	hiddenProbes int
+	clipped      bool
+}
+
+// Find 在真实滚轮回执之间复用同一位置，标题未渲染时返回标准未找到错误。
+func (b *returningJobBrowser) Find(_ context.Context, req contract.ElementFindRequest) (contract.FindResult, error) {
+	offset := b.offsets[min(len(b.scrolls), len(b.offsets)-1)]
+	box := contract.ElementBox{Width: 514, Height: 176}
+	switch req.Selector.Description {
+	case "candidate.greet_job_content":
+		box.Y, box.Height = -offset, 726
+	case "candidate.greet_job_click_title":
+		b.probes++
+		if offset > 1 || b.probes < b.hiddenProbes {
+			return contract.FindResult{}, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ELEMENT_NOT_FOUND"}}
+		}
+		if b.probes == b.hiddenProbes {
+			return contract.FindResult{}, &contract.WorkerError{Body: contract.WorkerErrorBody{Code: "ELEMENT_NOT_VISIBLE"}}
+		}
+		box.Y, box.Height = 5-offset, 20
+		if b.clipped {
+			box.Y = -15
+		}
+	}
+	return contract.FindResult{View: contract.ElementView{Box: box, Visible: true}}, nil
+}
+
+// TestReturnToFirstGreetingJob 回放四次 Windows 选岗故障，距顶部不足四分之一屏也要继续回滚。
+func TestReturnToFirstGreetingJob(t *testing.T) {
+	cfg := greetingJobTestConfig()
+	list, content := cfg.Selectors["candidate.greet_job_list"], cfg.Selectors["candidate.greet_job_content"]
+	scroll := contract.ScrollRequest{WheelAnchor: &list, ProgressTarget: &content, StopWhenProgressVisible: true}
+	for _, offsets := range [][]float64{
+		{550, 185.33, 96.67, 34, 0}, {550, 202.67, 68, 33.33, 0},
+		{550, 218.67, 112, 43.33, 0}, {550, 196, 96.67, 40.67, 0},
+	} {
+		b := &returningJobBrowser{offsets: offsets, hiddenProbes: 1}
+		trace := &greetingJobDiagnostic{}
+		err := returnToGreetingJob(context.Background(), b, scroll, cfg.Selectors["candidate.greet_job_click_title"], 5, trace)
+		if err != nil || len(b.scrolls) != 4 || b.scrolls[3].Distance >= 0 || b.probes < 2 {
+			t.Errorf("还差 %.2fpx 时必须继续向上滚并等标题显示，实际滚动 %d 次、核对 %d 次：%v", offsets[3], len(b.scrolls), b.probes, err)
+		}
+	}
+}
+
+// TestGreetingJobReturnRequiresVisibleTitle 标题消失、仍被裁切或滚轮卡住时，不能误报回位成功或发起点击。
+func TestGreetingJobReturnRequiresVisibleTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		offset  float64
+		clipped bool
+		hidden  int
+	}{
+		{name: "已到顶但标题消失", hidden: 100},
+		{name: "已到顶但标题被裁切", clipped: true},
+		{name: "距离顶部34像素且滚轮无响应", offset: 34},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &returningJobBrowser{offsets: []float64{tc.offset}, hiddenProbes: tc.hidden, clipped: tc.clipped}
+			b.titles = []string{"工艺工程师"}
+			cfg := greetingJobTestConfig()
+			list, content := cfg.Selectors["candidate.greet_job_list"], cfg.Selectors["candidate.greet_job_content"]
+			scroll := contract.ScrollRequest{WheelAnchor: &list, ProgressTarget: &content, StopWhenProgressVisible: true}
+			trace := &greetingJobDiagnostic{}
+			err := returnToGreetingJob(context.Background(), b, scroll, cfg.Selectors["candidate.greet_job_click_title"], 5, trace)
+			if err == nil || len(b.scrolls) > 12 || len(b.clicks) != 0 || (tc.offset == 0 && (len(b.scrolls) != 0 || b.probes != 3)) {
+				t.Fatalf("应有限复查且不点击：%v，滚动 %d 次，核对 %d 次", err, len(b.scrolls), b.probes)
+			}
+		})
+	}
 }
 
 // TestGreetingJobMatches 验证普通标题全文、两种省略号前缀、全半角及编号规则。
@@ -291,7 +374,7 @@ func TestGreetingJobIsolatedBrowser(t *testing.T) {
 		t.Fatal("只能连接本机独立 Worker")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	browser := client.New(base)
 	status, err := browser.BrowserStatus(ctx)
@@ -311,12 +394,19 @@ func TestGreetingJobIsolatedBrowser(t *testing.T) {
 	})
 	if _, err := browser.StartBrowser(ctx, contract.BrowserStartRequest{
 		Headless: &headless, UserDataDir: profile, DownloadsPath: downloads,
-		URL: server.URL, WaitUntil: "domcontentloaded",
+		URL: server.URL + "/truncated", WaitUntil: "domcontentloaded",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := selectGreetingJob(ctx, browser, pagingConfig(t), "WEB前端工程师-四川"); err != nil {
 		t.Fatalf("真实滚轮扫描和选岗失败：%v", err)
+	}
+	// 使用不同路径重新加载无脚本页面，避免浏览器复用刚选完的单选框状态。
+	if _, err := browser.OpenPage(ctx, contract.PageOpenRequest{URL: server.URL + "/", WaitUntil: "domcontentloaded"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := selectGreetingJob(ctx, browser, pagingConfig(t), "职位甲"); err != nil {
+		t.Fatalf("真实滚轮回到第一行并选岗失败：%v", err)
 	}
 	// 与真实 Gecko 标签管理器一起验证页号重排和关闭最后一个重复页后的重新打开。
 	newTab := true

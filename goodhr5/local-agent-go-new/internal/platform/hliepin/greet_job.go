@@ -3,6 +3,7 @@ package hliepin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -70,9 +71,6 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 		return err
 	}
 	trace.Stage = "return_to_matched_row"
-	if err := returnToGreetingJob(ctx, browser, scroll, listBox, match.y, trace); err != nil {
-		return fmt.Errorf("返回猎聘开聊岗位“%s”失败：%w", positionName, err)
-	}
 	clickSelector, err := common.RequiredSelector(cfg, "candidate.greet_job_click_title")
 	if err != nil {
 		return err
@@ -83,6 +81,9 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 		variant.Target.ExactText = &exact
 		return variant
 	})
+	if err := returnToGreetingJob(ctx, browser, scroll, clickSelector, match.y, trace); err != nil {
+		return fmt.Errorf("返回猎聘开聊岗位“%s”失败：%w", positionName, err)
+	}
 	trace.Stage = "click_and_verify"
 	started := time.Now()
 	clicked, clickErr := browser.Click(ctx, contract.ElementClickRequest{
@@ -254,23 +255,73 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 	return greetingJobMatch{}, fmt.Errorf("猎聘开聊岗位列表滚动查找已达 %d 次，仍未确认到底", greetingJobScanMaxRounds)
 }
 
-// returnToGreetingJob 用真实滚轮把唯一匹配岗位带回视口，再由点击动作按准确标题重新定位。
-func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, frame contract.ElementBox, jobY float64, trace *greetingJobDiagnostic) error {
+// returnToGreetingJob 按扫描坐标回滚，用实时列表边界与准确标题确认目标已经重新显示。
+func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, title contract.SelectorSpec, jobY float64, trace *greetingJobDiagnostic) error {
+	if scroll.WheelAnchor == nil || scroll.ProgressTarget == nil {
+		return fmt.Errorf("缺少猎聘开聊岗位列表定位信息")
+	}
 	scroll.MaxAttempts = 1
+	title.TimeoutMS = 500
+	waiting := 0
 	for round := 1; round <= 12; round++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		list, err := browser.Find(ctx, contract.ElementFindRequest{Selector: *scroll.WheelAnchor})
+		if err != nil {
+			return fmt.Errorf("复核猎聘开聊岗位列表失败：%w", err)
+		}
+		frame := list.View.Box
 		bounds, err := greetingJobContentBox(ctx, browser, scroll)
 		if err != nil {
 			return err
 		}
+		if frame.Width <= 0 || frame.Height <= 0 || bounds.Height <= 0 {
+			return fmt.Errorf("猎聘岗位列表已收起，请重新打开开聊弹框再试")
+		}
 		offset := frame.Y - bounds.Y
 		desired := math.Min(math.Max(0, jobY-frame.Height/2), math.Max(0, bounds.Height-frame.Height))
 		motion := greetingJobMotion{Phase: "return_to_match", Round: round, Viewport: frame, Before: bounds}
-		if math.Abs(desired-offset) <= max(1, frame.Height/4) {
-			motion.Phase = "match_scroll_position_reached"
-			trace.addMotion(motion)
-			return nil
+		// 首屏的第一行可能已被虚拟列表移除。需要回顶时沿用 Worker 的 1px 边界容差。
+		toTop := desired == 0 && offset > 1
+		if !toTop && math.Abs(desired-offset) <= max(1, frame.Height/2) {
+			found, probeErr := browser.Find(ctx, contract.ElementFindRequest{Selector: title})
+			var workerErr *contract.WorkerError
+			if probeErr != nil && !common.IsElementMissing(probeErr) &&
+				!(errors.As(probeErr, &workerErr) && workerErr.Body.Code == "ELEMENT_NOT_VISIBLE") {
+				motion.Phase, motion.Error = "wait_for_matched_title", greetingJobWorkerError(probeErr)
+				trace.addMotion(motion)
+				return fmt.Errorf("复核猎聘开聊职位标题失败：%w", probeErr)
+			}
+			box := found.View.Box
+			if probeErr == nil && found.View.Visible && box.Width > 0 && box.Height > 0 &&
+				box.X < frame.X+frame.Width && box.X+box.Width > frame.X &&
+				box.Y >= frame.Y-1 && box.Y+box.Height <= frame.Y+frame.Height+1 {
+				motion.Phase = "match_scroll_position_reached"
+				trace.addMotion(motion)
+				return nil
+			}
+			if math.Abs(desired-offset) <= 1 {
+				// 已到目标位置但标题还没渲染，原地复查，不滚出列表也不盲点邻行。
+				motion.Phase, motion.Error = "wait_for_matched_title", greetingJobWorkerError(probeErr)
+				trace.addMotion(motion)
+				waiting++
+				if waiting >= 3 {
+					return fmt.Errorf("已回到目标位置，但职位标题还没显示，请重新打开开聊弹框再试")
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(120 * time.Millisecond):
+				}
+				continue
+			}
 		}
+		waiting = 0
 		scroll.Distance = int(math.Round(desired - offset))
+		if toTop {
+			scroll.Distance = -max(int(math.Ceil(frame.Height)), int(math.Round(offset)))
+		}
 		started := time.Now()
 		result, err := browser.Scroll(ctx, scroll)
 		motion.Distance, motion.WheelCount, motion.AtEdge, motion.Moved = scroll.Distance, result.Attempts, result.ProgressTargetVisible, result.ProgressTargetMoved
