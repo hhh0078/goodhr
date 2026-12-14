@@ -15,11 +15,13 @@ async function mockLogin(page: Page, options: { existing?: boolean; accepted?: b
       if (url.pathname.endsWith("login")) return route.fulfill({ status: options.rejectLogin ? 401 : 200, headers, json: options.rejectLogin ? { error: "验证码错误或已过期" } : { access_token: "synthetic-token", requires_password_setup: false } });
       return route.fulfill({ headers, json: { ok: true } });
     }
-    if (url.pathname === "/admin/" || url.pathname === "/admin") return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<html lang='zh-CN'><meta charset='utf-8'><body>模拟控制台已到达</body></html>" });
+    if (url.pathname === "/admin/positions") return route.fulfill({ contentType: "text/html; charset=utf-8", body: "<html lang='zh-CN'><meta charset='utf-8'><body>模拟控制台已到达</body></html>" });
     if (!["127.0.0.1", "localhost"].includes(url.hostname)) return route.abort();
     return route.continue();
   });
   await page.goto("/login");
+  // 当前默认入口是扫码登录，邮箱用例先切换到相应表单。
+  await page.getByRole("button", { name: options.existing ? "邮箱密码" : "邮箱验证码", exact: true }).click();
   return calls;
 }
 
@@ -62,7 +64,6 @@ test("取消协议不提交并保留表单，只预览确认也不会登录", as
 
 test("已确认协议的老账号密码登录直接继续，不重复弹框", async ({ page }) => {
   const calls = await mockLogin(page, { existing: true, accepted: true });
-  await page.getByRole("button", { name: "密码登录", exact: true }).first().click();
   await page.getByLabel("邮箱", { exact: true }).fill("existing@example.invalid");
   await page.getByLabel("密码", { exact: true }).fill("synthetic-password");
   await page.getByRole("button", { name: "密码登录", exact: true }).last().click();

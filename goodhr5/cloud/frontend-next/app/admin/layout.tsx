@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import AdminApp from "@/components/admin/AdminApp";
 
 export const metadata: Metadata = {
-  title: "控制台",
+  title: "GoodHR 招聘后台",
   robots: { index: false, follow: false },
 };
 

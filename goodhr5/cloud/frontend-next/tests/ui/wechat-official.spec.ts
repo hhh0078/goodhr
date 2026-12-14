@@ -459,7 +459,7 @@ test("空 OpenID 自动提醒，Escape 关闭记住会话，控制台固定入�
   await expect(dialog).toBeHidden();
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "控制台", exact: true }),
+    page.getByTestId("positions-toolbar"),
   ).toBeVisible();
   await expect(dialog).toBeHidden();
   expect(bindingCalls(state)).toHaveLength(1);
@@ -496,7 +496,7 @@ for (const scenario of ["停用", "未配置", "已绑定", "读取失败"] as c
     );
     await page.goto("/admin");
     await expect(
-      page.getByRole("heading", { name: "控制台", exact: true }),
+      page.getByTestId("positions-toolbar"),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "关注领会员", exact: true }),
@@ -883,7 +883,7 @@ test("公众号状态慢响应不阻塞控制台，退出登录后迟到响应�
   try {
     await page.goto("/admin");
     await expect(
-      page.getByRole("heading", { name: "控制台", exact: true }),
+      page.getByTestId("positions-toolbar"),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "关注领会员", exact: true }),
@@ -1053,7 +1053,7 @@ test("关注赠送快捷输入保留注册及未知 JSON，保存后刷新动态
     .toBeGreaterThan(statusCount);
   await page
     .locator(".goodhr-admin-sidebar")
-    .getByRole("menuitem", { name: "控制台", exact: true })
+    .getByRole("menuitem", { name: "岗位管理", exact: true })
     .click();
   await page.getByRole("button", { name: "关注领会员", exact: true }).click();
   await expect(

@@ -141,7 +141,7 @@ export default function AgentDownloadPage() {
         description="查看本机运行组件、安装状态、版本和浏览器扩展说明。"
         actions={
           <>
-
+            <Button href="/admin/local-data">本地诊断</Button>
             <Button
               type={"primary"}
               icon={<DownloadOutlined aria-hidden="true" />}
@@ -192,6 +192,16 @@ export default function AgentDownloadPage() {
                   children: (
                     <Typography.Text style={{ overflowWrap: "anywhere" }}>
                       {textValue(runtime.data_dir) || "--"}
+                    </Typography.Text>
+                  ),
+                },
+                {
+                  key: "downloads",
+                  label: "下载目录",
+                  span: "filled",
+                  children: (
+                    <Typography.Text style={{ overflowWrap: "anywhere" }}>
+                      {textValue(runtime.downloads_dir) || textValue(runtime.downloadsDir) || "请先查看电脑的下载文件夹"}
                     </Typography.Text>
                   ),
                 },

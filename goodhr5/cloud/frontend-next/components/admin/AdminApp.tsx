@@ -121,7 +121,6 @@ const LOCAL_AGENT_PERMISSION_IMAGE_SRC =
   "/assets/help/local-agent-device-app-permission.png";
 
 const menuGroups: MenuGroup[] = [
-  { label: "工作台", items: [["/admin", "控制台", DashboardRoundedIcon]] },
   {
     label: "招聘资源",
     items: [
@@ -687,7 +686,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
   const selectedMenu = visibleGroups
     .flatMap((group) => group.items).sort(([first], [second]) => second.length - first.length)
     .find(([href]) =>
-      href === "/admin" ? pathname === href : pathname.startsWith(href),
+      pathname === href || pathname.startsWith(`${href}/`),
     )?.[0];
   const drawer = (
     <Flex vertical style={{ height: "100%" }}>

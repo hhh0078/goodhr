@@ -21,6 +21,7 @@ import {
 } from "antd";
 import {
   BulbOutlined,
+  IdcardOutlined,
   CopyOutlined,
   DeleteOutlined,
   DownOutlined,
@@ -34,6 +35,7 @@ import {
   ReloadOutlined,
   StopOutlined,
   TeamOutlined,
+  WechatOutlined,
 } from "@ant-design/icons";
 import type { CSSProperties, MouseEvent } from "react";
 import styles from "../heavy-ui.module.css";
@@ -157,14 +159,15 @@ type FloatingPositionTask = {
 /** PositionsPage 管理岗位筛选、详情识别和 AI 提示词配置。 */
 export default function PositionsPage() {
   const router = useRouter();
-  const { user, subscription, notify, confirm, agentBase } =
+  const { user, subscription, notify, confirm, agentBase, wechatOfficialStatus, openWechatOfficial } =
     useAdmin();
   const screeningAccount = `${user?.tenant_id || ""}:${user?.id || user?.email || ""}`;
   const [items, setItems] = useState<any[]>([]);
   const [positionScope, setPositionScope] = useState("true");
   const loadGeneration = useRef(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const showCreateGuide = !loading && !loadError && positionScope === "true" && items.length === 0;
   const [optimizing, setOptimizing] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [guideContext, setGuideContext] = useState<OnboardingGuideContext>({
@@ -1569,16 +1572,18 @@ export default function PositionsPage() {
         <Radio.Group aria-label="岗位状态筛选" optionType="button" buttonStyle="solid" value={positionScope}
           onChange={(event) => setPositionScope(event.target.value)} options={[{ value: "true", label: "开启" }, { value: "false", label: "关闭" }]} />
         <Flex gap={8} className="goodhr-toolbar-actions">
+          {wechatOfficialStatus?.enabled && wechatOfficialStatus.configured && !wechatOfficialStatus.bound ? (
+            <Button icon={<WechatOutlined aria-hidden="true" />} onClick={openWechatOfficial}>
+              {wechatOfficialStatus.gift_granted || user?.wechat_follow_gift_granted ? "关注公众号" : "关注领会员"}
+            </Button>
+          ) : null}
           <AutoReplyGlobalControl />
-          <Button
-            data-onboarding="position-create"
-            disabled={loading}
-            onClick={openCreate}
-            type={"primary"}
-            icon={<PlusOutlined aria-hidden="true" />}
-          >
-            新建岗位
-          </Button>
+          {!showCreateGuide ? (
+            <Button data-onboarding="position-create" disabled={loading} onClick={openCreate}
+              type="primary" icon={<PlusOutlined aria-hidden="true" />}>
+              新建岗位
+            </Button>
+          ) : null}
         </Flex>
       </Flex>
       {loadError ? <Alert type="warning" showIcon title={loadError} action={<Button loading={loading} onClick={() => void load()}>重试</Button>} style={{ marginBottom: 12 }} /> : null}
@@ -1768,11 +1773,23 @@ export default function PositionsPage() {
             </Card>
           ))}
         </Flex>
-      ) : (
+      ) : showCreateGuide ? (
+        <section className={styles.createGuide} aria-labelledby="create-position-heading">
+          <div className={styles.createIllustration} aria-hidden="true">
+            <IdcardOutlined />
+          </div>
+          <h2 id="create-position-heading">今天想招什么人？</h2>
+          <p>填好岗位名称和筛选要求，我来帮你找合适的人。</p>
+          <Button className={styles.createAction} data-onboarding="position-create" size="large" type="primary"
+            icon={<PlusOutlined aria-hidden="true" />} onClick={openCreate}>
+            新增岗位
+          </Button>
+        </section>
+      ) : !loadError ? (
         <SectionPanel>
-          <EmptyState text={loading ? "岗位读取中" : positionScope === "false" ? "暂时没有关闭的岗位" : "暂时没有开启的岗位，可以先新建一个。"} />
+          <EmptyState text={loading ? "岗位读取中" : "暂时没有关闭的岗位"} />
         </SectionPanel>
-      )}
+      ) : null}
       <AdminDialog
         open={legacyPositionWarning}
         title="这个岗位需要重新创建"
