@@ -220,3 +220,31 @@ func TestCheckpointYieldsBusyChatWithoutLosingItsIncoming(t *testing.T) {
 		t.Fatalf("离开的已读聊天缺少恢复线索：pending=%+v err=%v", pending, err)
 	}
 }
+
+// TestClosedContactDoesNotBlockQueue 验证平台明确提示注销后只结束本次采集，不消耗名额、反复点击或触发连续错误。
+func TestClosedContactDoesNotBlockQueue(t *testing.T) {
+	ctx := context.Background()
+	flow, p := newReliabilityFlow(t, "")
+	p.Platform.ID = "hliepin"
+	p.Request.PlatformAccountID = "hunter"
+	p.Request.PositionID = "position"
+	positions := []cloud.AutoReplyPositionSnapshot{{Position: cloud.AutoReplyPosition{ID: "position", Name: "工程师"}}}
+	runtime := &captureRecoveryRuntime{openError: model.ErrAutoReplyAccountClosed}
+	row := model.Conversation{Key: "closed-thread", PlatformThreadID: "closed-thread", Name: "合成候选人"}
+	policy := &shared.ConsecutiveErrorPolicy{}
+	stats := &shared.Stats{}
+	for i := 0; i < 4; i++ {
+		processed, open, err := flow.processCheckpoint(ctx, p, captureUnreadScanner{[]model.Conversation{row}}, runtime, positions, 3, stats, policy, nil)
+		if err != nil || processed != 0 || open != nil || runtime.opens != 1 || runtime.sent || stats.Skipped != 1 || stats.Failed != 0 {
+			t.Fatalf("注销后未跳过：第%d轮 processed=%d opens=%d stats=%+v err=%v", i, processed, runtime.opens, stats, err)
+		}
+	}
+	pending, err := flow.Cloud.ListPendingAutoReplyConversations(ctx, credentials(p), "hliepin", "hunter")
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("注销账号残留待办 %d %v", len(pending), err)
+	}
+	p.Request.PlatformAccountID = "another-hunter"
+	if _, _, err = flow.processCheckpoint(ctx, p, captureUnreadScanner{[]model.Conversation{row}}, runtime, positions, 3, stats, policy, nil); err != nil || runtime.opens != 2 {
+		t.Fatalf("不能跳过其他招聘账号下同编号的会话 %v", err)
+	}
+}

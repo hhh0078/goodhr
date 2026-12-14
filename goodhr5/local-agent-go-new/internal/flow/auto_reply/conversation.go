@@ -134,6 +134,14 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 		pageSnapshot, err = runtime.OpenAutoReplyConversation(ctx, f.Browser, prepared.Platform, conversation, knownMessageKeys, cloud.AutoReplyMaxHistoryMessages)
 	}
 	if err != nil {
+		if errors.Is(err, model.ErrAutoReplyAccountClosed) {
+			if f.Cloud.LocalAutoReplyEnabled() && boundary == nil {
+				if finishErr := f.Cloud.FinishClosedContactCapture(ctx, credentials(prepared), lookup, intent); finishErr != nil {
+					return fmt.Errorf("结束注销账号采集待办失败：%w", finishErr)
+				}
+			}
+			return err
+		}
 		if errors.Is(err, storage.ErrAutoReplyCandidateDeleted) {
 			return err
 		}

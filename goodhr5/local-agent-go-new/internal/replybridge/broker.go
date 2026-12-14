@@ -48,6 +48,8 @@ func (e *RemoteError) Error() string { return e.Message }
 // Unwrap 仅将平台明确确认的错误码还原成稳定类型，身份冲突或未知页面错误不得伪装为已关闭。
 func (e *RemoteError) Unwrap() error {
 	switch e.Code {
+	case "CONTACT_ACCOUNT_CLOSED":
+		return model.ErrAutoReplyAccountClosed
 	case "CONVERSATION_NOT_OPEN":
 		return model.ErrAutoReplyConversationNotOpen
 	case "REPLY_SUPERSEDED":

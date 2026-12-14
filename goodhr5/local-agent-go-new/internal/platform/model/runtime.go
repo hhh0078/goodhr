@@ -23,6 +23,8 @@ var (
 	ErrGreetingUnconfirmed = errors.New("尚未确认招呼发送成功，请检查平台权益或提示后再继续")
 	// ErrAutoReplyConversationNotOpen 仅表示平台明确未找到当前聊天，不代表身份冲突或浏览器读取失败。
 	ErrAutoReplyConversationNotOpen = errors.New("当前聊天暂未打开")
+	// ErrAutoReplyAccountClosed 仅用于招聘平台明确提示对方账号已注销的不可读会话。
+	ErrAutoReplyAccountClosed = errors.New("对方已注销账号，本轮跳过这条会话")
 	// ErrAutoReplySupersededBeforeSend 表示已核实新来信到达且还没触发任何可能的发送。
 	ErrAutoReplySupersededBeforeSend = errors.New("候选人又发来了消息，上一条回复已放下")
 	// ErrAutoReplyResumeRequestUnavailable 仅表示发送前已确认平台索要入口不可用，可以改用文本索要。
