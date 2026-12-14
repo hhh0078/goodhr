@@ -132,7 +132,7 @@ func (c *Client) Position(ctx context.Context, token string, positionID string) 
 		return PositionSnapshot{}, fmt.Errorf("云端岗位配置不完整")
 	}
 	// 保留转换前的旧配置标记，启动预检负责拦截；普通读取与停止任务仍可用。
-	result.RequiresRecreate = result.RequiresRecreate || strings.EqualFold(strings.TrimSpace(result.CommonConfig.ModeDefault), "keyword") || strings.EqualFold(strings.TrimSpace(result.CommonConfig.DetailMode), "ocr")
+	result.RequiresRecreate = result.RequiresRecreate || (strings.EqualFold(strings.TrimSpace(result.CommonConfig.ModeDefault), "keyword") && !result.UsesKeywordRules()) || strings.EqualFold(strings.TrimSpace(result.CommonConfig.DetailMode), "ocr")
 	result = normalizePosition(result)
 	return result, nil
 }
@@ -470,23 +470,30 @@ func clamp(value int, minimum int, maximum int) int {
 	return value
 }
 
+// UsesKeywordRules 仅放行有新版本标记且包含有效匹配词或排除词的岗位。
+func (position PositionSnapshot) UsesKeywordRules() bool {
+	return position.KeywordConfig.RulesVersion == "v1" && position.CommonConfig.ModeDefault == "keyword" &&
+		(strings.TrimSpace(strings.Join(position.Keywords, "")) != "" || strings.TrimSpace(strings.Join(position.ExcludeKeywords, "")) != "")
+}
+
 // normalizePosition 从现有云端岗位字段推导新主流程所需值。
 func normalizePosition(position PositionSnapshot) PositionSnapshot {
 	if position.ProfileID == "" {
 		position.ProfileID = "default"
 	}
-	if position.Keyword == "" {
+	if position.Keyword == "" && position.KeywordConfig.RulesVersion != "v1" {
 		position.Keyword = strings.Join(position.Keywords, " ")
 	}
 	if position.MaxBatches <= 0 {
 		position.MaxBatches = position.CommonConfig.ScanRounds
 	}
-	// 关键词筛选暂不开放，公共任务统一使用AI；不删除旧岗位关键词与入库设置。
-	position.CommonConfig.ModeDefault = "ai"
-	detailMode := model.DetailRecognitionMode(position.PlatformID)
-	position.CommonConfig.DetailMode = detailMode
-	position.RequiresOCR = false // 历史requires_ocr与detail_mode=ocr保留兼容，当前流程不再启动OCR。
-	position.RequiresAI = true
+	position.RequiresAI = !position.UsesKeywordRules()
+	if position.RequiresAI {
+		position.CommonConfig.ModeDefault = "ai"
+	}
+	position.CommonConfig.DetailMode = model.DetailRecognitionMode(position.PlatformID)
+	// 本地 OCR 是 BOSS 可选的首选读取方式，不作为任务启动硬条件。
+	position.RequiresOCR = false
 	position.RequestPhone = position.RequestPhone || position.CommonConfig.RequestPhone
 	position.RequestWechat = position.RequestWechat || position.CommonConfig.RequestWechat
 	position.RequestResume = position.RequestResume || position.CommonConfig.RequestResume

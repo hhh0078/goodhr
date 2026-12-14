@@ -352,3 +352,13 @@ func TestPrivateReadErrorsRetainDiagnosticEvidence(t *testing.T) {
 		t.Fatalf("正文没有隐藏：%s", safe)
 	}
 }
+
+// TestKeywordLogDetails 验证岗位运行日志同时保留命中词、缺少的词和触发的排除词。
+func TestKeywordLogDetails(t *testing.T) {
+	message := analysisLogMessage(shared.AnalysisStatus{Kind: "keyword", Keywords: []string{"刻蚀", "光刻"}, MatchedKeywords: []string{"光刻"}, ExcludeKeywords: []string{"销售"}, MatchedExcludes: []string{"销售"}})
+	for _, part := range []string{"关键词匹配", "命中 光刻", "未命中 刻蚀", "排除 销售"} {
+		if !strings.Contains(message, part) {
+			t.Fatalf("日志缺少 %s：%s", part, message)
+		}
+	}
+}

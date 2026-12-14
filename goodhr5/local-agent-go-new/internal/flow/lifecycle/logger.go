@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,6 +234,20 @@ func analysisLogMessage(status shared.AnalysisStatus) string {
 	}
 	if len(status.MatchedKeywords) > 0 {
 		parts = append(parts, "命中 "+strings.Join(status.MatchedKeywords, "、"))
+	}
+	if status.Kind == "keyword" {
+		var missed []string
+		for _, term := range status.Keywords {
+			if !slices.Contains(status.MatchedKeywords, term) {
+				missed = append(missed, term)
+			}
+		}
+		if len(missed) > 0 {
+			parts = append(parts, "未命中 "+strings.Join(missed, "、"))
+		}
+		if len(status.ExcludeKeywords) > 0 && len(status.MatchedExcludes) == 0 {
+			parts = append(parts, "未触发排除词")
+		}
 	}
 	if len(status.MatchedExcludes) > 0 {
 		parts = append(parts, "排除 "+strings.Join(status.MatchedExcludes, "、"))

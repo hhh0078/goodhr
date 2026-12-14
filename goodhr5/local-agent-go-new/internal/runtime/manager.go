@@ -212,7 +212,7 @@ func (m *Manager) Status() Status {
 		WorkerDependency:    m.WorkerDependencyPath(),
 		CamoufoxInstalled:   !m.StartupCamoufoxSyncPending() && fileExists(browserPath),
 		CamoufoxPath:        browserPath,
-		OCRInstalled:        false, // 保留兼容响应字段，不检查或展示旧OCR组件。
+		OCRInstalled:        m.OCRInstalled(),
 		OCRPath:             "",
 		RuntimeDir:          m.runtimeDir,
 		Platform:            platformKey(),

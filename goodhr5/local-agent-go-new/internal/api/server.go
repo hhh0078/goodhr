@@ -208,6 +208,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // handleHealth 返回本地程序健康状态。
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeSuccess(w, http.StatusOK, struct {
+		KeywordRules   string                      `json:"keyword_rules"`
 		LogUpload      diagnostics.LogUploadStatus `json:"log_upload"`
 		Status         string                      `json:"status"`
 		Version        string                      `json:"version"`
@@ -223,8 +224,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		ScreenshotsDir string                      `json:"screenshotsDir"`
 		DatabasePath   string                      `json:"dbPath"`
 	}{
-		LogUpload: s.incidents.Status(),
-		Status:    "ok", Version: version.Value, AgentVersion: version.Value,
+		LogUpload:    s.incidents.Status(),
+		KeywordRules: "v1", Status: "ok", Version: version.Value, AgentVersion: version.Value,
 		Port: s.cfg.Port, DataDir: s.cfg.DataDir, DataDirAlias: s.cfg.DataDir,
 		LogsDir: s.cfg.LogsDir, ProfilesDir: s.cfg.ProfilesDir,
 		ExtensionsDir: s.cfg.ExtensionsDir, ExtensionPaths: s.cfg.ExtensionPaths(),
@@ -366,10 +367,7 @@ func (s *Server) handleRuntimeInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		s.startupSync.start(token)
 		status = s.runtime.Status()
-		if !status.NodeInstalled {
-			writeError(w, http.StatusConflict, "CAMOUFOX_RETRY_BEFORE_RUNTIME_INSTALL", fmt.Errorf("已重新开始检查浏览器修补包，准备好后请再点安装剩余组件"))
-			return
-		}
+
 	} else {
 		status, err = s.runtime.StartInstall(request.Manifest)
 	}

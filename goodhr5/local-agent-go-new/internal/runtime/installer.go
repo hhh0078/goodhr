@@ -1,4 +1,4 @@
-// Package runtime 文件作用：下载、校验并安装 Node 和 Camoufox；OCR历史安装能力保留但不进入当前安装清单。
+// Package runtime 文件作用：下载、校验并安装 Node 和 Camoufox；OCR 由首次账号连接同步补装。
 package runtime
 
 import (
@@ -57,7 +57,7 @@ func (m *Manager) StartInstall(manifest Manifest) (Status, error) {
 	return m.Status(), nil
 }
 
-// install 只安装Node与Camoufox，旧清单中的OCR资源不再检查或下载。
+// install 手动修复必要组件，OCR 使用首次连接时从云端取得的清单。
 func (m *Manager) install(ctx context.Context, manifest Manifest) error {
 	platform := platformKey()
 	steps := []struct {
@@ -69,8 +69,6 @@ func (m *Manager) install(ctx context.Context, manifest Manifest) error {
 	}{
 		{component: "node_runtime", label: "Node 运行环境", target: "node", asset: manifest.NodeRuntime[platform]},
 		{component: "camoufox", label: "Camoufox 浏览器", target: "camoufox", asset: manifest.Camoufox[platform]},
-		// 历史OCR安装项保留说明，但当前发行版本不再下载安装。
-		// {component: "ocr", label: "OCR 组件", target: "ocr", asset: manifest.OCR[platform], optional: true},
 	}
 	for index, step := range steps {
 		if step.component == "node_runtime" && m.CheckNode() == nil {

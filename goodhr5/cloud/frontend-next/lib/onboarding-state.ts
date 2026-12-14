@@ -105,18 +105,17 @@ export function onboardingRemainingTime(state: OnboardingState): string {
 
 /** needsPositionRequirement 判断基础或详情任一 AI 模式是否需要岗位要求。 */
 export function needsPositionRequirement(state: Pick<OnboardingState, "filterMode" | "detailMode">): boolean {
-  // 基础筛选固定AI；原判断保留：return state.filterMode === "ai" || state.detailMode === "ai";
-  return true;
+  return state.filterMode !== "keyword";
 }
 
 /** nextOnboardingFormStep 在模式切换后重新选择真正缺少的字段，不把填写次数当业务完成。 */
 export function nextOnboardingFormStep(state: OnboardingState): OnboardingStep {
   if (!state.completedFields.includes("platform")) return "position-platform";
   if (!state.completedFields.includes("name")) return "position-name";
-  // 模式固定AI，不再等待用户选择：if (!state.completedFields.includes("filter-mode")) return "position-filter-mode";
+  // 默认自动选择，不需要多点一次模式。
   // 详情方式按平台固定，保留旧步骤类型兼容缓存，但不再要求用户选择或确认。
   if (needsPositionRequirement(state) && !state.completedFields.includes("position-requirement")) return "position-requirement";
-  // 关键词模式暂停：if (state.filterMode === "keyword" && !state.completedFields.includes("keywords")) return "position-keywords";
+  if (state.filterMode === "keyword" && !state.completedFields.includes("keywords")) return "position-keywords";
   return "position-save";
 }
 

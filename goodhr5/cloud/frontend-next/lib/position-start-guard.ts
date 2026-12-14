@@ -9,7 +9,7 @@ export const POSITION_RECREATE_MESSAGE = "这个岗位还在使用旧版配置�
 export function positionRequiresRecreate(position: any): boolean {
   const common = position?.common_config;
   return position?.requires_recreate === true
-    || String(common?.mode_default || "").trim().toLowerCase() === "keyword"
+    || (String(common?.mode_default || "").trim().toLowerCase() === "keyword" && position?.keyword_config?.rules_version !== "v1")
     || String(common?.detail_mode || "").trim().toLowerCase() === "ocr";
 }
 
@@ -91,9 +91,7 @@ export function positionUsesAI(position: any) {
   const commonConfig = position?.common_config || {};
   const baseMode = String(commonConfig.mode_default || "").trim().toLowerCase();
   const detailMode = positionDetailMode(position?.platform_id);
-  // 基础筛选固定AI，旧关键词配置也必须检查AI余额；原判断保留供恢复。
-  // return baseMode === "ai" || detailMode === "ai";
-  return true;
+  return baseMode !== "keyword" || position?.keyword_config?.rules_version !== "v1" || detailMode === "ai";
 }
 
 /** walletBalanceYuan 将钱包接口的不同余额字段统一转换为元。 */

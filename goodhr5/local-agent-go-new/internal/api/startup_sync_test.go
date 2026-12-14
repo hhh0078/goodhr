@@ -423,12 +423,6 @@ func TestStartupSyncManualRetryFetchesAuthoritativeConfig(t *testing.T) {
 			response := httptest.NewRecorder()
 			server.http.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/runtime/install", strings.NewReader(`{"manifest":{}}`)))
 			wantStatus := http.StatusAccepted
-			if nodeMissing {
-				wantStatus = http.StatusConflict
-				if !strings.Contains(response.Body.String(), "CAMOUFOX_RETRY_BEFORE_RUNTIME_INSTALL") {
-					t.Fatal("缺 Node 时没有提示完成浏览器更新后安装剩余组件")
-				}
-			}
 			if response.Code != wantStatus || !manager.InstallProgress().Running || manager.InstallProgress().Stage != "queued" {
 				t.Fatalf("手动重试未按现有组件状态响应：status=%d progress=%+v", response.Code, manager.InstallProgress())
 			}

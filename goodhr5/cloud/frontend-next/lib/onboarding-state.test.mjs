@@ -173,22 +173,22 @@ test("已扫描、正在 AI 请求、初筛分数或 AI 错误均不等于首次
   }
 });
 
-test("基础筛选固定AI，旧关键词缓存也需要岗位要求", () => {
+test("手动关键词模式无需岗位要求，AI 仍需填写", () => {
   for (const detailMode of ["ai", "ocr", "dom"]) {
     assert.equal(needsPositionRequirement({ filterMode: "ai", detailMode }), true);
   }
-  assert.equal(needsPositionRequirement({ filterMode: "keyword", detailMode: "ai" }), true);
-  assert.equal(needsPositionRequirement({ filterMode: "keyword", detailMode: "ocr" }), true);
-  assert.equal(needsPositionRequirement({ filterMode: "keyword", detailMode: "dom" }), true);
+  assert.equal(needsPositionRequirement({ filterMode: "keyword", detailMode: "ai" }), false);
+  assert.equal(needsPositionRequirement({ filterMode: "keyword", detailMode: "ocr" }), false);
+  assert.equal(needsPositionRequirement({ filterMode: "keyword", detailMode: "dom" }), false);
 });
 
-test("旧关键词教程转为AI，填写岗位要求后即可保存，无需再填关键词", () => {
+test("切到手动关键词后需填词，切回 AI 则沿用岗位要求", () => {
   const base = activeState({ filterMode: "keyword", detailMode: "ai", completedFields: ["platform", "name", "filter-mode", "detail-mode"] });
-  assert.equal(nextOnboardingFormStep(base), "position-requirement");
-  assert.equal(nextOnboardingFormStep({ ...base, completedFields: [...base.completedFields, "keywords"] }), "position-requirement");
-  assert.equal(nextOnboardingFormStep({ ...base, completedFields: [...base.completedFields, "position-requirement"] }), "position-save");
+  assert.equal(nextOnboardingFormStep(base), "position-keywords");
+  assert.equal(nextOnboardingFormStep({ ...base, completedFields: [...base.completedFields, "keywords"] }), "position-save");
+  assert.equal(nextOnboardingFormStep({ ...base, completedFields: [...base.completedFields, "position-requirement"] }), "position-keywords");
   assert.equal(nextOnboardingFormStep({ ...base, completedFields: [...base.completedFields, "position-requirement", "keywords"] }), "position-save");
-  assert.equal(nextOnboardingFormStep({ ...base, detailMode: "ocr" }), "position-requirement");
+  assert.equal(nextOnboardingFormStep({ ...base, detailMode: "ocr" }), "position-keywords");
   assert.equal(nextOnboardingFormStep({ ...base, filterMode: "ai", detailMode: "ocr", completedFields: [...base.completedFields, "position-requirement"] }), "position-save");
 });
 
@@ -204,8 +204,8 @@ test("表单确认平台名称后填写岗位要求，不再选择筛选和详�
   state = { ...state, completedFields: [...state.completedFields, "detail-mode"] };
   assert.equal(nextOnboardingFormStep(state), "position-requirement");
   const keyword = { ...state, filterMode: "keyword" };
-  assert.equal(nextOnboardingFormStep(keyword), "position-requirement");
-  assert.equal(nextOnboardingFormStep({ ...keyword, completedFields: [...keyword.completedFields, "keywords"] }), "position-requirement");
+  assert.equal(nextOnboardingFormStep(keyword), "position-keywords");
+  assert.equal(nextOnboardingFormStep({ ...keyword, completedFields: [...keyword.completedFields, "keywords"] }), "position-save");
   assert.equal(onboardingDoneCount(state), 0, "填写完字段还没有真实创建岗位");
 });
 

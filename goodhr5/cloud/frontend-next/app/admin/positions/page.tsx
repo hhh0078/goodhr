@@ -14,6 +14,7 @@ import {
   Input,
   InputNumber,
   Radio,
+  Select,
   Switch,
   Tooltip,
   Typography,
@@ -42,8 +43,8 @@ import PositionBusinessDialog from "@/components/admin/PositionBusinessDialog";
 import AdminDialog from "@/components/admin/AdminDialog";
 import { AutoReplyGlobalControl, PositionAutoReplyControl } from "@/components/admin/AutoReplyControls";
 import PositionScreeningRecordsDialog from "@/components/admin/PositionScreeningRecordsDialog";
-import ChoiceCards from "@/components/admin/ChoiceCards";
 import { ONBOARDING_FILTER_MODE_OPTIONS } from "@/lib/onboarding-view";
+import ChoiceCards from "@/components/admin/ChoiceCards";
 import { AUTHOR_CONTACT } from "@/lib/author-contact";
 import { isOnboardingTaskEnded } from "@/lib/onboarding-task-feedback";
 import AIResponseDiagnosticDetails, {
@@ -368,7 +369,7 @@ export default function PositionsPage() {
       ...createEmptyForm(),
       ...(draft || {}),
       platform_id: platformID,
-      mode_default: "ai",
+      mode_default: draft?.mode_default || "ai",
       detail_mode: normalizeDetailMode(platformID, draft?.detail_mode || defaultCreateDetailMode(platformID, aiMembership)),
     };
     draftOwnerIdentity.current = draftIdentity;
@@ -379,12 +380,12 @@ export default function PositionsPage() {
     publishOnboardingEvent({ type: "position-form-opened", platformId: platformID, restored: true });
     publishOnboardingEvent({ type: "form-field-completed", field: "platform", completed: Boolean(draft && isPlatformOpen(platformConfigs, platformID)), platformId: platformID });
     for (const [field, value] of [
-      ["name", next.name], ["position-requirement", next.position_requirement], ["keywords", next.keywords],
+      ["name", next.name], ["position-requirement", next.position_requirement], ["keywords", next.keywords || next.exclude_keywords],
     ] as const) {
       if (!value.trim()) publishOnboardingEvent({ type: "form-field-completed", field, completed: false, platformId: platformID });
     }
+    publishOnboardingEvent({ type: "form-field-completed", field: "filter-mode", completed: true, mode: next.filter_selection, platformId: platformID });
     if (!draft) {
-      publishOnboardingEvent({ type: "form-field-completed", field: "filter-mode", completed: false, mode: next.mode_default, platformId: platformID });
       publishOnboardingEvent({ type: "form-field-completed", field: "detail-mode", completed: false, mode: next.detail_mode, platformId: platformID });
     }
   }, [guideContext, dialogOpen, loading, draftIdentity, platformConfigs, defaults, aiMembership, items, user?.email]);
@@ -393,7 +394,7 @@ export default function PositionsPage() {
       simpleOnboardingForm && dialogOpen && draftIdentity &&
       draftOwnerIdentity.current === draftIdentity
     ) saveOnboardingPositionDraft(draftIdentity, { ...form, ...(form.id ? { position_id: form.id } : {}) });
-  }, [simpleOnboardingForm, dialogOpen, form.id, form.name, form.platform_id, form.mode_default, form.detail_mode, form.position_requirement, form.keywords, draftIdentity]);
+  }, [simpleOnboardingForm, dialogOpen, form.id, form.name, form.platform_id, form.mode_default, form.detail_mode, form.position_requirement, form.keywords, form.exclude_keywords, form.filter_selection, form.is_and_mode, draftIdentity]);
   /** load 读取岗位模板和系统默认提示词。 */
   async function load() {
     const current = ++loadGeneration.current;
@@ -493,7 +494,7 @@ export default function PositionsPage() {
     const draft = context.active ? readOnboardingPositionDraft(draftIdentity) : null;
     const next = { ...createEmptyForm(), ...(draft || {}) };
     next.platform_id = context.active ? draft?.platform_id || "" : openPlatformID;
-    next.mode_default = "ai";
+    next.mode_default = draft?.mode_default || "ai";
     next.detail_mode = normalizeDetailMode(next.platform_id, draft?.detail_mode || defaultCreateDetailMode(next.platform_id, aiMembership));
     draftOwnerIdentity.current = draftIdentity;
     positionFormEpoch.current += 1;
@@ -534,24 +535,6 @@ export default function PositionsPage() {
       completed: Boolean(value.trim()),
       platformId: form.platform_id,
     });
-  }
-  /** reportOnboardingModeClick 记录真实单选点击，点击已选默认项也能继续引导。 */
-  function reportOnboardingModeClick(
-    event: MouseEvent<HTMLDivElement>,
-    field: "filter-mode" | "detail-mode",
-  ) {
-    if (
-      !isGuidedPositionForm() ||
-      !(event.target instanceof Element)
-    ) return;
-    const input = event.target
-      .closest("label")
-      ?.querySelector<HTMLInputElement>('input[type="radio"]');
-    if (
-      !input || input.disabled || !input.value ||
-      (input.value === "ai" && !aiMembership)
-    ) return;
-    reportOnboardingModeSelection(field, input.value);
   }
   /** reportOnboardingModeSelection 统一记录鼠标或键盘成功选择的筛选方式，普通岗位表单不受影响。 */
   function reportOnboardingModeSelection(
@@ -608,7 +591,10 @@ export default function PositionsPage() {
       ...actual,
       platform_id: draft.platform_id,
       name: draft.name,
-      mode_default: "ai",
+      mode_default: draft.mode_default,
+      filter_selection: draft.filter_selection || actual.filter_selection,
+      exclude_keywords: draft.exclude_keywords ?? actual.exclude_keywords,
+      is_and_mode: draft.is_and_mode ?? actual.is_and_mode,
       detail_mode: normalizeDetailMode(draft.platform_id, draft.detail_mode),
       position_requirement: draft.position_requirement,
       keywords: draft.keywords,
@@ -618,9 +604,9 @@ export default function PositionsPage() {
   function reportReviewFormOpened(next: PositionForm, actual: PositionForm) {
     publishOnboardingEvent({ type: "position-form-opened", positionId: next.id, platformId: next.platform_id, restored: true });
     if (!isPlatformOpen(platformConfigs, next.platform_id)) publishOnboardingEvent({ type: "form-field-completed", field: "platform", completed: false, platformId: next.platform_id });
-    if (next.mode_default !== actual.mode_default) publishOnboardingEvent({ type: "form-field-completed", field: "filter-mode", completed: false, mode: next.mode_default, platformId: next.platform_id });
+    publishOnboardingEvent({ type: "form-field-completed", field: "filter-mode", completed: true, mode: next.filter_selection, platformId: next.platform_id });
     if (next.detail_mode !== actual.detail_mode) publishOnboardingEvent({ type: "form-field-completed", field: "detail-mode", completed: false, mode: next.detail_mode, platformId: next.platform_id });
-    for (const [field, value] of [["name", next.name], ["position-requirement", next.position_requirement], ["keywords", next.keywords]] as const) {
+    for (const [field, value] of [["name", next.name], ["position-requirement", next.position_requirement], ["keywords", next.keywords || next.exclude_keywords]] as const) {
       if (!value.trim()) publishOnboardingEvent({ type: "form-field-completed", field, completed: false, platformId: next.platform_id });
     }
   }
@@ -656,13 +642,12 @@ export default function PositionsPage() {
     if (positionSaveEpoch.current !== null) return;
     if (!form.name.trim()) return notify("请填写岗位名称", "warning");
     if (
-      simpleOnboardingForm && form.mode_default === "keyword" &&
-      splitKeywords(form.keywords).length === 0
+      form.filter_selection === "keyword" &&
+      !splitKeywords(form.keywords).length && !splitKeywords(form.exclude_keywords).length
     )
-      return notify("先填一个真正要筛选的关键词，我才能按你的要求找人。", "warning");
+      return notify("请至少填一个匹配词或排除词。", "warning");
     if (
-      simpleOnboardingForm &&
-      (form.mode_default === "ai" || form.detail_mode === "ai") &&
+      simpleOnboardingForm && form.filter_selection !== "keyword" &&
       !form.position_requirement.trim()
     )
       return notify("把岗位要求粘贴进来，AI 才知道该找谁。", "warning");
@@ -704,7 +689,7 @@ export default function PositionsPage() {
           greet_message: form.greet_message.trim(),
           is_and_mode: form.is_and_mode,
           common_config: {
-            mode_default: "ai",
+            mode_default: form.mode_default,
             detail_mode: detailMode,
             output_structured_resume: form.output_structured_resume,
             hliepin_shortcut_search_name:
@@ -736,7 +721,7 @@ export default function PositionsPage() {
             ),
             favorite_score_threshold: Number(form.favorite_score_threshold ?? 0),
           },
-          keyword_config: {},
+          keyword_config: { selection: form.filter_selection },
           match_limit: Number(form.match_limit || 50),
           enable_sound: form.enable_sound,
           enable_thinking: form.enable_thinking,
@@ -744,7 +729,14 @@ export default function PositionsPage() {
       });
       if (!pageMountedRef.current || getToken() !== saveToken || lastDraftIdentity.current !== ownerIdentity) return;
       if (positionFormEpoch.current !== epoch) { await load(); return; }
-      notify(form.id ? "岗位模板已更新" : "岗位模板已创建", "success");
+      const savedPosition = saved.position;
+      if (savedPosition?.keyword_config?.analyzed === false) {
+        notify("岗位已保存。这次没能判断筛选方式，先用 AI 筛选，重新保存可再试。", "warning");
+      } else if (savedPosition?.common_config?.mode_default === "keyword") {
+        notify("已保存为关键词筛选，可在编辑里调整匹配词和排除词。", "success");
+      } else {
+        notify(form.id ? "岗位模板已更新" : "岗位模板已创建", "success");
+      }
       if ((!form.id || guidedSave) && saved.position?.id) {
         createdOnboardingPositionID.current = String(saved.position.id);
         clearOnboardingPositionDraft(draftIdentity, undefined, form.id || "");
@@ -906,7 +898,9 @@ export default function PositionsPage() {
       ]);
       if (!isCurrent()) return false;
       const release = latestLocalAgentRelease(runtimePayload.config || runtimePayload || {});
-      const guardFailure = evaluatePositionStartGuard(
+      const guardFailure = item.common_config?.mode_default === "keyword" && health.keyword_rules !== "v1"
+        ? { code: "keyword_agent_update", title: "本地程序需要更新", message: "这个版本还不能按关键词筛选。请先更新本地程序，或在编辑里切到 AI 筛选。" }
+        : evaluatePositionStartGuard(
         walletPayload?.wallet || walletPayload,
         health.version || health.agent_version,
         release.version,
@@ -1514,21 +1508,53 @@ export default function PositionsPage() {
   /** selectMode 选择筛选模式并执行会员提醒。 */
   async function selectMode(value: string) {
     if (value === "ai" && !aiMembership) return requireMembership();
-    setForm((current) => ({ ...current, mode_default: value }));
-    reportOnboardingModeSelection("filter-mode", value);
+    const mode = value === "keyword" ? "keyword" : "ai";
+    setForm((current) => ({ ...current, filter_selection: value, mode_default: mode }));
+    reportOnboardingModeSelection("filter-mode", mode);
   }
-  /** selectDetailMode 选择详情模式并执行平台与会员联动。 */
-  async function selectDetailMode(value: string) {
-    if (form.platform_id === "boss" && value === "dom")
-      return notify("Boss直聘不支持 DOM 详情识别", "warning");
-    if (isDOMOnlyPlatform(form.platform_id) && value !== "dom")
-      return notify(
-        `${platformLabel(form.platform_id)}只能用 DOM 详情识别`,
-        "warning",
-      );
-    if (value === "ai" && !aiMembership) return requireMembership();
-    setForm((current) => ({ ...current, detail_mode: value }));
-    reportOnboardingModeSelection("detail-mode", value);
+  /** screeningFields 两种岗位表单共用规则编辑器。动过任一条规则后切到手动，防止再次保存时被覆盖。 */
+  function screeningFields() {
+    const automatic = form.filter_selection === "auto";
+    const keywordMode = form.mode_default === "keyword";
+    /** editRules 保留含空格的完整词组，保存时统一转换成数组。 */
+    function editRules(changes: Partial<PositionForm>) {
+      setForm((current) => ({ ...current, ...changes, mode_default: "keyword", filter_selection: "keyword" }));
+      if (automatic) reportOnboardingModeSelection("filter-mode", "keyword");
+    }
+    return (
+      <Flex vertical gap={8} style={{ minWidth: 0 }}>
+        <Form.Item layout="vertical" label="筛选方式" style={{ marginBottom: 0 }}>
+          <Radio.Group data-onboarding="position-filter-mode" value={form.filter_selection}
+            onChange={(event) => void selectMode(event.target.value)}
+            options={ONBOARDING_FILTER_MODE_OPTIONS.map(({label, value}) => ({label, value}))} />
+        </Form.Item>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {automatic ? keywordMode
+            ? "上次选用了关键词。改词或匹配方式后转为手动。只改岗位要求，保存时会重新判断。"
+            : "保存时判断一次。明确要求出现或排除某些词，就按词匹配。需要综合判断时用 AI。"
+            : keywordMode ? "只按下方规则筛选，不再让 AI 评分。输入一个词后按回车，也可以用逗号隔开。"
+            : "由 AI 根据岗位要求综合判断，不使用关键词规则。"}
+        </Typography.Text>
+        {keywordMode ? <>
+          <Radio.Group aria-label="匹配方式" value={form.is_and_mode} onChange={(event) => editRules({ is_and_mode: event.target.value })}
+            options={[{ label: "全部匹配", value: true }, { label: "任意匹配", value: false }]} />
+          {(["keywords", "exclude_keywords"] as const).map((field) => {
+            const label = field === "keywords" ? "匹配关键词" : "排除关键词";
+            return (
+              <Form.Item layout="vertical" label={label} key={field} style={{ marginBottom: 0 }}>
+                <Select mode="tags" aria-label={label} data-onboarding={field === "keywords" ? "position-keywords" : undefined}
+                  value={splitKeywords(form[field])} open={false} suffixIcon={null}
+                  placeholder={field === "keywords" ? "例如 光刻、刻蚀、SPC" : "命中任意一个就跳过，可以留空"}
+                  tokenSeparators={[",", "，", "、", ";", "；", "\n"]}
+                  onChange={(values: string[]) => editRules({ [field]: values.join("\n") })}
+                  onBlur={() => reportOnboardingField("keywords", form.keywords || form.exclude_keywords)}
+                />
+              </Form.Item>
+            );
+          })}
+        </> : null}
+      </Flex>
+    );
   }
   /** selectPlatform 切换平台并修正平台不支持的详情模式。 */
   function selectPlatform(value: string) {
@@ -1627,20 +1653,17 @@ export default function PositionsPage() {
                     <Typography.Paragraph
                       className={`${styles.text} ${styles.s7}`}
                     >
-                      {item.automation_configured === false ? "业务资料与推荐 · 自动招聘待配置" : <>{platformLabel(item.platform_id)} · AI 筛选 · 详情：{detailModeLabel(positionDetailMode(item.platform_id))}</>}
-                      {/* 关键词模式暂停，原卡片内容保留供恢复。
-                      {item.common_config?.mode_default === "ai"
-                        ? "AI 筛选"
-                        : "关键词筛选"}{" "}
-                      · 详情：
-                      {detailModeLabel(positionDetailMode(item.platform_id))}·
-                      关键词：
-                      <span title={(item.keywords || []).join(" / ") || "无"}>
-                        {truncatePositionCardText(
-                          (item.keywords || []).join(" / ") || "无",
-                        )}
-                      </span>
-                      */}
+                      {item.automation_configured === false ? "业务资料与推荐 · 自动招聘待配置" : <>
+                        {platformLabel(item.platform_id)} · {item.common_config?.mode_default === "keyword" ? "关键词筛选" : "AI 筛选"} · {detailModeLabel(positionDetailMode(item.platform_id))}
+                        {item.common_config?.mode_default === "keyword" ? <>
+                          {item.keywords?.length ? <span style={{ display: "block", overflowWrap: "anywhere" }} title={item.keywords.join("、")}>
+                            {item.is_and_mode ? "全部匹配" : "任意匹配"}　{truncatePositionCardText(item.keywords.join("、"))}
+                          </span> : null}
+                          {item.exclude_keywords?.length ? <span style={{ display: "block", overflowWrap: "anywhere" }} title={item.exclude_keywords.join("、")}>
+                            排除　{truncatePositionCardText(item.exclude_keywords.join("、"))}
+                          </span> : null}
+                        </> : null}
+                      </>}
                     </Typography.Paragraph>
                   </div>
                   {isCurrentUserPosition(item, user?.email) ? (
@@ -1955,7 +1978,7 @@ export default function PositionsPage() {
       <AdminDialog
         open={dialogOpen}
         title={form.id ? "编辑岗位模板" : "新建岗位模板"}
-        description={simpleOnboardingForm ? (form.id ? "核对这份岗位，保存后我陪你接着走，不会再新建一份。" : "先把第一个岗位建好，我陪你继续跑下一步。") : "按运行顺序填写，统一使用 AI 筛选，入库设置保持你的选择。"}
+        description={simpleOnboardingForm ? (form.id ? "核对这份岗位，保存后我陪你接着走，不会再新建一份。" : "先把第一个岗位建好，我陪你继续跑下一步。") : "保存时可自动选择筛选方式，也可以自己指定。"}
         maxWidth="md"
         confirmText={form.id ? "保存修改" : "创建岗位"}
         confirmDataOnboarding="position-save"
@@ -1996,36 +2019,7 @@ export default function PositionsPage() {
                 placeholder="粘贴平台“岗位管理”里的完整岗位名称"
               />
             </Form.Item>
-            {/* 基础筛选固定为AI，原模式选择保留供以后恢复。
-<div data-onboarding="position-filter-mode" onClick={(event) => reportOnboardingModeClick(event, "filter-mode")}>
-              <ChoiceCards
-                label="基础信息筛选方式"
-                value={form.mode_default}
-                compact
-                onChange={(value) => void selectMode(String(value))}
-                options={ONBOARDING_FILTER_MODE_OPTIONS}
-              />
-            </div>
-*/}
-            {/* 旧详情识别方式选择框保留：当前按平台固定AI/DOM，不再展示或允许选择OCR。
-<div data-onboarding="position-detail-mode" onClick={(event) => reportOnboardingModeClick(event, "detail-mode")}>
-              <ChoiceCards
-                label="详情识别方式"
-                value={form.detail_mode}
-                compact
-                columns={form.platform_id === "boss" ? 2 : 1}
-                onChange={(value) => void selectDetailMode(String(value))}
-                options={form.platform_id === "boss" ? [
-                  { value: "ocr", label: "本地识别（OCR）", description: "在电脑上识别简历文字，不花 AI 余额。" },
-                  { value: "ai", label: "AI 识别（付费模式）", description: "需有效会员；内置 AI 按用量扣余额，自定义接口按服务商规则计费。", memberOnly: true },
-                ] : [
-                  { value: "dom", label: "页面文字识别", description: "直接读取可见简历文字，不花 AI 余额。" },
-                ]}
-              />
-            </div>
-            */}
-            {form.mode_default === "ai" || form.detail_mode === "ai" ? (
-              <>
+            {screeningFields()}
                 <Form.Item layout="vertical" label="岗位要求" extra="粘贴岗位要求，写清必须具备的经验和技能，福利可以先不贴。" style={{ marginBottom: 0 }}>
                   <Input.TextArea
                     data-onboarding="position-requirement"
@@ -2040,21 +2034,6 @@ export default function PositionsPage() {
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   AI 按实际用量扣余额，无需额外购买会员。启动至少需要 0.10 元，并使用内置 AI。
                 </Typography.Text>
-              </>
-            ) : null}
-            {form.mode_default === "keyword" ? (
-              <Form.Item layout="vertical" label="关键词" extra="写真实要找的技能或经验，用逗号隔开；命中任意一个即可通过。" style={{ marginBottom: 0 }}>
-                <Input.TextArea
-                  data-onboarding="position-keywords"
-                  aria-label="关键词"
-                  value={form.keywords}
-                  onChange={(event) => setForm({ ...form, keywords: event.target.value })}
-                  onBlur={(event) => reportOnboardingField("keywords", event.currentTarget.value)}
-                  placeholder="例如：Java，Spring，后端开发"
-                  autoSize={{ minRows: 3, maxRows: 8 }}
-                />
-              </Form.Item>
-            ) : null}
           </Flex>
         ) : (
         <Flex className={styles.s24} data-onboarding="position-form">
@@ -2162,7 +2141,7 @@ export default function PositionsPage() {
                 disabled:
                   !isPlatformOpen(platformConfigs, "boss"),
                 description: isPlatformOpen(platformConfigs, "boss")
-                  ? "详情固定使用 AI 识别，需要内置 AI 配置和充足余额。"
+                  ? "优先本地 OCR，读不清时用 AI 识图。"
                   : "暂未开放",
                 iconSrc: platformIconSrc("boss"),
               },
@@ -2259,197 +2238,20 @@ export default function PositionsPage() {
               ) : null}
             </div>
           </Card>
-{/* 基础筛选固定为AI，原模式选择保留供以后恢复。
-          <div data-onboarding="position-filter-mode" onClick={(event) => reportOnboardingModeClick(event, "filter-mode")}>
-          <ChoiceCards
-            label="基础信息筛选模式   (决定是否打开查看详情)"
-            value={form.mode_default}
-            onChange={(value) => void selectMode(String(value))}
-            options={ONBOARDING_FILTER_MODE_OPTIONS}
-          />
-          </div>
-*/}
-          {/* 旧详情识别方式选择框保留：当前按平台固定AI/DOM，不再展示或允许选择OCR。
-<div data-onboarding="position-detail-mode" onClick={(event) => reportOnboardingModeClick(event, "detail-mode")}>
-            <>
-              <Typography.Paragraph className={`${styles.text} ${styles.s34}`}>
-                选择哪种详情方式就只使用哪一种：DOM 最快，OCR
-                在本地识别截图文字，AI 能理解完整页面但耗时更长。
-              </Typography.Paragraph>
-              <ChoiceCards
-                label="详情信息筛选模式  (决定是否打招呼)"
-                value={form.detail_mode}
-                columns={3}
-                onChange={(value) => void selectDetailMode(String(value))}
-                options={[
-                  {
-                    value: "dom",
-                    label: "DOM 识别",
-                    description: "BOSS直聘不支持DOM识别，速度快，精度高，免费",
-                    disabled: form.platform_id === "boss",
-                  },
-                  {
-                    value: "ocr",
-                    label: "OCR 识别",
-                    description:
-                      "离线识别截图文字，速度快。电脑配置低就别选这个。",
-                    disabled: isDOMOnlyPlatform(form.platform_id),
-                  },
-                  {
-                    value: "ai",
-                    label: "AI 识别（会员功能）",
-                    description: "直接理解完整详情截图，效果最好但更慢。",
-                    disabled: isDOMOnlyPlatform(form.platform_id),
-                    memberOnly: true,
-                  },
-                ]}
-              />
-            </>
-          </div>
-          */}
-          {form.mode_default === "keyword" ? (
-            <>
-              <Divider />
-              <div>
-                <Typography.Title
-                  level={3}
-                  className={`${styles.title} ${styles.s35}`}
-                >
-                  关键词筛选
-                </Typography.Title>
-                <Flex className={styles.s36}>
-                  <ChoiceCards
-                    label="匹配方式"
-                    value={form.is_and_mode}
-                    onChange={(value) =>
-                      setForm({ ...form, is_and_mode: Boolean(value) })
-                    }
-                    options={[
-                      {
-                        value: false,
-                        label: "满足任一关键词",
-                        description: "命中一个关键词即可通过，适合放宽筛选。",
-                      },
-                      {
-                        value: true,
-                        label: "必须同时满足",
-                        description: "需要命中全部关键词，适合严格筛选。",
-                      },
-                    ]}
-                  />
-                  <Typography.Paragraph
-                    className={`${styles.text} ${styles.s37}`}
-                  >
-                    设置关键词或排除词后，会读取详情再判断，避免漏掉简历里的信息。满足任一关键词更宽松，必须同时满足则更严格。
-                  </Typography.Paragraph>
-                  <div className={styles.s38}>
-                    <Form.Item
-                      layout="vertical"
-                      htmlFor="positions-field-3"
-                      label={"关键词"}
-                      extra={
-                        <> {"支持空格、中文逗号、英文逗号或换行分隔。"} </>
-                      }
-                      style={{ marginBottom: 0 }}
-                    >
-                      <Input.TextArea
-                        data-onboarding="position-keywords"
-                        value={form.keywords}
-                        onChange={(event) =>
-                          setForm({ ...form, keywords: event.target.value })
-                        }
-                        id="positions-field-3"
-                        onBlur={(event) => reportOnboardingField("keywords", event.currentTarget.value)}
-                        autoSize={{ minRows: 3, maxRows: 16 }}
-                        className={styles.s40}
-                      />
-                    </Form.Item>
-                    <Form.Item
-                      layout="vertical"
-                      htmlFor="positions-field-4"
-                      label={"排除词"}
-                      extra={<> {"命中排除词后直接跳过。"} </>}
-                      style={{ marginBottom: 0 }}
-                    >
-                      <Input.TextArea
-                        value={form.exclude_keywords}
-                        onChange={(event) =>
-                          setForm({
-                            ...form,
-                            exclude_keywords: event.target.value,
-                          })
-                        }
-                        id="positions-field-4"
-                        autoSize={{ minRows: 3, maxRows: 16 }}
-                        className={styles.s42}
-                      />
-                    </Form.Item>
-                  </div>
-                  {form.platform_id === "hliepin" ? (
-                    <Flex className={styles.s43}>
-                      <HLiepinHiddenCandidateFilters
-                        hideViewed={form.hliepin_hide_viewed}
-                        hideContacted={form.hliepin_hide_contacted}
-                        hideContactObtained={form.hliepin_hide_contact_obtained}
-                        onChange={(field, checked) =>
-                          setForm({ ...form, [field]: checked })
-                        }
-                      />
-                      <Form.Item
-                        layout="vertical"
-                        htmlFor="positions-field-5"
-                        label={"猎聘快捷搜索名"}
-                        extra={
-                          <>
-                            {" "}
-                            {
-                              "填写后，岗位运行会直接选择猎聘页面中完全同名的快捷搜索，不再输入搜索关键词；如果不填，则使用正在发布的岗位进行匹配。"
-                            }{" "}
-                          </>
-                        }
-                        style={{ marginBottom: 0 }}
-                      >
-                        <Input
-                          value={form.hliepin_shortcut_search_name}
-                          onChange={(event) =>
-                            setForm({
-                              ...form,
-                              hliepin_shortcut_search_name: event.target.value,
-                            })
-                          }
-                          placeholder="请填写猎聘搜索页已保存的快捷搜索名称"
-                          id="positions-field-5"
-                          className={styles.s45}
-                        />
-                      </Form.Item>
-                      <HLiepinShortcutSearchGuide
-                        visible={Boolean(
-                          form.hliepin_shortcut_search_name.trim(),
-                        )}
-                      />
-                    </Flex>
-                  ) : null}
-                </Flex>
-              </div>
-            </>
-          ) : null}
-          {form.mode_default === "ai" || form.detail_mode === "ai" ? (
-            <>
-              <Divider />
-              <div>
+          {screeningFields()}
+          <div>
                 <Flex className={styles.s46}>
                   <div>
                     <Typography.Title
                       level={3}
                       className={`${styles.title} ${styles.s47}`}
                     >
-                      AI 配置
+                      岗位要求与筛选
                     </Typography.Title>
                     <Typography.Paragraph
                       className={`${styles.text} ${styles.s48}`}
                     >
-                      请将JD岗位要求复制到“岗位要求”中，点击“AI
-                      优化岗位要求”按钮，AI会自动优化。
+                      {form.filter_selection === "keyword" ? "手动模式下，岗位要求仅供参考，不会覆盖上面的规则。" : "写清要找的技能和经验。只想匹配字词时，可以写“必须包含光刻和刻蚀，排除销售”。"}
                     </Typography.Paragraph>
                   </div>
                   <Button
@@ -2546,6 +2348,7 @@ export default function PositionsPage() {
                       />
                     </Flex>
                   ) : null}
+                  {form.mode_default === "ai" ? <>
                   <div className={styles.s57}>
                     <Typography.Paragraph
                       className={`${styles.text} ${styles.s58}`}
@@ -2701,10 +2504,9 @@ export default function PositionsPage() {
                       },
                     ]}
                   />
+                  </> : null}
                 </Flex>
-              </div>
-            </>
-          ) : null}
+          </div>
           <Divider />
           <div>
             <Typography.Title
@@ -2714,6 +2516,9 @@ export default function PositionsPage() {
               可选信息
             </Typography.Title>
             <div className={styles.s72}>
+              {form.mode_default === "keyword" ? (
+                <Typography.Text type="secondary">关键词筛选没有 AI 分数，自动索要和收藏会暂停，原设置会保留。</Typography.Text>
+              ) : (
               <div className={styles.s73}>
                 <Typography.Paragraph
                   className={`${styles.text} ${styles.s74}`}
@@ -2806,6 +2611,7 @@ export default function PositionsPage() {
                   />
                 </Form.Item>
               </div>
+              )}
               <Form.Item
                 layout="vertical"
                 htmlFor="positions-field-11"
@@ -2848,7 +2654,7 @@ export default function PositionsPage() {
               description={
                 <>
                   {" "}
-                  当前会员已到期，BOSS 详情固定用 AI。可以续费，或选择其它平台使用关键词筛选和 DOM
+                  BOSS 优先用本地 OCR，识别失败会使用 AI。也可以选择其它平台使用关键词筛选和 DOM
                   识别。
                 </>
               }
@@ -3079,6 +2885,7 @@ function createEmptyForm() {
     is_open: true,
     platform_id: "boss",
     mode_default: "ai",
+    filter_selection: "auto",
     detail_mode: "ai",
     keywords: "",
     exclude_keywords: "",
@@ -3125,7 +2932,8 @@ function formFromItem(
       name: item.name || "",
       is_open: item.is_open !== false,
       platform_id: item.platform_id || "boss",
-      mode_default: "ai",
+      mode_default: item.keyword_config?.rules_version === "v1" && common.mode_default === "keyword" ? "keyword" : "ai",
+      filter_selection: item.keyword_config?.selection || "auto",
       detail_mode: normalizeDetailMode(
         item.platform_id,
         common.detail_mode || positionDetailMode(item.platform_id),
@@ -3134,8 +2942,8 @@ function formFromItem(
       request_phone: Boolean(common.request_phone),
       request_wechat: Boolean(common.request_wechat),
       request_resume: Boolean(common.request_resume),
-      keywords: (item.keywords || []).join(" "),
-      exclude_keywords: (item.exclude_keywords || []).join(" "),
+      keywords: (item.keywords || []).join("\n"),
+      exclude_keywords: (item.exclude_keywords || []).join("\n"),
       is_and_mode: Boolean(item.is_and_mode),
       position_requirement: ai.position_requirement || "",
       hliepin_shortcut_search_name: common.hliepin_shortcut_search_name || "",
@@ -3231,15 +3039,11 @@ function defaultCreateMode(memberActive: boolean) {
   // 原会员分流保留：return memberActive ? "ai" : "keyword";
   return "ai";
 }
-/** isDOMOnlyPlatform 判断平台是否只支持 DOM 详情识别。 */
-function isDOMOnlyPlatform(platformID: string) {
-  return ["hliepin", "liepin", "zhaopin", "51job"].includes(platformID);
-}
 /** splitKeywords 将多种分隔符转换成忽略大小写的去重关键词数组。 */
 function splitKeywords(value: string) {
   const seen = new Set<string>();
   return String(value || "")
-    .split(/[,\s，、；;]+/)
+    .split(/[,\r\n，、；;]+/)
     .map((item) => item.trim())
     .filter((item) => {
       const key = item.toLowerCase();
@@ -3250,7 +3054,7 @@ function splitKeywords(value: string) {
 }
 /** detailModeLabel 返回详情模式中文名称。 */
 function detailModeLabel(value: string) {
-  return value === "ai" ? "AI识别" : "DOM识别";
+  return value === "ai" ? "本地 OCR 优先，AI 备用" : "页面文字识别";
 }
 /** normalizePositionTaskStats 把本地最近任务统计转换成安全的非负整数。 */
 function normalizePositionTaskStats(task: any): PositionTaskStats {

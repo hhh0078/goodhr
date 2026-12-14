@@ -45,6 +45,7 @@ export default function RequiredRuntimeInstaller({
   const [error, setError] = useState("");
   const timerRef = useRef<number | null>(null);
   const runtimeReadEpochRef = useRef(0);
+  const autoInstallRef = useRef("");
   const components = useMemo(
     () => requiredRuntimeComponents(runtime),
     [runtime],
@@ -238,6 +239,16 @@ export default function RequiredRuntimeInstaller({
       setError(String(progress?.message || "必要组件安装失败"));
   }, [progress?.stage, progress?.message]);
 
+  useEffect(() => {
+    // 新程序会在账号连接后自行校验并补装。老程序完成浏览器检查后，可能还缺 Node。
+    // 同一组缺失项只自动提交一次，安装失败留给手动重试，避免被轮询反复触发。
+    if (!visible || !missingDownloadable || running || browserCheck || progress.stage === "failed" || !getToken()) return;
+    const key = `${agentBase}/${missingComponentNames}`;
+    if (autoInstallRef.current === key) return;
+    autoInstallRef.current = key;
+    void installRuntime();
+  }, [visible, missingDownloadable, running, browserCheck, progress.stage, agentBase, missingComponentNames]);
+
   return (
     <Modal
       open={visible}
@@ -313,7 +324,7 @@ export default function RequiredRuntimeInstaller({
           type="info"
           showIcon
           title={`还差${missingComponentNames}`}
-          description={running ? "已装好的组件会保留，我还在准备其余组件，全部装好后再放行。" : "已装好的组件会保留。点击下方“安装必要组件”继续，全部准备好后我再放行。"}
+          description={running ? "已装好的组件会保留，我还在准备其余组件，全部装好后再放行。" : "已装好的组件会保留，我会自动接着安装。没装好可以点下方重试。"}
           style={{ marginTop: 16 }}
         />
       ) : running || progress?.message ? (
@@ -353,7 +364,7 @@ export default function RequiredRuntimeInstaller({
           onClick={() => void installRuntime()}
           style={{ marginTop: 20 }}
         >
-          {checkingBrowser ? "正在检查..." : running ? "正在安装..." : "安装必要组件"}
+          {checkingBrowser ? "正在检查..." : running ? "正在安装..." : error ? "重试安装" : browserCheck ? "连接后自动安装" : "安装必要组件"}
         </Button>
       ) : null}
     </Modal>

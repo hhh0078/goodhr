@@ -24,15 +24,20 @@ type keywordMatchResult struct {
 // matchKeywords 对候选人卡片和可选详情文本执行不区分大小写的关键词过滤。
 func matchKeywords(candidate model.Candidate, detailText string, position cloud.PositionSnapshot) keywordMatchResult {
 	parts := []string{candidate.Name, candidate.Summary, detailText}
-	for _, value := range candidate.Fields {
-		parts = append(parts, value)
+	if position.UsesKeywordRules() {
+		// 新版只看当前简历正文，卡片里的岗位名称、链接和平台标记可能误命中。
+		parts = []string{detailText}
+	} else {
+		for _, value := range candidate.Fields {
+			parts = append(parts, value)
+		}
 	}
 	content := normalizedKeywordText(strings.Join(parts, "\n"))
 	result := keywordMatchResult{
 		Keywords:        cleanKeywords(position.Keywords),
 		ExcludeKeywords: cleanKeywords(position.ExcludeKeywords),
 	}
-	if len(result.Keywords) == 0 && strings.TrimSpace(position.Keyword) != "" {
+	if !position.UsesKeywordRules() && len(result.Keywords) == 0 && strings.TrimSpace(position.Keyword) != "" {
 		result.Keywords = []string{strings.TrimSpace(position.Keyword)}
 	}
 	for _, keyword := range result.ExcludeKeywords {
