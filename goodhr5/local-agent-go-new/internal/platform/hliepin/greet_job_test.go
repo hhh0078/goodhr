@@ -31,6 +31,9 @@ type greetingJobBrowser struct {
 	skipSelection bool
 	stallOnce     bool
 	jumpOnce      bool
+	alwaysJump    bool
+	wheelGain     int
+	staleTop      bool
 	stalled       bool
 	modalOpen     bool
 	listOpen      bool
@@ -63,6 +66,9 @@ func (b *greetingJobBrowser) Find(_ context.Context, req contract.ElementFindReq
 		}
 	case "candidate.greet_job_content":
 		box.Y, box.Height = float64(-b.offset), float64(max(120, len(b.titles)*40))
+		if b.staleTop {
+			box.Y = 0
+		}
 	case "candidate.greet_job_item":
 		box.Y, box.Height = float64((b.offset/40+*req.Selector.Target.Index)*40-b.offset), 40
 	case "candidate.greet_job_click_title":
@@ -108,8 +114,9 @@ func (b *greetingJobBrowser) Scroll(_ context.Context, req contract.ScrollReques
 		return contract.ScrollResult{}, nil
 	}
 	end := max(0, len(b.titles)*40-120)
-	delta := req.Distance
-	if b.jumpOnce && delta > 0 {
+	b.staleTop = false
+	delta := req.Distance * max(1, b.wheelGain)
+	if (b.jumpOnce || b.alwaysJump) && delta > 0 {
 		delta = 160
 		b.jumpOnce = false
 	}
@@ -189,7 +196,7 @@ func TestReturnToFirstGreetingJob(t *testing.T) {
 	} {
 		b := &returningJobBrowser{offsets: offsets, hiddenProbes: 1}
 		trace := &greetingJobDiagnostic{}
-		err := returnToGreetingJob(context.Background(), b, scroll, cfg.Selectors["candidate.greet_job_click_title"], 5, trace)
+		err := returnToGreetingJob(context.Background(), b, scroll, cfg.Selectors["candidate.greet_job_click_title"], greetingJobMatch{y: 5}, trace)
 		if err != nil || len(b.scrolls) != 4 || b.scrolls[3].Distance >= 0 || b.probes < 2 {
 			t.Errorf("还差 %.2fpx 时必须继续向上滚并等标题显示，实际滚动 %d 次、核对 %d 次：%v", offsets[3], len(b.scrolls), b.probes, err)
 		}
@@ -215,7 +222,7 @@ func TestGreetingJobReturnRequiresVisibleTitle(t *testing.T) {
 			list, content := cfg.Selectors["candidate.greet_job_list"], cfg.Selectors["candidate.greet_job_content"]
 			scroll := contract.ScrollRequest{WheelAnchor: &list, ProgressTarget: &content, StopWhenProgressVisible: true}
 			trace := &greetingJobDiagnostic{}
-			err := returnToGreetingJob(context.Background(), b, scroll, cfg.Selectors["candidate.greet_job_click_title"], 5, trace)
+			err := returnToGreetingJob(context.Background(), b, scroll, cfg.Selectors["candidate.greet_job_click_title"], greetingJobMatch{y: 5}, trace)
 			if err == nil || len(b.scrolls) > 12 || len(b.clicks) != 0 || (tc.offset == 0 && (len(b.scrolls) != 0 || b.probes != 3)) {
 				t.Fatalf("应有限复查且不点击：%v，滚动 %d 次，核对 %d 次", err, len(b.scrolls), b.probes)
 			}
@@ -230,6 +237,14 @@ func TestGreetingJobMatches(t *testing.T) {
 		want          bool
 	}{
 		{"WEB前端工程师-四...", "ＷＥＢ 前端工程师-四川", true},
+		{"WEB/前端工程师", "web／前端工程师", true},
+		{"WEB/前端工程师", "WEB前端工程师", false},
+		{"Java + Web...", "Java＋Web开发", true},
+		{"Java + Web...", "Java软件开发", false},
+		{"PHP 工程师(崇州...", "PHP工程师（崇州）", true},
+		{"Java（崇州）软件...", "Java(崇州)软件开发", true},
+		{"高级前端开发工程师【...", "高级前端开发工程师【成都】", true},
+		{"高级前端开发工程师【...", "高级前端开发工程师", false},
 		{"０１ 测…", "01 测试工程师", true},
 		{"测...", "测试工程师", true},
 		{"01 测…", "02 测试工程师", false},
@@ -316,16 +331,72 @@ func TestGreetCandidateStopsBeforeSubmitting(t *testing.T) {
 	}
 }
 
-// TestGreetingJobCapturesFailureEvidence 验证滚动跳变当场复读边界，点击失败后核对原显示标题与下拉列表。
+// TestGreetingJobAmplifiedWheel 验证同一套选岗规则适配普通滚轮和被虚拟列表放大的滚轮，跨屏仍须确认唯一。
+func TestGreetingJobAmplifiedWheel(t *testing.T) {
+	for _, gain := range []int{1, 3, 10} {
+		for _, index := range []int{0, 2, 3, 12, 23} {
+			titles := make([]string, 24)
+			for i := range titles {
+				titles[i] = fmt.Sprintf("岗位%d", i+1)
+			}
+			b := &greetingJobBrowser{titles: titles, offset: 200, wheelGain: gain}
+			err := selectGreetingJob(context.Background(), b, greetingJobTestConfig(), titles[index])
+			if err != nil || b.selectedName != titles[index] || len(b.clicks) != 2 {
+				t.Fatalf("倍率 %d 目标 %d 选中 %q 错误 %v", gain, index, b.selectedName, err)
+			}
+		}
+	}
+}
+
+// TestGreetingJobStaleTop 复现切换岗位后列表坐标在顶部、实际显示的却是前一次选中位置的情况。
+func TestGreetingJobStaleTop(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		b := &greetingJobBrowser{titles: strings.Fields("开发 乙 丙 丁 戊 己 庚 辛 壬 癸"), offset: 80, staleTop: true}
+		if duplicate {
+			b.titles[7] = "开发"
+		}
+		err := selectGreetingJob(context.Background(), b, greetingJobTestConfig(), "开发")
+		if duplicate {
+			if !errors.Is(err, model.ErrGreetingPositionUnresolved) || !strings.Contains(err.Error(), "多个岗位") || len(b.clicks) != 1 {
+				t.Fatalf("首屏重名不能漏检：%v", err)
+			}
+		} else if err != nil || b.selectedName != "开发" || len(b.scrolls) > 15 {
+			t.Errorf("未找回第一行或步长一直过小：%v，滚动 %d 次", err, len(b.scrolls))
+		}
+	}
+}
+
+// TestGreetingJobRescansGap 验证一次跨屏后从头复核，漏过区间内的唯一项可选，同名项则必须拦截。
+func TestGreetingJobRescansGap(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		b := &greetingJobBrowser{titles: strings.Fields("甲 乙 丙 目标 戊 己 庚 辛 壬 癸"), jumpOnce: true, wheelGain: 10}
+		if duplicate {
+			b.titles[0] = "目标"
+		}
+		err := selectGreetingJob(context.Background(), b, greetingJobTestConfig(), "目标")
+		if len(b.scrolls) < 3 || b.scrolls[1].Distance >= 0 || b.scrolls[2].Distance >= b.scrolls[0].Distance {
+			t.Fatal("跳过整屏后没有回顶并缩小步长")
+		}
+		if duplicate {
+			if !errors.Is(err, model.ErrGreetingPositionUnresolved) || !strings.Contains(err.Error(), "多个岗位") || len(b.clicks) != 1 {
+				t.Fatalf("重扫后不能点击同名选项：%v", err)
+			}
+		} else if err != nil || b.selectedName != "目标" {
+			t.Fatalf("漏扫区间没有补齐：%v", err)
+		}
+	}
+}
+
+// TestGreetingJobCapturesFailureEvidence 验证持续跳变有限重试并保留边界，点击失败后核对原显示标题与下拉列表。
 func TestGreetingJobCapturesFailureEvidence(t *testing.T) {
 	cfg := greetingJobTestConfig()
-	jump := &greetingJobBrowser{titles: strings.Fields("甲 乙 丙 丁 戊 己 庚 辛 壬 癸"), jumpOnce: true}
+	jump := &greetingJobBrowser{titles: strings.Fields("甲 乙 丙 丁 戊 己 庚 辛 壬 癸"), alwaysJump: true}
 	err := selectGreetingJob(context.Background(), jump, cfg, "测试工程师")
 	var fault *greetingJobFailure
-	if !errors.As(err, &fault) || fault.trace.Stage != "scan" || len(fault.trace.Scrolls) != 1 {
+	if !errors.As(err, &fault) || fault.trace.Stage != "scan" || fault.trace.Moves != 5 || len(jump.clicks) != 1 {
 		t.Fatalf("缺少滚动异常证据：%v", err)
 	}
-	motion := fault.trace.Scrolls[0]
+	motion := fault.trace.Scrolls[len(fault.trace.Scrolls)-1]
 	if motion.Delta == nil || *motion.Delta != 160 || motion.RecheckedViewport == nil || motion.RecheckedViewport.Height != 120 {
 		t.Fatalf("滚动异常未保留实际坐标：%+v", motion)
 	}

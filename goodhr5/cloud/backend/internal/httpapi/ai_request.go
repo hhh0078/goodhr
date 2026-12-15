@@ -239,6 +239,22 @@ func validateAIWire(body []byte, mode string, chat bool) error {
 	return nil
 }
 
+// upstreamAIArrearage 只认上游明确的欠费错误码，不用错误说明或模型正文猜测，也不处理 GoodHR 用户的余额。
+func upstreamAIArrearage(status int, raw []byte) bool {
+	if status < 400 || status >= 500 {
+		return false
+	}
+	var body map[string]any
+	if json.Unmarshal(raw, &body) != nil {
+		return false
+	}
+	if nested, ok := body["error"].(map[string]any); ok {
+		body = nested
+	}
+	return strings.EqualFold(aiErrorScalar(body["code"]), "Arrearage") ||
+		strings.EqualFold(aiErrorScalar(body["type"]), "Arrearage")
+}
+
 // doServerAIRequest 在服务器使用同一四次预算完成上游请求和 JSON 检查，失败正文不会提前交给客户端。
 func doServerAIRequest(client *http.Client, request *http.Request, options ...serverAIRequestOptions) (*http.Response, error) {
 	// 请求本站兼容代理时，其内部已经统一重试；此处不得再套一层次数。
@@ -386,7 +402,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 				reason = "response_too_large"
 			}
 			if callErr == nil && (status < 200 || status >= 300) {
-				if !(hasFallback && usePrimary) && status != 408 && status != 429 && status < 500 {
+				if !(hasFallback && usePrimary) && status != 408 && status != 429 && status < 500 && !upstreamAIArrearage(status, raw) {
 					response.Header.Set("X-GoodHR-Upstream-Attempts", strconv.Itoa(attempt))
 					finish(response, "http_status", "", false, 0)
 					return response, nil

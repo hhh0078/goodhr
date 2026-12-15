@@ -19,8 +19,9 @@ const greetingJobScanMaxRounds = 100
 
 // greetingJobMatch 记录职位显示标题和相对于列表内容顶部的位置，跨虚拟列表批次识别同一行。
 type greetingJobMatch struct {
-	title string
-	y     float64
+	title      string
+	y          float64
+	wheelScale float64
 }
 
 // selectGreetingJob 从列表顶部找唯一职位并确认已选，任何选岗故障都停止本次任务。
@@ -81,7 +82,7 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 		variant.Target.ExactText = &exact
 		return variant
 	})
-	if err := returnToGreetingJob(ctx, browser, scroll, clickSelector, match.y, trace); err != nil {
+	if err := returnToGreetingJob(ctx, browser, scroll, clickSelector, match, trace); err != nil {
 		return fmt.Errorf("返回猎聘开聊岗位“%s”失败：%w", positionName, err)
 	}
 	trace.Stage = "click_and_verify"
@@ -145,7 +146,43 @@ func waitForGreetingJobLayout(ctx context.Context, browser model.Browser, scroll
 	}
 }
 
-// scanGreetingJobs 从顶部逐屏读取职位，按列表坐标区分同名的不同选项，用内容底边确认扫描完成。
+// rewindGreetingJobs 预选岗位或跨屏漏扫时回到真实列表顶部，重新核对滚轮回执和内容坐标。
+func rewindGreetingJobs(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, frame, bounds contract.ElementBox, trace *greetingJobDiagnostic) (contract.ElementBox, error) {
+	if frame.Y-bounds.Y > 1 {
+		scroll.Distance, scroll.MaxAttempts = -1200, 16
+		started := time.Now()
+		top, err := browser.Scroll(ctx, scroll)
+		trace.addMotion(greetingJobMotion{Phase: "return_to_top", Viewport: frame, Before: bounds, Distance: scroll.Distance, WheelCount: top.Attempts, AtEdge: top.ProgressTargetVisible, Moved: top.ProgressTargetMoved, DurationMS: time.Since(started).Milliseconds(), Error: greetingJobWorkerError(err)})
+		if err != nil {
+			return bounds, fmt.Errorf("回到猎聘开聊岗位列表顶部失败：%w", err)
+		}
+		if top.ProgressTargetVisible == nil || !*top.ProgressTargetVisible {
+			return bounds, fmt.Errorf("猎聘岗位列表还没回到顶部，请重新打开开聊弹框再试")
+		}
+		bounds, err = greetingJobContentBox(ctx, browser, scroll)
+		if err != nil {
+			return bounds, err
+		}
+	}
+	if math.Abs(frame.Y-bounds.Y) > 1 {
+		return bounds, fmt.Errorf("猎聘岗位列表顶部位置尚未稳定，请重新打开开聊弹框再试")
+	}
+	return bounds, nil
+}
+
+// greetingJobWheelDistance 依据实际位移换算滚轮输入。虚拟列表在 Firefox 上可能放大滚轮量，部分高分屏则只能移动输入量的一半。
+func greetingJobWheelDistance(pixels, scale float64) int {
+	if scale <= 0 {
+		scale = 1
+	}
+	distance := max(1, int(math.Round(math.Abs(pixels)/max(0.5, scale))))
+	if pixels < 0 {
+		return -distance
+	}
+	return distance
+}
+
+// scanGreetingJobs 用小步测量滚轮响应，再按半屏扫描。跨过整屏时丢弃本轮匹配，从顶部重扫，避免漏掉同名岗位。
 func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Config, scroll contract.ScrollRequest, frame, bounds contract.ElementBox, target, positionName string, trace *greetingJobDiagnostic) (greetingJobMatch, error) {
 	row, err := common.RequiredSelector(cfg, "candidate.greet_job_item")
 	if err != nil {
@@ -155,73 +192,76 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 	if err != nil {
 		return greetingJobMatch{}, err
 	}
-	if frame.Y-bounds.Y > 1 {
-		scroll.Distance, scroll.MaxAttempts = -1200, 16
-		started := time.Now()
-		top, err := browser.Scroll(ctx, scroll)
-		trace.addMotion(greetingJobMotion{Phase: "return_to_top", Viewport: frame, Before: bounds, Distance: scroll.Distance, WheelCount: top.Attempts, AtEdge: top.ProgressTargetVisible, Moved: top.ProgressTargetMoved, DurationMS: time.Since(started).Milliseconds(), Error: greetingJobWorkerError(err)})
-		if err != nil {
-			return greetingJobMatch{}, fmt.Errorf("回到猎聘开聊岗位列表顶部失败：%w", err)
-		}
-		if top.ProgressTargetVisible == nil || !*top.ProgressTargetVisible {
-			return greetingJobMatch{}, fmt.Errorf("猎聘岗位列表还没回到顶部，请重新打开开聊弹框再试")
-		}
-		bounds, err = greetingJobContentBox(ctx, browser, scroll)
-		if err != nil {
+	// 重新打开时虚拟列表可能还停在上次选中的行，撑高层却暂时显示在顶部。
+	// 长列表先走一小步再回顶，首次位移混有恢复旧选项的偏移，不能用来计算滚轮倍率。
+	verifyTop := bounds.Height > frame.Height+1 && math.Abs(frame.Y-bounds.Y) <= 1
+	bounds, err = rewindGreetingJobs(ctx, browser, scroll, frame, bounds, trace)
+	if err != nil {
+		return greetingJobMatch{}, err
+	}
+	var match greetingJobMatch
+	stalled, restarts := 0, 0
+	scale := 0.5
+	probe := max(1, int(frame.Height/20))
+	scroll.Distance, scroll.MaxAttempts = probe, 1
+	for round := 0; round < greetingJobScanMaxRounds; round++ {
+		if err := ctx.Err(); err != nil {
 			return greetingJobMatch{}, err
 		}
-	}
-
-	var match greetingJobMatch
-	stalled := 0
-	scroll.Distance, scroll.MaxAttempts = max(1, int(frame.Height/2)), 1
-	for round := 0; round < greetingJobScanMaxRounds; round++ {
-		items, err := browser.FindAll(ctx, contract.ElementFindAllRequest{
-			Selector: row, MaxItems: 100, Fields: map[string]contract.SelectorSpec{"position_name": title},
-		})
-		if err != nil {
-			return greetingJobMatch{}, fmt.Errorf("读取猎聘开聊岗位选项失败：%w", err)
-		}
-		if len(items) == 0 {
-			return greetingJobMatch{}, fmt.Errorf("猎聘开聊岗位列表暂时没有读到选项，请确认页面加载完成再试")
-		}
-		if items[0].TotalMatches > len(items) {
-			return greetingJobMatch{}, fmt.Errorf("猎聘开聊岗位列表没有完整读到，请检查列表后再试")
-		}
-		for _, item := range items {
-			name := strings.TrimSpace(item.Fields["position_name"])
-			if name == "" {
-				return greetingJobMatch{}, fmt.Errorf("猎聘开聊列表有岗位标题没读到，暂时无法确认“%s”，请检查下拉列表后再试", positionName)
-			}
-			if !greetingJobMatches(name, target) {
-				continue
-			}
-			rowAtIndex, err := common.IndexedSelector(cfg, "candidate.greet_job_item", item.Index)
+		optionCount := 0
+		if !verifyTop {
+			items, err := browser.FindAll(ctx, contract.ElementFindAllRequest{
+				Selector: row, MaxItems: 100, Fields: map[string]contract.SelectorSpec{"position_name": title},
+			})
 			if err != nil {
-				return greetingJobMatch{}, err
+				return greetingJobMatch{}, fmt.Errorf("读取猎聘开聊岗位选项失败：%w", err)
 			}
-			option, err := browser.Find(ctx, contract.ElementFindRequest{Selector: rowAtIndex})
-			if err != nil {
-				return greetingJobMatch{}, fmt.Errorf("核对猎聘开聊岗位位置失败：%w", err)
+			if len(items) == 0 {
+				return greetingJobMatch{}, fmt.Errorf("猎聘开聊岗位列表暂时没有读到选项，请确认页面加载完成再试")
 			}
-			y := option.View.Box.Y - bounds.Y
-			if match.title != "" && (math.Abs(match.y-y) > 1 || match.title != name) {
-				return greetingJobMatch{}, fmt.Errorf("“%s”当前匹配到多个岗位，请在岗位前加上数字进行区分", positionName)
+			if items[0].TotalMatches > len(items) {
+				return greetingJobMatch{}, fmt.Errorf("猎聘开聊岗位列表没有完整读到，请检查列表后再试")
 			}
-			match = greetingJobMatch{title: name, y: y}
-			trace.Match = greetingJobEvidence{Index: item.Index, Top: y, Title: titlePreview(name)}
-		}
-		if bounds.Y+bounds.Height <= frame.Y+frame.Height+1 {
-			if match.title == "" {
-				return greetingJobMatch{}, fmt.Errorf("猎聘开聊列表没有匹配到岗位“%s”，请核对 GoodHR 和猎聘的岗位名称", positionName)
+			for _, item := range items {
+				name := strings.TrimSpace(item.Fields["position_name"])
+				if name == "" {
+					return greetingJobMatch{}, fmt.Errorf("猎聘开聊列表有岗位标题没读到，暂时无法确认“%s”，请检查下拉列表后再试", positionName)
+				}
+				if !greetingJobMatches(name, target) {
+					continue
+				}
+				rowAtIndex, err := common.IndexedSelector(cfg, "candidate.greet_job_item", item.Index)
+				if err != nil {
+					return greetingJobMatch{}, err
+				}
+				option, err := browser.Find(ctx, contract.ElementFindRequest{Selector: rowAtIndex})
+				if err != nil {
+					return greetingJobMatch{}, fmt.Errorf("核对猎聘开聊岗位位置失败：%w", err)
+				}
+				y := option.View.Box.Y - bounds.Y
+				if match.title != "" && (math.Abs(match.y-y) > 1 || match.title != name) {
+					return greetingJobMatch{}, fmt.Errorf("“%s”当前匹配到多个岗位，请在岗位前加上数字进行区分", positionName)
+				}
+				match = greetingJobMatch{title: name, y: y}
+				trace.Match = greetingJobEvidence{Index: item.Index, Top: y, Title: titlePreview(name)}
 			}
-			return match, nil
+			if bounds.Y+bounds.Height <= frame.Y+frame.Height+1 {
+				if match.title == "" {
+					return greetingJobMatch{}, fmt.Errorf("猎聘开聊列表没有匹配到岗位“%s”，请核对 GoodHR 和猎聘的岗位名称", positionName)
+				}
+				match.wheelScale = scale
+				return match, nil
+			}
+			optionCount = len(items)
 		}
 		started := time.Now()
 		result, err := browser.Scroll(ctx, scroll)
 		motion := greetingJobMotion{Phase: "scan_down", Round: round + 1, Viewport: frame, Before: bounds,
 			Distance: scroll.Distance, WheelCount: result.Attempts, AtEdge: result.ProgressTargetVisible,
-			Moved: result.ProgressTargetMoved, OptionCount: len(items), DurationMS: time.Since(started).Milliseconds()}
+			Moved: result.ProgressTargetMoved, OptionCount: optionCount, DurationMS: time.Since(started).Milliseconds()}
+		if verifyTop {
+			motion.Phase = "confirm_top"
+		}
 		if err != nil {
 			motion.Error = greetingJobWorkerError(err)
 			trace.addMotion(motion)
@@ -235,10 +275,27 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 		}
 		moved := bounds.Y - next.Y
 		motion.After, motion.Delta = &next, &moved
-		if moved >= frame.Height || moved < -1 {
-			recheckGreetingJobViewport(ctx, browser, *scroll.WheelAnchor, &motion)
+		jumped := moved >= frame.Height || moved < -1
+		if jumped || (verifyTop && moved > 1) {
+			if jumped {
+				recheckGreetingJobViewport(ctx, browser, *scroll.WheelAnchor, &motion)
+				if restarts >= 2 || motion.RecheckedViewport == nil || *motion.RecheckedViewport != frame {
+					trace.addMotion(motion)
+					return greetingJobMatch{}, fmt.Errorf("猎聘岗位列表滚动位置发生跳变，没能完整核对岗位，请重新打开开聊弹框再试")
+				}
+				restarts++
+				probe = max(1, probe/2)
+			}
 			trace.addMotion(motion)
-			return greetingJobMatch{}, fmt.Errorf("猎聘岗位列表滚动位置发生跳变，请重新打开开聊弹框再试")
+			bounds, err = rewindGreetingJobs(ctx, browser, scroll, frame, next, trace)
+			if err != nil {
+				return greetingJobMatch{}, err
+			}
+			verifyTop = false
+			match, trace.Match = greetingJobMatch{}, greetingJobEvidence{}
+			stalled, scale = 0, 0.5
+			scroll.Distance = probe
+			continue
 		}
 		if moved <= 1 {
 			stalled++
@@ -249,6 +306,9 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 			}
 		} else {
 			stalled = 0
+			// 最后一轮可能被底边截短，取已观测到的最大倍率，不用截短后的值放大下一步。
+			scale = max(scale, moved/float64(scroll.Distance))
+			scroll.Distance = greetingJobWheelDistance(frame.Height/2, scale)
 		}
 		trace.addMotion(motion)
 		bounds = next
@@ -257,7 +317,7 @@ func scanGreetingJobs(ctx context.Context, browser model.Browser, cfg model.Conf
 }
 
 // returnToGreetingJob 按扫描坐标回滚，用实时列表边界与准确标题确认目标已经重新显示。
-func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, title contract.SelectorSpec, jobY float64, trace *greetingJobDiagnostic) error {
+func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, title contract.SelectorSpec, match greetingJobMatch, trace *greetingJobDiagnostic) error {
 	if scroll.WheelAnchor == nil || scroll.ProgressTarget == nil {
 		return fmt.Errorf("缺少猎聘开聊岗位列表定位信息")
 	}
@@ -281,7 +341,7 @@ func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll cont
 			return fmt.Errorf("猎聘岗位列表已收起，请重新打开开聊弹框再试")
 		}
 		offset := frame.Y - bounds.Y
-		desired := math.Min(math.Max(0, jobY-frame.Height/2), math.Max(0, bounds.Height-frame.Height))
+		desired := math.Min(math.Max(0, match.y-frame.Height/2), math.Max(0, bounds.Height-frame.Height))
 		motion := greetingJobMotion{Phase: "return_to_match", Round: round, Viewport: frame, Before: bounds}
 		// 首屏的第一行可能已被虚拟列表移除。需要回顶时沿用 Worker 的 1px 边界容差。
 		toTop := desired == 0 && offset > 1
@@ -319,7 +379,7 @@ func returnToGreetingJob(ctx context.Context, browser model.Browser, scroll cont
 			}
 		}
 		waiting = 0
-		scroll.Distance = int(math.Round(desired - offset))
+		scroll.Distance = greetingJobWheelDistance(desired-offset, match.wheelScale)
 		if toTop {
 			scroll.Distance = -max(int(math.Ceil(frame.Height)), int(math.Round(offset)))
 		}
