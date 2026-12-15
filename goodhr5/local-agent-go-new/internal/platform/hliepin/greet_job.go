@@ -110,7 +110,8 @@ func selectGreetingJob(ctx context.Context, browser model.Browser, cfg model.Con
 
 // waitForGreetingJobLayout 复核下拉视口和内容连续两次尺寸与位置一致，再用同一轮边界判断首尾。
 func waitForGreetingJobLayout(ctx context.Context, browser model.Browser, scroll contract.ScrollRequest, previousFrame contract.ElementBox, trace *greetingJobDiagnostic) (contract.ElementBox, contract.ElementBox, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	// 展开动画可能需要复核多轮，每轮都包含两次自然窗口测量。八秒是总上限，稳定后立即返回。
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	previousBounds, err := greetingJobContentBox(ctx, browser, scroll)
 	if err != nil {
