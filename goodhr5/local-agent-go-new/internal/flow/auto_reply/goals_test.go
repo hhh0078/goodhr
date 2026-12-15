@@ -396,6 +396,7 @@ func TestNewResumeEvidenceCanProposeOneQuestionWithoutReansweringHistory(t *test
 // TestNotifyHRCanKeepIndependentCandidateGoal 验证登记HR未知问题时仍可保留候选人信息追问，不把整个目标流程停住。
 func TestNotifyHRCanKeepIndependentCandidateGoal(t *testing.T) {
 	s := dynamicGoalState()
+	s.input.Position.Config.Phrases = []cloud.AutoReplyPhrase{{ID: "manual_followup", Content: "我会核对一下。"}}
 	goal := createCallTimeGoal(t, s)
 	s.input.PendingMessages = []cloud.AutoReplyMessage{{Direction: "candidate", PlatformMessageID: "m", TextContent: "请问有没有班车？"}}
 	raw, _ := json.Marshal(notifyHRToolArgs{Reason: "班车安排缺少公开资料", ReasonKey: "missing_recruitment_info", Question: "请问有没有班车？", Followup: &goalFollowupToolItem{Content: "你方便什么时间通话？", ConfirmationItemID: goal.ID}})
@@ -404,6 +405,27 @@ func TestNotifyHRCanKeepIndependentCandidateGoal(t *testing.T) {
 	}
 	if s.manualReason == "" || s.manualFollowup == nil || s.manualFollowup.Type != "confirmation" || s.manualFollowup.GoalContentKey == "" {
 		t.Fatal("HR待确认吞掉了独立候选人目标")
+	}
+}
+
+// TestSilentHandoffCancelsOtherTools 验证先拟答复后转人工、错误重试和新旧工具并存时都能撤销整轮外发。
+func TestSilentHandoffCancelsOtherTools(t *testing.T) {
+	s := dynamicGoalState()
+	s.input.Position.Config.Phrases = []cloud.AutoReplyPhrase{{ID: "manual_followup", Content: " "}}
+	s.input.PendingMessages = []cloud.AutoReplyMessage{{Direction: "candidate", PlatformMessageID: "m", TextContent: "工作地点？有班车吗？"}}
+	s.pendingMessages = []ReplyMessage{{Type: "answer", Content: "成都"}}
+	s.messagesPrepared, s.infoRequests.RequestResume = true, true
+	call := ai.ToolCall{Function: ai.ToolCallFunction{Arguments: `{"reason":"缺少班车资料","reason_key":"missing_recruitment_info","question":"有班车吗？","known_answer":"成都","followup":{"content":"多久能到岗？","confirmation_item_id":"other"}}`}}
+	if _, err := s.prepareManualHandoff(call); err != nil || s.manualReason == "" || len(s.handoffQuestions) != 1 || s.handoffQuestions[0].sourceKey != "m" ||
+		s.manualFollowup != nil || s.knownAnswer != "" || s.messagesPrepared || len(s.pendingMessages) != 0 || s.infoRequests.RequestResume {
+		t.Fatal("静默岗位应只保留内部待办", err)
+	}
+	s = dynamicGoalState()
+	if _, err := s.prepareMessages(ai.ToolCall{Function: ai.ToolCallFunction{Arguments: `{"messages":[{"type":"answer","content":"这个问题我需要确认下，稍后再回复你。"}]}`}}); err == nil || !s.handoffRequired {
+		t.Fatal("不能把留空的回执伪装成普通答复")
+	}
+	if _, err := s.prepareMessages(ai.ToolCall{Function: ai.ToolCallFunction{Arguments: `{"messages":[{"type":"answer","content":"成都"}]}`}}); err == nil || s.messagesPrepared {
+		t.Fatal("不能绕过同轮静默")
 	}
 }
 

@@ -99,6 +99,7 @@ type Behavior struct {
 	SkipGreetingInfoRequests     bool     `json:"skip_greeting_info_requests"`     // 仅主动打招呼跳过电话、微信和简历索要；零值保留原行为，不影响自动回复。
 	AutoReplyAllContactInbox     bool     `json:"auto_reply_all_contact_inbox"`    // 扫描全部联系人，主流程按本机水位发现待核实的消息。
 	AutoReplyNativeInfoRequests  bool     `json:"auto_reply_native_info_requests"` // 资料索要使用平台原生能力，未满足平台条件时明确暂缓且不降级成文字。
+	AutoReplyPrioritizeResume    bool     `json:"auto_reply_prioritize_resume"`    // 正常接待先补齐附件，再考虑其他沟通目标。
 	SupportsPostDeletionHistory  bool     `json:"supports_post_deletion_history"`  // 可按稳定会话核身并且只读取删除后的消息。
 	AutoReplyResumeLoadsHistory  bool     `json:"auto_reply_resume_loads_history"` // 平台采集简历时自行加载并核验来源，公共流程无需先读历史再回到底部。
 	AutoReplyAvatarContainerKey  string   `json:"auto_reply_avatar_container_key"` // 聊天历史内的头像使用已有滚动容器限定截图；页头头像无需配置。

@@ -51,6 +51,8 @@ func ProgressLabel(step string) string {
 		return "简历库已确认收到简历"
 	case "online_only":
 		return "在线简历已入库，这张卡片没有附件"
+	case "resume_requested":
+		return "已索要附件简历，已核对发送回执"
 	case "tool:查看岗位和候选人", "tool:查看聊天记录", "tool:查看简历", "tool:查看确认项", "tool:更新确认项", "tool:核对简历状态", "tool:删除沟通目标", "tool:准备回复", "tool:提交资料建议", "tool:转人工", "tool:完成简历补审":
 		return "AI 工具已执行 · " + strings.TrimPrefix(step, "tool:")
 	case "tool_retry":
@@ -63,6 +65,8 @@ func ProgressLabel(step string) string {
 		return "本轮按设置不发文字"
 	case "manual":
 		return "本轮需要人工核对，请查看候选人处理记录"
+	case "waiting_hr_silent":
+		return "已登记待补充问题，本轮没有给候选人发消息"
 	case "message_changed":
 		return "聊天有变化，已放弃原来的回复"
 	case "reply":

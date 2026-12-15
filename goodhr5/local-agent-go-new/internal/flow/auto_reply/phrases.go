@@ -184,9 +184,17 @@ func previouslyReceivedPhone(input ReplyContext) bool {
 	return false
 }
 
-// handoffReplyMessages 仅在人工问题登记成功后使用；合并有据的回答与签收，必要时按原发送上限拆开。
+// silentHandoff 按本岗位生效话术判断。人工跟进留空或移除时，整批问题只交给 HR。
+func silentHandoff(config cloud.PositionAutoReplyConfig) bool {
+	return fixedReplyPhrase(config, "manual_followup") == ""
+}
+
+// handoffReplyMessages 仅在人工问题登记成功且岗位允许回执时，合并有据的回答与签收。
 func handoffReplyMessages(answer, receipt string) []ReplyMessage {
 	answer, receipt = strings.TrimSpace(answer), strings.TrimSpace(receipt)
+	if receipt == "" {
+		return nil
+	}
 	if answer == receipt {
 		receipt = ""
 	}

@@ -79,6 +79,7 @@ type notifyHRToolArgs struct {
 }
 
 type toolExecutionState struct {
+	handoffRequired     bool // 静默岗位已决定转人工，后续参数纠错不允许恢复发送。
 	manualFollowup      *ReplyMessage
 	handoffQuestions    []handoffQuestion
 	input               ReplyContext
@@ -273,7 +274,7 @@ func (s *toolExecutionState) prepareMessages(call ai.ToolCall) (json.RawMessage,
 	if s.input.ConditionsOnly && (!s.input.AllowGoalFollowup || len(args.Messages) != 1 || args.Messages[0].Type != "confirmation") {
 		return nil, argumentError("简历新证据轮只可追问一个尚未问过的目标，不能补答历史消息")
 	}
-	if s.manualReason != "" || s.messagesPrepared || len(s.pendingMessages) > 0 {
+	if s.handoffRequired || s.manualReason != "" || s.messagesPrepared || len(s.pendingMessages) > 0 {
 		return nil, argumentError("已经选择转人工，不能同时发送消息")
 	}
 	confirmationCount := 0
@@ -282,6 +283,10 @@ func (s *toolExecutionState) prepareMessages(call ai.ToolCall) (json.RawMessage,
 		item.Type = strings.TrimSpace(item.Type)
 		item.Content = strings.TrimSpace(item.Content)
 		item.ConfirmationItemID = strings.TrimSpace(item.ConfirmationItemID)
+		if item.Type == "answer" && silentHandoff(s.input.Position.Config) && (strings.TrimSpace(item.PhraseID) == "manual_followup" || isHandoffReceipt(item.Content)) {
+			s.requireSilentHandoff()
+			return nil, argumentError("本岗位人工跟进留空。请只调用 notify_hr，登记需要核实的问题，不要给候选人发消息。")
+		}
 		if !oneOf(item.Type, "answer", "confirmation") {
 			return nil, argumentError(fmt.Sprintf("第%d条消息类型不支持", index+1))
 		}
@@ -475,8 +480,26 @@ func (s *toolExecutionState) saveSuggestion(ctx context.Context, call ai.ToolCal
 	}{true})
 }
 
+// isHandoffReceipt 拦下模型把等待话术当普通答案发送的情况，保留询问候选人意愿的独立沟通目标。
+func isHandoffReceipt(text string) bool {
+	text = strings.Join(strings.Fields(text), "")
+	text = strings.ReplaceAll(text, "不需要", "无需")
+	return containsAnyText(text, "需要确认", "需要核实", "需要再确认", "需要再核实", "我确认下", "我确认一下", "我再确认", "我核实下", "我核实一下", "我再核实", "待确认", "待核实", "确认后回复", "核实后回复", "稍后回复", "稍后再回复", "稍后给您回复", "稍后给你回复")
+}
+
+// requireSilentHandoff 丢弃同轮工具提前拟好的答复和资料请求，保留内部确认项及待办原话。
+func (s *toolExecutionState) requireSilentHandoff() {
+	s.handoffRequired = true
+	s.pendingMessages, s.messagesPrepared = nil, false
+	s.infoRequests = model.CandidateInfoRequest{}
+	s.knownAnswer, s.manualFollowup = "", nil
+}
+
 // prepareManualHandoff 记录转人工原因，由固定流程统一发送幂等邮件。
 func (s *toolExecutionState) prepareManualHandoff(call ai.ToolCall) (json.RawMessage, error) {
+	if silentHandoff(s.input.Position.Config) {
+		s.requireSilentHandoff()
+	}
 	var args notifyHRToolArgs
 	if err := decodeToolArguments(call, &args); err != nil {
 		return nil, err
@@ -489,6 +512,9 @@ func (s *toolExecutionState) prepareManualHandoff(call ai.ToolCall) (json.RawMes
 
 	if len(s.pendingMessages) > 0 {
 		return nil, argumentError("已经准备发送消息，不能同时转人工")
+	}
+	if s.handoffRequired {
+		args.KnownAnswer, args.Followup = "", nil
 	}
 	answer := strings.TrimSpace(args.KnownAnswer)
 	if answer != "" {

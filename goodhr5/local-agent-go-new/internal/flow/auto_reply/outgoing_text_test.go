@@ -190,6 +190,134 @@ func TestOutgoingKnownAnswerAndManualReceiptShareFinalText(t *testing.T) {
 	}
 }
 
+// TestSilentHandoffKeepsInternalQuestion 在两种平台实跑合成会话，验证问题登记、通知和未读水位，不允许浏览器发送。
+func TestSilentHandoffKeepsInternalQuestion(t *testing.T) {
+	for _, site := range []string{"hliepin", "boss"} {
+		t.Run(site, func(t *testing.T) {
+			position := cloud.AutoReplyPositionSnapshot{OK: true, Position: cloud.AutoReplyPosition{ID: "position", Name: "工程师"},
+				Config:         cloud.PositionAutoReplyConfig{PositionID: "position", Enabled: true, Version: 1, PhrasesVersion: "silent", Phrases: []cloud.AutoReplyPhrase{{ID: "manual_followup"}}},
+				CompanyProfile: cloud.CompanyProfile{ID: "company"}, Subscription: cloud.AutoReplySubscription{Active: true, AllowAutoReply: true}}
+			var questions, notices int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/questions/record"):
+					questions++
+					fmt.Fprint(w, `{"question":{"id":"registered"}}`)
+				case strings.HasSuffix(r.URL.Path, "/questions"):
+					fmt.Fprint(w, `{"questions":[]}`)
+				default:
+					_ = json.NewEncoder(w).Encode(position)
+				}
+			}))
+			defer server.Close()
+			f, p, authority := outgoingTextFlow(t, server.URL, site)
+			f.Responder = &reliabilityResponder{decision: ReplyDecision{ManualReason: "班车安排待核实", ReasonKey: "missing_recruitment_info", KnownAnswer: "工作地点是成都。", HandoffQuestions: []handoffQuestion{{Question: "有班车吗？", sourceKey: "source"}}, HandoffFollowup: &ReplyMessage{Type: "confirmation", Content: "何时到岗？"}}}
+			anchor := model.ConversationMessage{PlatformMessageID: "source", Direction: "candidate", MessageType: "text", TextContent: "办公地点在哪？有班车吗？"}
+			page := model.AutoReplyConversationSnapshot{CandidateName: "合成人选", PlatformThreadID: "thread", PlatformAccountID: p.Request.PlatformAccountID, CommunicationPosition: "工程师", HistoryComplete: true, Messages: []model.ConversationMessage{anchor}}
+			runtime := &outgoingTextRuntime{answeringRuntime: &answeringRuntime{autoReplyRuntimeStub: &autoReplyRuntimeStub{opened: page, latestBefore: anchor}}, flow: f, prepared: p}
+			item := model.Conversation{Key: "thread", PlatformThreadID: "thread", Name: page.CandidateName, CommunicationPosition: "工程师"}
+			stats := &shared.Stats{}
+			for i := 0; i < 2; i++ {
+				if err := f.processConversation(context.Background(), p, runtime, []cloud.AutoReplyPositionSnapshot{position}, item, nil, stats); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for key := range authority.rows {
+				if strings.HasPrefix(key, "outbox:notice:") {
+					notices++
+				}
+				if strings.HasPrefix(key, "sends:") {
+					t.Fatal("静默时不应登记发送动作")
+				}
+			}
+			if len(runtime.replies) != 0 || notices != 1 || questions != 1 || stats.Succeeded != 0 {
+				t.Fatalf("外发 %d，入队通知 %d，登记 %d", len(runtime.replies), notices, questions)
+			}
+		})
+	}
+}
+
+// TestHunterPrioritizesAttachment 验证程序补齐附件索要并真实通过发送账本核对，下一条普通问题仍可答复。
+func TestHunterPrioritizesAttachment(t *testing.T) {
+	const ask = "方便发一份附件简历吗？"
+	pos := cloud.AutoReplyPositionSnapshot{OK: true, Position: cloud.AutoReplyPosition{ID: "position", Name: "工程师"},
+		Config:         cloud.PositionAutoReplyConfig{PositionID: "position", Enabled: true, Version: 1, Phrases: []cloud.AutoReplyPhrase{{ID: "request_resume", Content: ask}}},
+		CompanyProfile: cloud.CompanyProfile{ID: "company"}, Subscription: cloud.AutoReplySubscription{Active: true, AllowAutoReply: true}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(pos) }))
+	defer server.Close()
+	f, p, _ := outgoingTextFlow(t, server.URL, "hliepin")
+	item := model.Conversation{Key: "thread", PlatformThreadID: "thread", Name: "合成人选", CommunicationPosition: "工程师"}
+	for i, question := range []string{"工作地点？", "薪资呢？"} {
+		anchor := model.ConversationMessage{PlatformMessageID: fmt.Sprint(i + 1), Direction: "candidate", MessageType: "text", TextContent: question}
+		page := model.AutoReplyConversationSnapshot{CandidateName: item.Name, PlatformThreadID: item.Key, PlatformAccountID: p.Request.PlatformAccountID, CommunicationPosition: item.CommunicationPosition, Messages: []model.ConversationMessage{anchor}}
+		answer := []string{"在成都。", "月薪一万。"}[i]
+		f.Responder = &reliabilityResponder{decision: ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: answer}}}}
+		r := &outgoingTextRuntime{answeringRuntime: &answeringRuntime{autoReplyRuntimeStub: &autoReplyRuntimeStub{opened: page, latestBefore: anchor}}, flow: f, prepared: p}
+		if err := f.processConversation(context.Background(), p, r, []cloud.AutoReplyPositionSnapshot{pos}, item, nil, &shared.Stats{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.replies) != 2-i || r.replies[0] != answer || i == 0 && r.replies[1] != ask || r.resumeRequests != 0 {
+			t.Fatalf("第%d轮消息不符：%v，原生请求次数 %d", i+1, r.replies, r.resumeRequests)
+		}
+	}
+}
+
+// TestAttachmentRequestBoundaries 验证在线档案不能替代附件，未匹配时不先拒绝，明确不应再索要的情况保持安静。
+func TestAttachmentRequestBoundaries(t *testing.T) {
+	const ask = "方便发一份附件简历吗？"
+	input := ReplyContext{Position: cloud.AutoReplyPositionSnapshot{Config: cloud.PositionAutoReplyConfig{Phrases: []cloud.AutoReplyPhrase{{ID: "request_resume", Content: ask}}}}}
+	input.CandidateState.Candidate = &cloud.AutoReplyStoredCandidate{OnlineProfile: &cloud.AutoReplyOnlineProfileState{CandidateID: "online"}}
+	d := ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: "不合适", PhraseID: "required_mismatch"}}}
+	if !prioritizeResumeRequest(input, &d, true) || len(d.Messages) != 1 || d.Messages[0].Content != ask {
+		t.Fatal("在线档案不符仍应优先索要附件")
+	}
+	d = ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: "在成都。"}, {Type: "confirmation", Content: "何时能到岗？"}}}
+	if !prioritizeResumeRequest(input, &d, false) || len(d.Messages) != 2 || d.Messages[1].Content != ask {
+		t.Fatal("附件应排在其他追问之前")
+	}
+	if prioritizeResumeRequest(input, &ReplyDecision{}, false) {
+		t.Fatal("没有答复的异常轮次不能擅自索要附件")
+	}
+	input.Messages = []cloud.AutoReplyMessage{{Direction: "self", TextContent: ask}}
+	d = ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: "不合适", PhraseID: "required_mismatch"}}}
+	if prioritizeResumeRequest(input, &d, true) || !d.TextSuppressed || len(d.Messages) != 0 {
+		t.Fatal("等待附件期间不得催要或发送拒绝")
+	}
+	input.Messages = nil
+	d = ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: "方便留个电话吗？", PhraseID: "request_phone"}}}
+	if !prioritizeResumeRequest(input, &d, false) || len(d.Messages) != 1 || d.Messages[0].Content != ask {
+		t.Fatal("本轮只索要附件，不同时索要其他资料")
+	}
+	for _, row := range []cloud.AutoReplyMessage{{Direction: "candidate", TextContent: "我不想发简历"}, {Direction: "candidate", TextContent: "附件不方便发"}, {Direction: "candidate", TextContent: "不用联系了"}, {Direction: "self", TextContent: ask}} {
+		input.Messages = []cloud.AutoReplyMessage{row}
+		d = ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: ask, PhraseID: "request_resume"}}}
+		if prioritizeResumeRequest(input, &d, false) || len(d.Messages) != 0 {
+			t.Fatal("拒绝或已经问过后重复索要")
+		}
+	}
+	input.Messages = nil
+	for _, state := range []string{"received", "waiting", "retry", "manual", "empty"} {
+		next := input
+		d = ReplyDecision{Messages: []ReplyMessage{{Type: "answer", Content: "在成都。"}}}
+		switch state {
+		case "received":
+			next.CandidateState.HasResumeAttachment = true
+		case "waiting":
+			next.Conversation.Status = "waiting_resume"
+		case "retry":
+			next.Conversation.ResumeRetry = &cloud.AutoReplyResumeRetry{SourceMessageID: "source"}
+		case "manual":
+			d.ManualReason = "缺少招聘信息"
+		case "empty":
+			next.Position.Config.Phrases = []cloud.AutoReplyPhrase{{ID: "request_resume"}}
+		}
+		if prioritizeResumeRequest(next, &d, false) || len(d.Messages) != 1 {
+			t.Fatal("不应追加索要", state)
+		}
+	}
+}
+
 type outgoingGoalResponder struct {
 	goalPlanningResponder
 }

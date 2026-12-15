@@ -23,6 +23,9 @@ func (f *Flow) notifyUnresolved(ctx context.Context, prepared shared.PreparedTas
 	stage := "manual"
 	if reasonKey == "missing_recruitment_info" {
 		stage = "waiting_hr"
+		if silentHandoff(position.Config) {
+			stage = "waiting_hr_silent"
+		}
 	}
 	shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{
 		PositionID: position.Position.ID, Kind: "auto_reply", Phase: "result", Stage: stage, Terminal: true,

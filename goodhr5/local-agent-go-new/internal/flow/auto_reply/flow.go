@@ -57,6 +57,7 @@ type ReplyContext struct {
 	BasedOnMessageKey  string
 	PhoneContact       phoneContactState
 	NativeInfoRequests bool // 平台声明原生资料索要能力时，AI只提议动作，不把索要混入普通答复。
+	PrioritizeResume   bool // 平台配置要求先取得附件，AI 不再自行组合索要文案。
 	InfoContact        map[string]infoContactState
 	ConditionsOnly     bool // 简历待办恢复不补答历史，只复核目标。
 	AllowGoalFollowup  bool // 新资料事件可准备一条尚未问过的目标追问，不启动定时催问。
