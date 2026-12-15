@@ -1,9 +1,12 @@
 /** 文件作用：面向猎头顾问、寻访员与猎企团队，维护猎聘猎头端独立站的实操内容。 */
+import featured from "./questions.mjs";
+
 export default {
+  featured,
   id: "liepin-headhunter", domain: "lietou", logo: "liepin-logo.jpg", platform: "猎聘猎头端",
-  name: "猎聘助手", label: "猎聘助手", audience: "为猎头顾问与寻访员打造",
+  name: "猎聘助手", label: "猎聘助手", audience: "为猎头顾问打造",
   headline: ["从寻访到", "推荐"], art: "猎头顾问拿着放大镜比对候选人履历",
-  title: "猎聘助手｜猎头找人、AI 筛简历、自动打招呼与人才库管理",
+  title: "猎聘助手｜猎头找人工具、自动打招呼与人才库管理",
   description: "猎聘助手帮猎头按客户要求找人、用 AI 筛简历、自动打招呼。人选推荐给了谁、跟进到哪一步，一查就知道。",
   keywords: ["猎聘助手","猎聘招聘助手","猎聘猎头助手","猎聘自动打招呼","猎聘简历插件","猎头找人工具","猎头管理软件","猎头人才库","猎头推荐报告模板"],
   focus: "猎头实战指南", guideIntro: "从拿到客户 JD 到人选入职，按你现在手里的事找答案。",

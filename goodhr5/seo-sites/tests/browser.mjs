@@ -63,7 +63,16 @@ async function check(entry) {
         assert.equal(await page.locator("a.admin").getAttribute("href"),goodhr+"/login");
         if(["home","pricing"].includes(p.kind)) await verifyPricing(page);
         await layout(page,width);
-        if(!p.guide||p.guide===site.guides[0]) await page.screenshot({path:`reports/${live?"public-":""}${site.domain}-${p.kind}-${width}.png`});
+        if(!p.guide||p.guide===site.guides[0]||p.guide?.slug===site.featured[0].slug) {
+          const section=p.guide?.questions ? "featured" : p.kind;
+          await page.screenshot({path:`reports/${live?"public-":""}${site.domain}-${section}-${width}.png`});
+        }
+        if(p.kind==="guides") {
+          assert.deepEqual(await page.locator(".by-role strong").allTextContents(),site.starts.map(start=>start.role));
+          for(const [i,start] of site.starts.entries()) {
+            assert.equal(await page.locator(".by-role a").nth(i).getAttribute("href"),start.href);
+          }
+        }
         if(p.kind==="home") {
           if(width<600) await page.locator("#menu").click();
           await page.getByRole("link",{name:"常见问题"}).click();
@@ -71,6 +80,12 @@ async function check(entry) {
           assert.equal(await page.locator("details[open]").count(),1);
           await page.locator(".features a").first().click();
           await page.waitForURL("**/guides/"+site.guides[0].slug+"/");
+          await page.goto(url+"/#question-2");
+          await page.locator("details#question-2[open] p").waitFor();
+          await page.locator("#question-2 a").click();
+          await page.waitForURL("**/guides/"+site.featured[1].slug+"/");
+          await page.goto(url+"/guides/"+site.featured[1].slug+"/#question-1");
+          assert.equal(await page.locator("h2#question-1").innerText(),site.featured[1].questions[0][0]);
         }
         if(p.kind==="tool") {
           const field=page.locator("input").first(),out=page.locator("textarea");

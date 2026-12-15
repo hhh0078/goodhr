@@ -15,7 +15,21 @@
 | [zhilian](https://zhilian.goodhr.58it.cn/) · zhilian | 参照[智联企业帮助中心](https://rd6.zhaopin.com/app/help)，重点面向需要搜索、联系不同城市与多个岗位人选的企业招聘专员 | 智联搜索与推荐怎么选、沟通岗位核对、跨城市咨询。提供初筛条件模板 |
 | [51job](https://51job.goodhr.58it.cn/) · 51job | 参照[前程无忧企业招聘指南](https://zhinan.51job.com/qizhao/)，重点面向持续搜简历、邀投递、整理人才库的网才用户 | 人才搜索条件、邀投递与收到简历的区别、附件入库。提供邀投递模板 |
 
-猎聘两站共用“猎聘助手”这个名称。企业站的搜索标题突出“企业招聘”，猎头站突出“猎头找人”。两站首页提供切换入口，账号选择和功能说明保留“猎聘企业端”和“猎聘猎头端”的区别。猎头站有 8 篇指南，其余每站 6 篇。每篇有场景、操作步骤和例子。每站另含首页、指南目录、工具、定价和关于本站。工具仅处理本页输入。按[搜索垃圾内容政策](https://developers.google.com/search/docs/essentials/spam-policies?hl=zh-cn)和[生成式搜索指南](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide?hl=zh-cn)维护实际可用的内容，不批量替换平台名生产相似页面。
+猎聘两站共用“猎聘助手”这个名称。企业站的搜索标题突出“企业招聘”，猎头站突出“猎头找人”。两站首页提供切换入口，账号选择和功能说明保留“猎聘企业端”和“猎聘猎头端”的区别。猎头站有 11 篇指南，其余每站 9 篇。每篇有场景、操作步骤和例子。每站另含首页、指南目录、工具、定价和关于本站。工具仅处理本页输入。按[搜索垃圾内容政策](https://developers.google.com/search/docs/essentials/spam-policies?hl=zh-cn)和[生成式搜索指南](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide?hl=zh-cn)维护实际可用的内容，不批量替换平台名生产相似页面。
+
+## HR 和猎头的搜索问题
+
+优先把“工具叫什么”“怎么做”“遇到问题怎么办”放在同一条阅读路径。每站的 questions.mjs 提供三篇重点指南、首页短答和文内追问。普通指南和平台说明延用原有来源。五站合计 47 篇指南，61 条首页问答和 45 条文内问答。首份 HTML、FAQPage 和 llms-full.txt 使用同一份可见答案与定位链接，定价继续由主站提供。
+
+| 网站 | HR 或猎头会怎么搜 | 具体回答 |
+| --- | --- | --- |
+| BOSS 直聘 | BOSS工具、BOSS自动化工具、有没有能筛简历和打招呼的软件 | [程序和插件怎么选](https://boss.goodhr.58it.cn/guides/automation/)、[打招呼没人回](https://boss.goodhr.58it.cn/guides/response-rate/)、[AI 回复后谁来接手](https://boss.goodhr.58it.cn/guides/chat-handoff/) |
+| 猎聘猎头端 | 猎头工具、猎头找人软件、推荐过的人如何查重 | [人才地图](https://lietou.goodhr.58it.cn/guides/mapping/)、[避免撞单](https://lietou.goodhr.58it.cn/guides/duplicate-check/)、[客户迟迟不回复](https://lietou.goodhr.58it.cn/guides/client-feedback/) |
+| 猎聘企业端 | 猎聘工具、企业招聘自动化、给主管的候选人推荐理由怎么写 | [选择工具](https://liepin.goodhr.58it.cn/guides/recruiting-tools/)、[候选人对比表](https://liepin.goodhr.58it.cn/guides/shortlist/)、[直招和猎头推荐重复](https://liepin.goodhr.58it.cn/guides/agency-intake/) |
+| 智联招聘 | 智联招聘自动化工具、简历搜不到人、约好面试却不来 | [多岗工作安排](https://zhilian.goodhr.58it.cn/guides/automation/)、[换搜索词](https://zhilian.goodhr.58it.cn/guides/search-terms/)、[到面率与改期](https://zhilian.goodhr.58it.cn/guides/attendance/) |
+| 前程无忧 | 51job工具、无忧网才助手、邀投递没效果、跨平台简历怎么整理 | [招聘自动化](https://51job.goodhr.58it.cn/guides/automation/)、[邀请与投递统计](https://51job.goodhr.58it.cn/guides/invite-metrics/)、[简历版本核对](https://51job.goodhr.58it.cn/guides/resume-versions/) |
+
+选题时对照[招聘端工具的常见叫法](https://github.com/ggq-eng/boss-hr-desktop)、[简历寻访岗位的工作内容](https://www.zhaopin.com/jobdetail/CC000638920J40850924114.htm)、[猎头渠道查重与反馈](https://www.mokahr.com/solution/hunter)和[前程无忧企业使用手册](https://mkt.51job.com/pm/ehire/Ehire_help221107.pdf)。这些公开样本用于选题，未接入关键词流量数据。GoodHR 能力以本项目及已开放的平台为准。算例使用假设数据。后续用各站真实查询、点击及试用表现调整优先级。
 
 ## 数据与能力
 
@@ -35,6 +49,7 @@
 从仓库 goodhr5/seo-sites 运行，使用 Node 22.14 或更高版本。先检查 npm 镜像。首次使用执行 `npm ci`。
 
 - `npm test` 构建 dist 下五个独立目录，检查地图、阅读目录、唯一标题和描述、正文、问答与链接，另在临时目录模拟改价、下架、故障和版本冲突。
+- `node search-report.mjs` 从同一套站点资料生成 `reports/goodhr-search-questions.csv`，可用 Excel 按平台和读者筛选。相同搜索词在单个站内只列一次，问答网址定位到原文。选题清单不随网站部署。
 - `npm run preview` 在 127.0.0.1 的 4321 至 4325 端口依次预览猎头、BOSS、猎聘企业、智联、前程无忧。
 - `npm run test:ui` 使用 Chrome 的桌面和手机视口校验所有页面，检查真实接口、禁用 JavaScript 的首屏价格、菜单和复制，截图写到 reports。可用 CHROME_BIN 指定 Chrome。测试不会登录、购买或给候选人发送消息。
 - `node tests/geo.mjs` 检查预览版的阅读入口、站点地图及每篇指南的全文出处。`node tests/geo.mjs --live` 从 HTTPS 原始响应重新验收，结果存放在 reports。工具得分仅用于排查技术问题。

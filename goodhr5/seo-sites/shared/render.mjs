@@ -60,10 +60,13 @@ function schemas(s,p,pricing) {
   if (p.kind==="home") data.push(
     publisher,
     {"@type":"WebSite",url,name:s.name+" · GoodHR",publisher:{"@id":publisher["@id"]}},
-    {"@type":"SoftwareApplication","@id":goodhr+"/#software",name:"GoodHR",url:goodhr,publisher:{"@id":publisher["@id"]},description:s.description,applicationCategory:"BusinessApplication",operatingSystem:"Windows, macOS",featureList:s.guides.slice(0,4).map(g=>g.name),downloadUrl:goodhr+"/download",...(offers?.length ? {offers} : {})},
-    {"@type":"FAQPage",mainEntity:s.faq.map(([name,text])=>({"@type":"Question",name,acceptedAnswer:{"@type":"Answer",text}}))}
+    {"@type":"SoftwareApplication","@id":goodhr+"/#software",name:"GoodHR",url:goodhr,publisher:{"@id":publisher["@id"]},description:s.description,applicationCategory:"BusinessApplication",operatingSystem:"Windows, macOS",featureList:s.guides.slice(0,4).map(g=>g.name),downloadUrl:goodhr+"/download",...(offers?.length ? {offers} : {})}
   );
   else data.push({"@type":"BreadcrumbList",itemListElement:trail(s,p).map(([path,name],i)=>({"@type":"ListItem",position:i+1,name,item:s.origin+path}))});
+  const questions=p.kind==="home" ? s.faq : p.guide?.questions;
+  if (questions?.length) data.push({"@type":"FAQPage",mainEntity:questions.map(([name,text],i)=>({
+    "@type":"Question",name,url:url+"#question-"+(i+1),acceptedAnswer:{"@type":"Answer",text}
+  }))});
   return generateJsonLdTags(data.map(node=>({"@context":"https://schema.org",...node})));
 }
 
@@ -121,10 +124,10 @@ function home(s,pricing) {
   return `${hero(s,pricing)}${featureLinks(s)}
     <div class="wrap"><section class="block">
       <div class="heading"><h2>${s.focus}</h2><a class="text-link" href="/guides/">全部指南 ${icon("arrow")}</a></div>
-      <p>${s.guideIntro}</p>${s.counterpart?`<a class="text-link switch-site" href="https://${s.counterpart.domain}.goodhr.58it.cn/">${s.domain==="lietou"?"给自己公司招人？看猎聘助手的企业招聘指南":"替客户找人？看猎聘助手的猎头指南"} ${icon("arrow")}</a>`:""}${readingList(s,s.guides.slice(0,3))}
+      <p>${s.guideIntro}</p>${s.counterpart?`<a class="text-link switch-site" href="https://${s.counterpart.domain}.goodhr.58it.cn/">${s.domain==="lietou"?"给自己公司招人？看猎聘助手的企业招聘指南":"替客户找人？看猎聘助手的猎头指南"} ${icon("arrow")}</a>`:""}${readingList(s,s.featured)}
     </section>${promo(s)}
     <section class="block"><div class="heading"><h2>GoodHR 套餐价格</h2><a class="text-link" href="/pricing/">价格详情 ${icon("arrow")}</a></div>${plans(s,pricing)}</section>
-    <section class="block faq" id="faq"><h2>常见问题</h2>${s.faq.map(([q,a,slug])=>`<details><summary>${q}${icon("plus")}</summary><p>${a}${slug?` <a class="text-link" href="/guides/${slug}/">查看具体做法 →</a>`:""}</p></details>`).join("")}</section></div>`;
+    <section class="block faq" id="faq"><h2>常见问题</h2>${s.faq.map(([q,a,slug],i)=>`<details id="question-${i+1}"><summary>${q}${icon("plus")}</summary><p>${a}${slug?` <a class="text-link" href="/guides/${slug}/">查看具体做法 →</a>`:""}</p></details>`).join("")}</section></div>`;
 }
 
 /** toolPage 输出可编辑的示例，不包含任何提交地址或候选人数据。 */
@@ -142,12 +145,16 @@ function toolPage(s) {
 /** article 输出每篇指南对应的独立正文、可复制示例与相关推荐。 */
 function article(s,p) {
   const g = p.guide;
+  const related = s.guides.filter(item=>item.slug===g.related || item.related===g.slug);
+  const next = [...new Set([...related,...s.guides.filter(item=>item.questions),...s.guides])].filter(item=>item!==g).slice(0,3);
   return `<article><h1>${g.title}</h1><p>GoodHR · <time datetime="2026-12-15">2026 年 12 月 15 日</time></p><p class="intro">${g.intro}</p>
     ${g.steps.map(([title,text],i)=>`<h2><span>0${i+1}</span>${title}</h2><p>${text}</p>`).join("")}
-    <blockquote>${g.sample}</blockquote><p>${s.reply}</p>
+    <blockquote>${g.sample}</blockquote>
+    ${(g.questions??[]).map(([q,a],i)=>`<h2 id="question-${i+1}">${q}</h2><p>${a}</p>`).join("")}
+    <p class="references">${s.reply}</p>
     <p class="references">适用平台 · ${s.platform}　<a href="${s.reference[1]}">${s.reference[0]}</a>　<a href="/pricing/">GoodHR 套餐价格</a></p>
     <div class="actions"><a class="button primary" href="${goodhr}/login">进入 GoodHR ${icon("out")}</a><a class="text-link" href="${goodhr}/videos">查看视频教程 ${icon("out")}</a></div>
-    </article>${promo(s)}<h2>继续阅读</h2>${readingList(s,s.guides.filter(i=>i!==g).slice(0,3))}`;
+    </article>${promo(s)}<h2>继续阅读</h2>${readingList(s,next)}`;
 }
 
 /** about 说明独立站、GoodHR 和招聘平台各自承担的功能，给出实际使用顺序与联系方式。 */
@@ -170,7 +177,9 @@ function innerPage(s,p,pricing) {
   let content;
   switch (p.kind) {
     case "about": content=about(s);break;
-    case "guides": content=`<h1>${s.focus}</h1><p>${s.guideIntro}</p>${readingList(s,s.guides)}${promo(s)}`; break;
+    case "guides": content=`<h1>${s.focus}</h1><p>${s.guideIntro}</p>
+      <nav class="by-role" aria-label="按招聘身份找指南">${s.starts.map(({role,task,href})=>`<a href="${href}"><strong>${role}</strong><span>${task}</span>${icon("arrow")}</a>`).join("")}</nav>
+      ${readingList(s,s.guides)}${promo(s)}`; break;
     case "tool": content=toolPage(s); break;
     case "pricing": content=`<h1>${s.name}怎么收费？</h1>${plans(s,pricing)}<a class="button primary" href="${goodhr}/login">免费试用 ${icon("arrow")}</a>`; break;
     case "article": content=article(s,p); break;

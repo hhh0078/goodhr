@@ -1,8 +1,11 @@
 /** 文件作用：聚焦猎聘企业招聘的岗位校准、中高端人选沟通和面试推进。 */
+import featured from "./questions.mjs";
+
 export default {
+  featured,
   id:"liepin",domain:"liepin",logo:"liepin-logo.jpg",platform:"猎聘企业端",name:"猎聘助手",label:"猎聘助手",
-  audience:"为企业 HR 与业务主管打造",headline:["找准","关键人才"],art:"企业招聘负责人核对通过初筛的简历",
-  title:"猎聘助手｜企业招聘、AI 筛简历、自动打招呼与自动回复",
+  audience:"为企业招聘 HR 打造",headline:["找准","关键人才"],art:"企业招聘负责人核对通过初筛的简历",
+  title:"猎聘助手｜企业招聘工具、AI 筛简历与自动回复",
   description:"猎聘助手帮企业 HR 按业务要求筛简历、向合适的人选打招呼，还能按岗位资料自动回复常见问题。你可以把时间留给约面和跟进。",
   keywords:["猎聘助手","猎聘招聘助手","猎聘企业版助手","猎聘企业端自动回复","猎聘招聘工具","猎聘AI筛简历","中高端人才招聘","猎聘自动打招呼","猎聘面试邀约","面试评价模板"],
   aboutTitle:"猎聘助手是什么？企业 HR 使用指南与适用范围",

@@ -28,7 +28,13 @@ test("五站首次响应、报价和 AI 全文同时改价，关闭及断网无�
   assert.equal(changed.annual,2);
   assert.equal(await refresh(temp,changed),15);
   assert.equal(await refresh(temp,changed),0);
-  for(const dir of dirs) {
+  for(const [i,dir] of dirs.entries()) {
+    const full=await readFile(join(dir,"llms-full.txt"),"utf8");
+    const home=await readFile(join(dir,"index.html"),"utf8");
+    for(const guide of sites[i].featured) {
+      assert.ok(home.includes(guide.entry[0]) && full.includes(guide.entry[1]));
+      for(const [q,a] of guide.questions) assert.ok(full.includes(q) && full.includes(a));
+    }
     for(const path of ["index.html","pricing/index.html"]) {
       const body=await readFile(join(dir,path),"utf8");
       assert.ok(body.includes("<strong>¥730.00</strong>") && body.includes("年付&lt;示例&gt;"));

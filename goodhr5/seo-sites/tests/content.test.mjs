@@ -20,6 +20,10 @@ for(const entry of sites) {
     assert.ok(robots.includes("Sitemap: "+site.origin+"/sitemap.xml"));
     assert.equal(sitemap.match(/<loc>/g).length,pages.length);
     assert.equal(site.guides.some(g=>g.slug==="auto-reply"),replySites.has(site.id));
+    assert.equal(site.featured.length,3);
+    assert.equal(new Set(site.guides.map(g=>g.slug)).size,site.guides.length);
+    assert.deepEqual(site.starts.map(start=>start.role).sort(),["HR","猎头"]);
+    assert.ok(site.keywords.some(term=>term.includes("工具")));
     for(const p of pages) {
       const url=site.origin+p.path;
       const html=await readFile(join(dir,p.path,"index.html"),"utf8");
@@ -54,10 +58,28 @@ for(const entry of sites) {
         }
         const script=await readFile(join(dir,html.match(/src="\/(client-[^"]+\.js)"/)[1]),"utf8");
         assert.doesNotMatch(script,/fetch\(|time-plans|app-config/);
+        for(const g of site.featured) {
+          assert.ok(llms.includes(g.entry[0])&&html.includes(g.title));
+          assert.ok(site.guides.some(other=>other.slug===g.related));
+          assert.equal(g.questions.length,3);
+        }
+        if(site.id==="boss") for(const term of ["BOSS工具","BOSS自动化工具"]) {
+          assert.ok(html.split("<body")[1].includes(term));
+        }
+      }
+      if(p.kind==="guides") for (const {task,href,url} of site.starts) {
+        assert.ok(html.includes(`href="${href}"`)&&html.includes(task)&&full.includes(url));
+      }
+      const questions=p.kind==="home"?site.faq:p.guide?.questions;
+      if(questions) {
         const faq=extractJsonLdScriptContents(html).map(item=>JSON.parse(item)).find(data=>data["@type"]==="FAQPage");
-        assert.equal(faq.mainEntity.length,site.faq.length);
-        for(const item of faq.mainEntity) {
-          assert.ok(html.includes(item.name)&&html.includes(item.acceptedAnswer.text));
+        assert.equal(faq.mainEntity.length,questions.length);
+        const visible=html.split("<body")[1];
+        for(const [i,[q,a]] of questions.entries()) {
+          const item=faq.mainEntity[i],id="question-"+(i+1);
+          assert.deepEqual([item.name,item.acceptedAnswer.text,item.url],[q,a,url+"#"+id]);
+          assert.ok(visible.includes(`id="${id}"`)&&visible.includes(q)&&visible.includes(a));
+          assert.ok(full.includes(q)&&full.includes(a)&&full.includes(item.url));
         }
       }
       for(const [,target] of html.matchAll(/(?:src|href)="(\/[^"]*)"/g)) {

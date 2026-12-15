@@ -1,8 +1,11 @@
 /** 文件作用：帮助智联招聘企业用户区分推荐和搜索入口，并按岗位组织沟通。 */
+import featured from "./questions.mjs";
+
 export default {
+  featured,
   id:"zhilian",domain:"zhilian",logo:"zhaopin-logo.jpg",platform:"智联招聘",name:"智联招聘助手",label:"招聘助手",
-  audience:"为多岗位招聘团队打造",headline:["多岗招聘","有条理"],art:"招聘专员把不同人选的简历整理到岗位文件夹",
-  title:"智联招聘助手｜推荐人才、简历搜索与 AI 自动回复",
+  audience:"为多岗位招聘的 HR 和猎头打造",headline:["多岗招聘","有条理"],art:"招聘专员把不同人选的简历整理到岗位文件夹",
+  title:"智联招聘助手｜简历搜索、招聘自动化工具与 AI 自动回复",
   description:"推荐人才和搜索人才都能用 AI 筛简历。按岗位自动打招呼、回复候选人，多条招聘线同时推进也能聊对岗位。",
   keywords:["智联招聘助手","智联助手","智联招聘工具","智联招聘企业版","智联简历搜索","智联招聘自动回复","智联自动打招呼","智联简历插件","智联招聘AI筛简历"],
   focus:"智联招聘指南",guideIntro:"分清人才入口、在招岗位和工作地点，减少沟通中的反复核对。",

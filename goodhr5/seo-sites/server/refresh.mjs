@@ -35,9 +35,11 @@ export function fullText(site,pricing) {
   if(pricing.plans?.length) {
     for(const p of pricing.plans) lines.push(`- ${p.name.replace(/\s+/g," ")}（${p.duration_days} 天）¥${p.amount}，${p.daily}`);
   } else lines.push(pricing.plans?"暂无在售套餐。":"暂时没读到价格，请查看主站。");
+  lines.push("## 按招聘身份找指南");
+  for (const {role,task,url} of site.starts) lines.push(`- ${role} · [${task}](${url})`);
   lines.push("## 常见问题");
-  for(const [question,answer,slug] of site.faq) {
-    lines.push("### "+question,answer);
+  for(const [i,[question,answer,slug]] of site.faq.entries()) {
+    lines.push("### "+question,answer,site.origin+"/#question-"+(i+1));
     if(slug) lines.push(site.origin+"/guides/"+slug+"/");
   }
   lines.push("## "+site.tool.name,site.tool.lead,site.origin+"/tool/",
@@ -46,6 +48,9 @@ export function fullText(site,pricing) {
     lines.push("### "+g.title,site.origin+"/guides/"+g.slug+"/",g.intro);
     for(const [i,[title,body]] of g.steps.entries()) lines.push(`${i+1}. ${title}。${body}`);
     lines.push(g.sample);
+    for(const [i,[question,answer]] of (g.questions??[]).entries()) {
+      lines.push("#### "+question,answer,site.origin+"/guides/"+g.slug+"/#question-"+(i+1));
+    }
   }
   return lines.join("\n\n")+"\n";
 }

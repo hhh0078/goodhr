@@ -1,8 +1,11 @@
 /** 文件作用：说明前程无忧网才的列表初筛、主动邀投递和人工资料核对。 */
+import featured from "./questions.mjs";
+
 export default {
+  featured,
   id:"51job",domain:"51job",logo:"51job-app-transparent.webp",platform:"前程无忧",name:"前程无忧助手",label:"51job 助手",
-  audience:"为 51job 企业招聘团队打造",headline:["筛得细，","邀得准"],art:"招聘专员从打开的信封中取出一份简历",
-  title:"前程无忧助手（51job助手）｜AI 筛简历、自动打招呼与邀投递",
+  audience:"为使用 51job 的招聘 HR 打造",headline:["筛得细，","邀得准"],art:"招聘专员从打开的信封中取出一份简历",
+  title:"前程无忧助手｜51job 招聘工具、AI 筛简历与邀投递",
   description:"在前程无忧企业端看推荐、搜人才，让 AI 帮你逐份对照岗位要求。匹配后主动打招呼、邀投递，收到简历再确认入库。",
   keywords:["前程无忧助手","51job助手","前程无忧招聘助手","无忧网才","51job招聘工具","51job自动打招呼","前程无忧邀投递","51job简历插件","前程无忧简历筛选"],
   focus:"51job 实操指南",guideIntro:"找到人、邀请投递、收到简历，分清每一步的实际进展。",

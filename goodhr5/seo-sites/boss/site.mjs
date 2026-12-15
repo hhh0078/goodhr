@@ -1,8 +1,11 @@
 /** 文件作用：为在 BOSS直聘直接联系候选人的 HR 和用人主管编写指南、问答和开场模板。 */
+import featured from "./questions.mjs";
+
 export default {
+  featured,
   id:"boss",domain:"boss",logo:"boss.png",platform:"BOSS直聘",name:"BOSS直聘助手",label:"直聊助手",
-  audience:"为招聘 HR 与用人主管打造",headline:["让好人选","聊起来"],art:"HR 在电脑前向候选人挥手打招呼",
-  title:"BOSS直聘助手｜AI 筛简历、自动打招呼与自动回复",
+  audience:"为招聘 HR 和猎头打造",headline:["让好人选","聊起来"],art:"HR 在电脑前向候选人挥手打招呼",
+  title:"BOSS直聘助手｜HR 招聘自动化工具、AI 筛简历与自动回复",
   description:"从推荐牛人里筛出合适的人，自动打招呼。候选人问起工作地点、班次和岗位要求，交给 AI 自动回复，你来聊关键细节。",
   keywords:["BOSS直聘助手","BOSS助手","BOSS招聘助手","BOSS直聘自动回复","BOSS自动打招呼","BOSS直聘批量打招呼","BOSS直聘简历插件","BOSS直聘AI筛简历","BOSS直聘招聘话术"],
   focus:"BOSS 直聊指南",guideIntro:"候选人从看到第一句话到愿意细聊，每一步都有具体写法。",

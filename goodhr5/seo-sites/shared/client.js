@@ -22,7 +22,9 @@ document.addEventListener("keydown",event=>{
 
 /** markLocation 在使用页内锚点及前进后退时更新选中项。 */
 function markLocation() {
-  const current=location.pathname.startsWith("/guides/") ? "/guides/" : location.pathname + location.hash;
+  const question=/^#question-\d+$/.test(location.hash) ? document.getElementById(location.hash.slice(1)) : null;
+  if (question instanceof HTMLDetailsElement) question.open=true;
+  const current=location.pathname.startsWith("/guides/") ? "/guides/" : question ? "/#faq" : location.pathname + location.hash;
   for (const a of nav.querySelectorAll("a")) {
     if (a.getAttribute("href")===current) a.setAttribute("aria-current","page");
     else a.removeAttribute("aria-current");

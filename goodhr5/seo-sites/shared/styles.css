@@ -104,6 +104,12 @@ footer p{font-size:13px;margin-top:24px;color:#6b6b66}
 .inner{padding:36px 0 80px;min-height:70vh}
 .crumbs{color:var(--muted);font-size:14px;margin-bottom:35px;word-spacing:5px}
 .inner .promo{margin:50px 0}
+.by-role{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:26px}
+.by-role a{display:flex;align-items:center;gap:14px;background:var(--paper);padding:18px 22px;border-radius:14px}
+.by-role strong{color:var(--dark);font-size:18px;flex:none}
+.by-role svg{color:var(--dark);margin-left:auto}
+.by-role a:hover span,.by-role a:focus-visible span{text-decoration:underline;text-underline-offset:4px}
+article h2:target,details:target summary{color:var(--dark)}
 article{max-width:790px;margin:auto}
 article .intro{margin:20px 0;font-size:20px;color:var(--ink)}
 article h2{font-size:24px;margin:32px 0 10px}
@@ -141,6 +147,7 @@ textarea{min-height:218px;flex:1;resize:vertical;line-height:1.9;margin-bottom:2
   .footer-nav .brand{width:100%}.promo{padding:28px}
 }
 @media(max-width:740px){
+  .by-role{grid-template-columns:1fr;gap:8px}.by-role a{font-size:15px;gap:10px;padding:14px 16px}
   .wrap{width:89%}.bar{gap:6px}.brand{font-size:21px;gap:3px}.brand img{width:33px}.brand span{font-size:13px;padding-left:9px;margin-left:6px}
   .admin{height:37px;padding:0 12px;font-size:14px;gap:4px}#menu{margin-right:-8px}
   .hero-inner{grid-template-columns:1fr;padding:36px 0 24px;gap:20px}.hero-art{width:min(92%,430px);margin:auto}
