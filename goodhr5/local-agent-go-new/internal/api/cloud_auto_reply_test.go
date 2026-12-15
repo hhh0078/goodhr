@@ -109,7 +109,7 @@ func TestPublicAutoReplyRoutesUseCloud(t *testing.T) {
 		case "/api/auth/me":
 			_, _ = w.Write([]byte(`{"user":{"id":"owner"},"session":{"kind":"web"}}`))
 		case "/api/auto-reply/runtime/status":
-			_, _ = w.Write([]byte(`{"status":"failed","run_id":"server-run","current_step":"scan","error_message":"请确认聊天列表。","analysis":{"kind":"auto_reply","stage":"sync","reason":"聊天记录已保存","processed_count":2}}`))
+			_, _ = w.Write([]byte(`{"status":"failed","run_id":"server-run","current_step":"scan","blocked_report_count":1,"blocked_resume_count":2,"error_message":"请确认聊天列表。","analysis":{"kind":"auto_reply","stage":"sync","reason":"聊天记录已保存","processed_count":2}}`))
 		case "/api/auto-reply/runtime/retry-reports":
 			_, _ = w.Write([]byte(`{"retried_count":2}`))
 		default:
@@ -128,6 +128,9 @@ func TestPublicAutoReplyRoutesUseCloud(t *testing.T) {
 	}
 	if err := json.Unmarshal(result.Body.Bytes(), &status); err != nil || result.Code != 200 || status.Data.RunID != "server-run" || status.Data.ErrorMessage != "请确认聊天列表。" || status.Data.Analysis == nil || status.Data.Analysis.Stage != "sync" || status.Data.Analysis.ProcessedCount != 2 {
 		t.Fatalf("公开状态未读服务器：%d %s", result.Code, result.Body.String())
+	}
+	if status.Data.BlockedReportCount != 1 || status.Data.BlockedResumeCount != 2 {
+		t.Fatal("设备转发云端状态时丢失待办数量")
 	}
 	request = httptest.NewRequest(http.MethodPost, "/api/v1/local/auto-reply/retry-reports", strings.NewReader(`{"token":"web"}`))
 	request.Header.Set("Origin", "https://goodhr.58it.cn")

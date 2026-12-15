@@ -27,6 +27,10 @@ func ProgressLabel(step string) string {
 		return "已同步聊天记录，正在核对简历"
 	case "online_profile":
 		return "在线简历已保存到系统"
+	case "ai_started":
+		return "AI 开始分析，正在核对聊天和岗位要求"
+	case "ai_response":
+		return "这次 AI 请求等得有点久，已收到结果"
 	case "online_unavailable":
 		return "未读到在线简历，继续处理聊天"
 	case "resume_ai_started":
@@ -45,6 +49,8 @@ func ProgressLabel(step string) string {
 		return "已保存附件和整理结果"
 	case "resume_published":
 		return "简历库已确认收到简历"
+	case "online_only":
+		return "在线简历已入库，这张卡片没有附件"
 	case "tool:查看岗位和候选人", "tool:查看聊天记录", "tool:查看简历", "tool:查看确认项", "tool:更新确认项", "tool:核对简历状态", "tool:删除沟通目标", "tool:准备回复", "tool:提交资料建议", "tool:转人工", "tool:完成简历补审":
 		return "AI 工具已执行 · " + strings.TrimPrefix(step, "tool:")
 	case "tool_retry":

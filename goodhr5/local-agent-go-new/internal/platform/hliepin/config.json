@@ -1514,12 +1514,12 @@
           ]
         },
         {
-          "_comment": "限定在最后一条候选人简历消息内，候选人重复发送简历时始终使用最新版。",
+          "_comment": "限定在最后一张含附件入口的卡片内，略过后续仅提供在线简历的卡片。",
           "selectors": [
             {
-              "_comment": "没有更晚简历卡片的最后一条简历消息。",
+              "_comment": "没有更晚附件入口的最后一条附件简历消息。",
               "type": "css",
-              "value": ".im-ui-message-item.im-ui-message-item-wrapper:has(.im-ui-send-attachment-card):not(:has(~ .im-ui-message-item.im-ui-message-item-wrapper .im-ui-send-attachment-card))"
+              "value": ".im-ui-message-item.im-ui-message-item-wrapper:has(.im-ui-send-attachment-card .im-ui-send-attachment-card-info-item-content:has-text('附件简历')):not(:has(~ .im-ui-message-item.im-ui-message-item-wrapper .im-ui-send-attachment-card .im-ui-send-attachment-card-info-item-content:has-text('附件简历')))"
             }
           ]
         }

@@ -2,6 +2,7 @@
 package platform
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -12,6 +13,11 @@ import (
 	"goodhr5/local-agent-go-new/internal/platform/model"
 	"goodhr5/local-agent-go-new/internal/platform/zhaopin"
 )
+
+// OnlineOnlyResumeCard 让旧版已存的简历卡片也按原平台当前的规则核对附件入口。
+func OnlineOnlyResumeCard(platformID string, card json.RawMessage) bool {
+	return platformID == "hliepin" && hliepin.OnlineOnlyResumeCard(card)
+}
 
 // RuntimeFor 返回指定平台运行时。
 func RuntimeFor(platformID string) (model.Runtime, error) {

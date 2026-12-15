@@ -294,6 +294,14 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 		stats.Failed++
 		return fmt.Errorf("读取完整聊天记录失败：%w", err)
 	}
+	if err = f.reconcileOnlineCards(ctx, prepared, &cloudConversation, &pageSnapshot, state, messages); err != nil {
+		return err
+	}
+	if resumeOnly && cloudConversation.ResumeRetry == nil {
+		stats.Skipped++
+		f.reportResumeStage(prepared, position, pageSnapshot.CandidateName, "online_only", "result", "在线简历已入库，这张卡片没有附件", true)
+		return nil
+	}
 	pageSnapshot = mergeCloudResumeCard(pageSnapshot, messages)
 	if retry := cloudConversation.ResumeRetry; retry != nil && retry.SourceMessageID != "" {
 		pageSnapshot.ResumeCardAvailable = true

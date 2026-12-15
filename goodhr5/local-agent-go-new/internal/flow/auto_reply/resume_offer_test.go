@@ -35,6 +35,42 @@ func resumeOfferFlowFixture(t *testing.T) (*Flow, shared.PreparedTask, cloud.Aut
 	return f, p, pos, conv, snapshot, r
 }
 
+// TestOnlineCardRecovery 验证旧版误排的待办只对同源已入库的纯在线卡片生效，不清除其他来源或真实附件。
+func TestOnlineCardRecovery(t *testing.T) {
+	f, p, _, conv, snapshot, _ := resumeOfferFlowFixture(t)
+	ctx := context.Background()
+	conv, err := f.Cloud.EnqueueAutoReplyResumeRetry(ctx, credentials(p), conv.ID, "online")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := cloud.AutoReplyCandidateState{Candidate: &cloud.AutoReplyStoredCandidate{ID: conv.CandidateID, OnlineProfile: &cloud.AutoReplyOnlineProfileState{SourceKey: "profile", CandidateID: "stored"}}}
+	check := func(site, source string, wantCleared bool) {
+		t.Helper()
+		p.Platform.ID = site
+		messages := []cloud.AutoReplyMessage{{Direction: "candidate", Fingerprint: source, MessageType: "resume", CardContent: json.RawMessage(`{"summary":"在线简历"}`)}}
+		snapshot.ResumeCardAvailable, snapshot.ResumeSourceMessageID = true, source
+		if err := f.reconcileOnlineCards(ctx, p, &conv, &snapshot, state, messages); err != nil {
+			t.Fatal(err)
+		}
+		stored, _, err := f.Cloud.AutoReplyAnswerConversation(ctx, credentials(p), conv.ID)
+		if err != nil || (stored.ResumeRetry == nil) != wantCleared || (conv.ResumeRetry == nil) != wantCleared {
+			t.Fatalf("历史待办核对失败 %s %s: %v", site, source, err)
+		}
+		if wantCleared && mergeCloudResumeCard(snapshot, messages).ResumeCardAvailable {
+			t.Fatal("历史消息重新触发了附件下载")
+		}
+	}
+	check("boss", "online", false)
+	check("hliepin", "other", false)
+	state.Attachments = []cloud.StoredResumeAttachment{{SourceMessageID: "online"}}
+	check("hliepin", "online", false)
+	state.Attachments = nil
+	state.Candidate.OnlineProfile.CandidateID = ""
+	check("hliepin", "online", false)
+	state.Candidate.OnlineProfile.CandidateID = "stored"
+	check("hliepin", "online", true)
+}
+
 // TestResumeOfferAcceptsBackfillAndNeverRollsBackNewSource 验证先同步真实文件、只执行一次同意，旧邀请不覆盖后来的文件B待办。
 func TestResumeOfferAcceptsBackfillAndNeverRollsBackNewSource(t *testing.T) {
 	f, p, pos, conv, snapshot, r := resumeOfferFlowFixture(t)

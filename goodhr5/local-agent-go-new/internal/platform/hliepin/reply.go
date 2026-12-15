@@ -300,7 +300,26 @@ func parseHLiepinAutoReplyMessages(items []contract.FindAllItem, now time.Time) 
 		item.Fields = fields
 		prepared = append(prepared, item)
 	}
-	return common.ParseConfiguredAutoReplyMessages(prepared, hliepinAutoReplyMessageRules, now)
+	messages, err := common.ParseConfiguredAutoReplyMessages(prepared, hliepinAutoReplyMessageRules, now)
+	for i, m := range messages {
+		if m.Direction == "candidate" && m.MessageType == "resume" && OnlineOnlyResumeCard(m.CardContent) {
+			// 先沿用原规则生成消息键，避免升级后把已读卡片当作新来信。
+			messages[i].MessageType = "card"
+		}
+	}
+	return messages, err
+}
+
+// OnlineOnlyResumeCard 只认卡片自身的可见入口；缺少摘要或包含附件提示时保留原采集逻辑。
+func OnlineOnlyResumeCard(card json.RawMessage) bool {
+	var fields struct {
+		Summary string `json:"summary"`
+	}
+	if json.Unmarshal(card, &fields) != nil {
+		return false
+	}
+	summary := strings.Join(strings.Fields(fields.Summary), "")
+	return strings.Contains(summary, "在线简历") && !strings.Contains(summary, "附件")
 }
 
 // parseHLiepinAutoReplyMessageID 解码 data-tlg-ext 中的平台消息编号。
