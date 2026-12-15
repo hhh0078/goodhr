@@ -382,6 +382,12 @@ func TestResumeOfferProcessDownloadsWithoutPendingQuestion(t *testing.T) {
 
 // TestUnmatchedResumeOfferCompletesPendingBatch 验证未开启岗位的邀请和文字一起转人工，重启后不再打开同一会话。
 func TestUnmatchedResumeOfferCompletesPendingBatch(t *testing.T) {
+	t.Run("未开启岗位的邀请", func(t *testing.T) { checkUnmatchedBatch(t, "其他门店") })
+	t.Run("没有岗位的附件", func(t *testing.T) { checkUnmatchedBatch(t, "") })
+}
+
+// checkUnmatchedBatch 检查无岗位或岗位未开启的聊天只交给人工一次，后续不会再下载附件或回复。
+func checkUnmatchedBatch(t *testing.T, visiblePosition string) {
 	ctx := context.Background()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true,"email_sent":true,"queued":true}`))
@@ -391,9 +397,12 @@ func TestUnmatchedResumeOfferCompletesPendingBatch(t *testing.T) {
 	p.Platform.Behavior.AutoReplyNativeInfoRequests = true
 	msg := model.ConversationMessage{Key: "question", Direction: "candidate", MessageType: "text", TextContent: "地点可以接受"}
 	offer := model.ConversationMessage{Key: "offer", Direction: "candidate", MessageType: "card", CardContent: json.RawMessage(`{"info_type":"resume","info_status":"offered"}`)}
+	if visiblePosition == "" {
+		offer = model.ConversationMessage{Key: "file", Direction: "candidate", MessageType: "resume", TextContent: "附件简历"}
+	}
 	item := model.Conversation{Key: "thread", PlatformThreadID: "thread", Name: "候选人"}
 	rt := &captureRecoveryRuntime{autoReplyRuntimeStub: autoReplyRuntimeStub{opened: model.AutoReplyConversationSnapshot{
-		CandidateName: item.Name, PlatformThreadID: item.Key, CommunicationPosition: "其他门店", Messages: []model.ConversationMessage{msg, offer}, HistoryComplete: true,
+		CandidateName: item.Name, PlatformThreadID: item.Key, CommunicationPosition: visiblePosition, Messages: []model.ConversationMessage{msg, offer}, HistoryComplete: true,
 	}, latestBefore: offer}}
 	jobs := []cloud.AutoReplyPositionSnapshot{{Position: cloud.AutoReplyPosition{ID: "p1", Name: "已启用岗位"}}}
 	stats := &shared.Stats{}

@@ -170,6 +170,36 @@ func TestHunterSendGuard(t *testing.T) {
 	}
 }
 
+// TestHunterMissingPositionOnlyAllowsCapture 验证没有沟通岗位时只能采集消息，不能跳过身份或发送检查。
+func TestHunterMissingPositionOnlyAllowsCapture(t *testing.T) {
+	b, s := newReplyBrowser(t, 0)
+	r := NewRuntime()
+	ctx := context.Background()
+	b.position, s.CommunicationPosition = "", ""
+	if err := r.checkOpenedConversation(ctx, b, b.cfg, s); err != nil {
+		t.Fatal(err)
+	}
+	if r.checkDelivery(ctx, b, b.cfg, s) == nil {
+		t.Fatal("没有岗位不能发送或采集简历")
+	}
+	if _, open, err := r.ReadOpenAutoReplyLatestMessage(ctx, b, b.cfg, s); open || err != nil {
+		t.Fatalf("无岗位会话不应当作待回复窗口复用 open=%v err=%v", open, err)
+	}
+	s.Conversation.CommunicationPosition = "原岗位"
+	if r.checkOpenedConversation(ctx, b, b.cfg, s) == nil {
+		t.Fatal("原岗位丢失不能作为从未显示岗位处理")
+	}
+	s.Conversation.CommunicationPosition = ""
+	b.position = "新岗位"
+	if r.checkOpenedConversation(ctx, b, b.cfg, s) == nil {
+		t.Fatal("不能忽略读取途中发生的岗位变化")
+	}
+	b.position, b.cid = "", "other"
+	if r.checkOpenedConversation(ctx, b, b.cfg, s) == nil {
+		t.Fatal("不能采集另一人的消息")
+	}
+}
+
 // TestHunterAttachmentSource 验证下载只认本次候选人发来的单张目标卡片，重试时不接收其他来源。
 func TestHunterAttachmentSource(t *testing.T) {
 	b, _ := newReplyBrowser(t, 1)
