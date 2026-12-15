@@ -132,11 +132,11 @@ func locatePendingHunterThread(ctx context.Context, browser model.Browser, scope
 
 // scanHLiepinUnread 切到未读分组，跳过全部标签仅渲染首屏的限制；入口数字并非可见未读会话数。
 func (r *Runtime) scanHLiepinUnread(ctx context.Context, browser model.Browser, cfg model.Config) ([]model.Conversation, error) {
-	ready, _, err := common.EnsureUnreadConversationDrawer(ctx, browser, cfg)
-	if err != nil || !ready {
+	// 猎头端收起抽屉后即使仍有未读，入口数字也会消失。以抽屉中真实未读行为准。
+	if err := common.OpenConversationDrawer(ctx, browser, cfg); err != nil {
 		return nil, err
 	}
-	if err = selectHunterUnread(ctx, browser, cfg); err != nil {
+	if err := selectHunterUnread(ctx, browser, cfg); err != nil {
 		return nil, err
 	}
 	selector, err := common.RequiredSelector(cfg, "message.unread_item")

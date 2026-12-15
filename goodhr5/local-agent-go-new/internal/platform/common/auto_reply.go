@@ -366,8 +366,16 @@ func locateConfiguredAutoReplyConversation(ctx context.Context, browser model.Br
 	return matches[0].Index, nil
 }
 
-// EnsureConfiguredConversationDrawer 不依赖未读数字打开联系人列表，供恢复已读会话使用。
+// EnsureConfiguredConversationDrawer 打开全部联系人分组，供恢复已读会话使用。
 func EnsureConfiguredConversationDrawer(ctx context.Context, browser model.Browser, cfg model.Config) error {
+	if err := OpenConversationDrawer(ctx, browser, cfg); err != nil {
+		return err
+	}
+	return ensureConfiguredAllConversationTab(ctx, browser, cfg)
+}
+
+// OpenConversationDrawer 只确认或打开联系人抽屉，不依赖入口红点，保留平台当前分组。
+func OpenConversationDrawer(ctx context.Context, browser model.Browser, cfg model.Config) error {
 	opened, err := ProbeSelectorExists(ctx, browser, cfg, "message.drawer")
 	if err != nil {
 		return err
@@ -394,7 +402,7 @@ func EnsureConfiguredConversationDrawer(ctx context.Context, browser model.Brows
 			return fmt.Errorf("%s联系人列表没有重新打开", cfg.Name)
 		}
 	}
-	return ensureConfiguredAllConversationTab(ctx, browser, cfg)
+	return nil
 }
 
 // ensureConfiguredAllConversationTab 在恢复已读会话前切到全部联系人，避免目标从未读列表消失。
