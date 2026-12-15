@@ -26,16 +26,18 @@ type cloudBrowser struct {
 }
 
 type cloudRuntimeStatus struct {
-	Analysis     *shared.AnalysisStatus `json:"analysis,omitempty"`
-	Migration    cloudMigrationState    `json:"migration,omitzero"`
-	ErrorMessage string                 `json:"error_message,omitempty"`
-	RunID        string                 `json:"run_id"`
-	Status       string                 `json:"status"`
-	CurrentStep  string                 `json:"current_step"`
-	Error        string                 `json:"error"`
-	ScannedCount int                    `json:"scanned_count"`
-	GreetedCount int                    `json:"greeted_count"`
-	SkippedCount int                    `json:"skipped_count"`
+	Analysis           *shared.AnalysisStatus `json:"analysis,omitempty"`
+	Migration          cloudMigrationState    `json:"migration,omitzero"`
+	ErrorMessage       string                 `json:"error_message,omitempty"`
+	RunID              string                 `json:"run_id"`
+	Status             string                 `json:"status"`
+	CurrentStep        string                 `json:"current_step"`
+	Error              string                 `json:"error"`
+	ScannedCount       int                    `json:"scanned_count"`
+	GreetedCount       int                    `json:"greeted_count"`
+	SkippedCount       int                    `json:"skipped_count"`
+	BlockedReportCount int                    `json:"blocked_report_count"`
+	BlockedResumeCount int                    `json:"blocked_resume_count"`
 }
 
 var errCloudReplySessionChanged = errors.New("当前账号已经变化，请刷新后重试")

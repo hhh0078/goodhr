@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"goodhr5/local-agent-go-new/internal/browser/contract"
+	"goodhr5/local-agent-go-new/internal/platform/common"
 	"goodhr5/local-agent-go-new/internal/platform/model"
 )
 
@@ -217,7 +219,11 @@ func TestHunterAttachmentSource(t *testing.T) {
 	if check("in") == nil {
 		t.Fatal("普通来信不能作附件依据")
 	}
-	b.incoming[0].Fields["resume_card"] = "附件简历"
+	b.incoming[0].Fields["resume_card"] = "在线简历"
+	if check("in") == nil {
+		t.Fatal("只有在线入口不能认领附件")
+	}
+	b.incoming[0].Fields["resume_card"] = "在线简历\n附件简历"
 	if err := check("in"); err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +233,29 @@ func TestHunterAttachmentSource(t *testing.T) {
 	b.incoming[0].Fields["body_class"] = "message-item-send"
 	if check("in") == nil {
 		t.Fatal("不应采集自己发送的简历")
+	}
+}
+
+// TestHunterOnlineOnlyCard 验证仅在线卡片不重复触发旧消息，混合历史仍可定位真实附件。
+func TestHunterOnlineOnlyCard(t *testing.T) {
+	items := []contract.FindAllItem{
+		{Fields: map[string]string{"direction": "candidate", "message_text": "文件", "resume_card": "在线简历\n附件简历"}},
+		{Fields: map[string]string{"direction": "candidate", "message_text": "简历", "resume_card": "在 线简历"}},
+	}
+	now := time.Now()
+	old, err := common.ParseConfiguredAutoReplyMessages(items, hliepinAutoReplyMessageRules, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := parseHLiepinAutoReplyMessages(items, now)
+	if err != nil || len(messages) != 2 || messages[1].MessageType != "card" || old[1].Key != messages[1].Key || string(messages[1].CardContent) != string(old[1].CardContent) {
+		t.Fatalf("在线卡片的身份或摘要丢失：%v %v", messages, err)
+	}
+	if ok, id := common.ConfiguredAutoReplyResumeCard(messages); !ok || id != old[0].Key {
+		t.Fatal("新在线卡片不能顶替旧附件")
+	}
+	if ok, _ := common.ConfiguredAutoReplyResumeCard(messages[1:]); ok || OnlineOnlyResumeCard(nil) || OnlineOnlyResumeCard([]byte(`{"summary":"简历"}`)) {
+		t.Fatal("仅在线卡片应跳过下载，摘要缺失或不完整则不猜测")
 	}
 }
 

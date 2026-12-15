@@ -37,6 +37,47 @@ func autoReplyStateTestDB(t *testing.T, stopBefore ...string) *sql.DB {
 	return db
 }
 
+// TestBlockedReplyCounts 核对已停机时的重试入口，排除同团队他人和仍在采集中的第三次尝试。
+func TestBlockedReplyCounts(t *testing.T) {
+	db := autoReplyStateTestDB(t)
+	var tenant string
+	if err := db.QueryRow("INSERT INTO tenants DEFAULT VALUES RETURNING id").Scan(&tenant); err != nil {
+		t.Fatal(err)
+	}
+	member := func(email string) string {
+		t.Helper()
+		var id string
+		if err := db.QueryRow("INSERT INTO users(tenant_id,email) VALUES($1,$2) RETURNING id", tenant, email).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("INSERT INTO auto_reply_state_owners(tenant_id,user_id) VALUES($1,$2)", tenant, id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	owner, other := member("owner@example.test"), member("other@example.test")
+	add := func(user, kind, id, payload string) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO auto_reply_cloud_entities(tenant_id,user_id,kind,id,payload,revision,sequence,updated_at,parents)
+			VALUES($1,$2,$3,$4,$5,1,1,'2026-12-15T01:00:00Z','{}')`, tenant, user, kind, id, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(owner, "recommendations", "report", `{"status":"blocked"}`)
+	add(owner, "recommendations", "completed", `{"status":"completed"}`)
+	add(owner, "conversations", "failed", `{"resume_retry":{"attempts":3}}`)
+	add(owner, "conversations", "elapsed", `{"resume_retry":{"attempts":3,"lease_until":"2001-01-01T00:00:00Z"}}`)
+	add(owner, "conversations", "running", `{"resume_retry":{"attempts":3,"lease_until":"2999-01-01T00:00:00Z"}}`)
+	add(owner, "conversations", "wait", `{"resume_retry":{"attempts":2}}`)
+	add(other, "conversations", "private", `{"resume_retry":{"attempts":3}}`)
+	got := NewPostgresAutoReplyStore(db).withBlockedReplyCounts(context.Background(), tenant, owner, []byte(`{"ok":true,"status":"idle","sequence":9007199254740993}`))
+	var status map[string]json.RawMessage
+	if json.Unmarshal(got, &status) != nil || string(status["blocked_report_count"]) != "1" || string(status["blocked_resume_count"]) != "2" ||
+		string(status["status"]) != `"idle"` || string(status["sequence"]) != "9007199254740993" {
+		t.Fatalf("待办计数或原执行状态错误：%s", got)
+	}
+}
+
 // TestAutoReplyCloudStateFlow 使用真实外键和事务，覆盖来源关联、修改归档、跨成员访问与删除代际。
 func TestAutoReplyCloudStateFlow(t *testing.T) {
 	db := autoReplyStateTestDB(t)

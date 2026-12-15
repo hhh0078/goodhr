@@ -98,7 +98,40 @@ func (s *AutoReplyService) runtimeProxy(w http.ResponseWriter, r *http.Request) 
 		writeAutoReplyError(w, 502, "RUNTIME_RESPONSE_TOO_LARGE", "执行程序返回的数据过多")
 		return
 	}
+	body := b.Bytes()
+	if action == "status" && resp.StatusCode == http.StatusOK {
+		body = s.store.withBlockedReplyCounts(ctx, access.Tenant.ID, uid, body)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(b.Bytes())
+	_, _ = w.Write(body)
+}
+
+// withBlockedReplyCounts 按已认证的团队和成员补齐工作台可重试数量。执行进程重启后仍可查看，计数故障不影响查状态和停止。
+func (s *PostgresAutoReplyStore) withBlockedReplyCounts(ctx context.Context, tenant, user string, raw []byte) []byte {
+	var status map[string]json.RawMessage
+	if json.Unmarshal(raw, &status) != nil || string(status["ok"]) != "true" {
+		return raw
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	// 与执行端 ResetBlockedResumeRetries 一致，第三次处理尚在进行时不能提前开放重试。
+	var reports, resumes int
+	err := s.db.QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE kind='recommendations' AND payload->>'status'='blocked'),
+		count(*) FILTER (WHERE kind='conversations' AND jsonb_typeof(payload#>'{resume_retry,attempts}')='number'
+			AND payload#>'{resume_retry,attempts}' >= '3'::jsonb
+			AND coalesce(nullif(payload#>>'{resume_retry,lease_until}','')::timestamptz,'-infinity') <= now())
+		FROM auto_reply_cloud_entities
+		WHERE tenant_id=$1 AND user_id=$2 AND kind IN ('conversations','recommendations')`, tenant, user).Scan(&reports, &resumes)
+	if err != nil {
+		return raw
+	}
+	status["blocked_report_count"], _ = json.Marshal(reports)
+	status["blocked_resume_count"], _ = json.Marshal(resumes)
+	result, err := json.Marshal(status)
+	if err != nil {
+		return raw
+	}
+	return result
 }

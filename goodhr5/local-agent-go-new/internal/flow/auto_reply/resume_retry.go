@@ -8,9 +8,46 @@ import (
 
 	"goodhr5/local-agent-go-new/internal/flow/shared"
 	"goodhr5/local-agent-go-new/internal/integration/cloud"
+	"goodhr5/local-agent-go-new/internal/platform"
 	"goodhr5/local-agent-go-new/internal/platform/common"
 	"goodhr5/local-agent-go-new/internal/platform/model"
 )
+
+// reconcileOnlineCards 修正历史卡片的本轮视图。只有同源在线档案已入库且没有附件证据时，才撤下误登记的下载待办。
+func (f *Flow) reconcileOnlineCards(ctx context.Context, prepared shared.PreparedTask, conversation *cloud.AutoReplyConversation, snapshot *model.AutoReplyConversationSnapshot, state cloud.AutoReplyCandidateState, messages []cloud.AutoReplyMessage) error {
+	retry := conversation.ResumeRetry
+	matched := false
+	for i, m := range messages {
+		if m.Direction != "candidate" || (m.MessageType != "resume" && m.MessageType != "card") || !platform.OnlineOnlyResumeCard(prepared.Platform.ID, m.CardContent) {
+			continue
+		}
+		messages[i].MessageType = "card"
+		source := firstNonEmpty(m.PlatformMessageID, m.Fingerprint)
+		if source == "" {
+			continue
+		}
+		if source == snapshot.ResumeSourceMessageID {
+			snapshot.ResumeCardAvailable, snapshot.ResumeSourceMessageID = false, ""
+		}
+		if retry != nil && source == retry.SourceMessageID {
+			matched = true
+		}
+	}
+	if !matched || state.Candidate == nil || state.Candidate.OnlineProfile == nil || state.Candidate.OnlineProfile.CandidateID == "" ||
+		state.Candidate.OnlineProfile.SourceKey == "" || state.Candidate.ResumeSourceMessageID == retry.SourceMessageID {
+		return nil
+	}
+	for _, attachment := range state.Attachments {
+		if attachment.SourceMessageID == retry.SourceMessageID {
+			return nil
+		}
+	}
+	if err := f.Cloud.FinishAutoReplyResumeRetry(ctx, credentials(prepared), conversation.ID, retry.SourceMessageID, true, ""); err != nil {
+		return fmt.Errorf("核对在线简历待办失败：%w", err)
+	}
+	conversation.ResumeRetry = nil
+	return nil
+}
 
 // autoReplyResumeRetryDue 判断服务器简历待办是否到期；三次自动尝试耗尽后保留错误供人工检查。
 func autoReplyResumeRetryDue(retry *cloud.AutoReplyResumeRetry, now time.Time) bool {

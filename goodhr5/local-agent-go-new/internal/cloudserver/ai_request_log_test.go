@@ -22,6 +22,27 @@ import (
 	"goodhr5/local-agent-go-new/internal/storage"
 )
 
+// TestSlowReplyProgress 验证只显示一次开始和每个慢请求的客户端总耗时，重放、快速请求和服务端子请求不重复通知。
+func TestSlowReplyProgress(t *testing.T) {
+	run, _, _, _, _, _ := serverGoalFixture(t)
+	logger := &runLogger{run: run}
+	for round := 1; round <= 2; round++ {
+		logger.ReportAnalysis("task", shared.AnalysisStatus{PositionID: "origin", Stage: "ai", Phase: "loading", Reason: fmt.Sprintf("AI 正在分析第%d轮", round)})
+	}
+	for _, item := range []struct {
+		layer, id string
+		duration  int64
+	}{{"server", "slow", 10000}, {"client", "fast", 9999}, {"client", "slow", 11000}, {"client", "slow", 11000}} {
+		line := ai.RequestLogLine{Timestamp: time.Now().UTC().Format(time.RFC3339Nano), PositionID: "origin", TaskID: "task", Action: "ai.request", Step: "ai_request_attempt"}
+		line.Output.Attempt = ai.RequestAttempt{ClientRequestID: item.id, Layer: item.layer, Phase: "end", Result: "success", ElapsedMS: item.duration}
+		raw, _ := json.Marshal(line)
+		logger.AIRequestAttempt(raw, nil)
+	}
+	if p := run.progressNotices; len(p) != 2 || p[0].Step != "ai_started" || p[1].Step != "ai_response" || p[1].PositionID != "origin" || p[1].DurationMS != 11000 {
+		t.Fatalf("慢请求进度与原岗位不符：%+v", p)
+	}
+}
+
 // TestRunLoggerAIRequestLedger 验证真实失败后成功的四条请求事件进入权威HTTP账本，固定岗位且无会话串联，重复回调不增加事件。
 func TestRunLoggerAIRequestLedger(t *testing.T) {
 	run, fixture, conv, _, _, _ := serverGoalFixture(t)

@@ -47,14 +47,22 @@ func (l *runLogger) AIRequestAttempt(line []byte, _ error) {
 	}{l.run.id, record.TaskID, record.PositionID, "ai_request_attempt", attempt.Result, ai.RequestAttemptMessage(attempt), at.UTC(), attempt.ElapsedMS, attempt}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
+	var added bool
 	if err := l.run.client.ServerAutoReplyTransaction(ctx, l.run.cred, func(tx *storage.AutoReplyTx) error {
+		added = false
 		old, err := tx.ServerLedger("runtime_events", id, nil)
 		if err != nil || len(old) > 0 {
 			return err
 		}
 		_, err = tx.ServerLedger("runtime_events", id, event)
+		added = err == nil
 		return err
 	}); err != nil {
 		l.run.fail("云端没能保存操作记录，请检查连接后重新启动。")
+		return
+	}
+	// 客户端总耗时已含服务端重试，避免同一笔请求按两层重复展示。快请求仍可在服务端查看。
+	if added && attempt.Layer == "client" && attempt.Phase == "end" && attempt.Result == "success" && attempt.ElapsedMS >= 10000 {
+		l.run.rememberProgress(record.PositionID, "ai_response", "success", "", at.UTC(), attempt.ElapsedMS)
 	}
 }

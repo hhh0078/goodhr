@@ -221,6 +221,14 @@ func (r *activeRun) rememberProgress(position, title, status, description string
 	switch title + ":" + status {
 	case "online_profile:unavailable":
 		step = "online_unavailable"
+	case "ai:loading":
+		// 同一轮接待可能多次调用工具，只在第一轮分析时提示。
+		if description != "AI 正在分析第1轮" {
+			return
+		}
+		step = "ai_started"
+	case "ai_response:success":
+		// 仅由已落库的慢请求回调发送，不含原始响应。
 	case "resume_ai:loading":
 		step = "resume_ai_started"
 	case "tool:error":
@@ -242,7 +250,7 @@ func (r *activeRun) rememberProgress(position, title, status, description string
 		default:
 			return
 		}
-	case "sync:loading", "online_profile:success", "resume_saved:result", "resume_published:result", "reply:result", "resume_review:result", "sent:result":
+	case "sync:loading", "online_profile:success", "online_only:result", "resume_saved:result", "resume_published:result", "reply:result", "resume_review:result", "sent:result":
 	default:
 		return
 	}
