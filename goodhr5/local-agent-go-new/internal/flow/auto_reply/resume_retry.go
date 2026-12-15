@@ -17,6 +17,7 @@ import (
 func (f *Flow) reconcileOnlineCards(ctx context.Context, prepared shared.PreparedTask, conversation *cloud.AutoReplyConversation, snapshot *model.AutoReplyConversationSnapshot, state cloud.AutoReplyCandidateState, messages []cloud.AutoReplyMessage) error {
 	retry := conversation.ResumeRetry
 	matched := false
+	var storedID string
 	for i, m := range messages {
 		if m.Direction != "candidate" || (m.MessageType != "resume" && m.MessageType != "card") || !platform.OnlineOnlyResumeCard(prepared.Platform.ID, m.CardContent) {
 			continue
@@ -31,6 +32,7 @@ func (f *Flow) reconcileOnlineCards(ctx context.Context, prepared shared.Prepare
 		}
 		if retry != nil && source == retry.SourceMessageID {
 			matched = true
+			storedID = m.ID
 		}
 	}
 	if !matched || state.Candidate == nil || state.Candidate.OnlineProfile == nil || state.Candidate.OnlineProfile.CandidateID == "" ||
@@ -38,7 +40,8 @@ func (f *Flow) reconcileOnlineCards(ctx context.Context, prepared shared.Prepare
 		return nil
 	}
 	for _, attachment := range state.Attachments {
-		if attachment.SourceMessageID == retry.SourceMessageID {
+		// 待办使用平台消息键，上传成功的附件使用服务器消息编号。两种来源都必须保留。
+		if attachment.SourceMessageID == retry.SourceMessageID || storedID != "" && attachment.SourceMessageID == storedID {
 			return nil
 		}
 	}

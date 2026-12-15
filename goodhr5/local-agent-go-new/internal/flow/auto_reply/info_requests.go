@@ -98,7 +98,8 @@ func inspectInfoContacts(input ReplyContext) map[string]infoContactState {
 				if kind == "wechat" {
 					label = "微信"
 				}
-				if (previous[kind] || strings.Contains(text, label)) && containsAnyText(text, "不方便", "不想", "不愿", "不发", "不提供", "不给", "不加", "不交换", "暂不", "先不", "拒绝") {
+				mentioned := previous[kind] || strings.Contains(text, label) || kind == "resume" && strings.Contains(text, "附件")
+				if mentioned && containsAnyText(text, "不方便", "不想", "不愿", "不发", "不提供", "不给", "不加", "不交换", "暂不", "先不", "拒绝") {
 					value := result[kind]
 					value.Declined = true
 					result[kind] = value
@@ -108,6 +109,54 @@ func inspectInfoContacts(input ReplyContext) map[string]infoContactState {
 		}
 	}
 	return result
+}
+
+// prioritizeResumeRequest 在已核对的正常答复之后优先索要一次附件。在线档案不能替代附件，明确拒绝、人工接管或已索要时不得再问。
+func prioritizeResumeRequest(input ReplyContext, decision *ReplyDecision, mismatch bool) bool {
+	if decision.ManualReason != "" || input.ConditionsOnly || input.NativeInfoRequests || len(decision.Messages) == 0 && !mismatch {
+		return false
+	}
+	body := fixedReplyPhrase(input.Position.Config, "request_resume")
+	contact := inspectInfoContacts(input)["resume"]
+	hasFile := contact.Received || len(input.CandidateState.Attachments) > 0 ||
+		input.CandidateState.Candidate != nil && input.CandidateState.Candidate.ResumeStructured
+	receiving := input.Conversation.ResumeRetry != nil || input.PageSnapshot.ResumeOfferMessageID != ""
+	blocked := body == "" || contact.Asked || contact.Declined || receiving || hasFile ||
+		candidateEndedAllContact(input.Messages) || candidateEndedContact(input.PendingMessages)
+	// 由当前岗位话术统一处理，不能再从旧的模型提议路径重复点击按钮。
+	decision.InfoRequests.RequestResume = false
+	if mismatch && (receiving || contact.Asked && !hasFile && !contact.Declined) {
+		// 已经在等附件或正在处理，不能因为候选人又发了一条消息就改发拒绝。
+		decision.Messages = nil
+		decision.TextSuppressed = true
+		return false
+	}
+	keep := decision.Messages[:0]
+	for _, msg := range decision.Messages {
+		if msg.PhraseID == "request_resume" || msg.RequestsResume || asksForResume(msg.Content, body) {
+			if blocked {
+				decision.TextSuppressed = true
+			}
+			continue
+		}
+		if msg.PhraseID == "end_conversation" || msg.PhraseID == "clarify_question" {
+			blocked = true
+		}
+		keep = append(keep, msg)
+	}
+	decision.Messages = keep
+	if blocked || !mismatch && decision.TextSuppressed && len(keep) == 0 {
+		return false
+	}
+	// 只阅读到在线资料时不先发不合适。条件追问等拿到附件再核对，仍保持每轮最多两条。
+	if mismatch || len(keep) > 0 && (keep[0].Type != "answer" || oneOf(keep[0].PhraseID, "request_phone", "request_wechat")) {
+		keep = nil
+	} else if len(keep) > 1 {
+		keep = keep[:1]
+	}
+	decision.Messages = append(keep, ReplyMessage{Type: "answer", Content: body, PhraseID: "request_resume", RequestsResume: true})
+	decision.TextSuppressed = false
+	return true
 }
 
 // validateNativeInfoProposal 校验原生动作提议，旧平台保持文本行为，原生平台禁止把索要夹进答案绕过按钮条件。

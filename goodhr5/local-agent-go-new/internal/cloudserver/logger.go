@@ -233,7 +233,7 @@ func (r *activeRun) rememberProgress(position, title, status, description string
 		step = "resume_ai_started"
 	case "tool:error":
 		step = "tool_failed"
-	case "goal_followup:result", "silent:result", "manual:result", "message_changed:result":
+	case "goal_followup:result", "silent:result", "manual:result", "waiting_hr_silent:result", "message_changed:result":
 		// 追问只在确认回执后报告，静默、转人工和新消息打断均不作为发送成功。
 	case "resume_ai:result", "resume_deferred:result", "resume_review_deferred:result", "resume_exhausted:result", "resume_review_exhausted:result":
 		// 仅镜像流程报告的最终状态，带诊断的独立 warning 由故障通道处理。
@@ -250,7 +250,7 @@ func (r *activeRun) rememberProgress(position, title, status, description string
 		default:
 			return
 		}
-	case "sync:loading", "online_profile:success", "online_only:result", "resume_saved:result", "resume_published:result", "reply:result", "resume_review:result", "sent:result":
+	case "sync:loading", "online_profile:success", "online_only:result", "resume_requested:success", "resume_saved:result", "resume_published:result", "reply:result", "resume_review:result", "sent:result":
 	default:
 		return
 	}

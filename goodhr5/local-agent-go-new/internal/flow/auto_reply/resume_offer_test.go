@@ -47,7 +47,7 @@ func TestOnlineCardRecovery(t *testing.T) {
 	check := func(site, source string, wantCleared bool) {
 		t.Helper()
 		p.Platform.ID = site
-		messages := []cloud.AutoReplyMessage{{Direction: "candidate", Fingerprint: source, MessageType: "resume", CardContent: json.RawMessage(`{"summary":"在线简历"}`)}}
+		messages := []cloud.AutoReplyMessage{{ID: "stored-source", Direction: "candidate", Fingerprint: source, MessageType: "resume", CardContent: json.RawMessage(`{"summary":"在线简历"}`)}}
 		snapshot.ResumeCardAvailable, snapshot.ResumeSourceMessageID = true, source
 		if err := f.reconcileOnlineCards(ctx, p, &conv, &snapshot, state, messages); err != nil {
 			t.Fatal(err)
@@ -63,6 +63,8 @@ func TestOnlineCardRecovery(t *testing.T) {
 	check("boss", "online", false)
 	check("hliepin", "other", false)
 	state.Attachments = []cloud.StoredResumeAttachment{{SourceMessageID: "online"}}
+	check("hliepin", "online", false)
+	state.Attachments = []cloud.StoredResumeAttachment{{SourceMessageID: "stored-source"}}
 	check("hliepin", "online", false)
 	state.Attachments = nil
 	state.Candidate.OnlineProfile.CandidateID = ""

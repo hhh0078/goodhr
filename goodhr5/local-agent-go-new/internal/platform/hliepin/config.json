@@ -38,6 +38,8 @@
   "_comment_max_items": "单次最多读取的候选人或会话数量。",
   "behavior": {
     "_comment": "猎聘猎头端页面行为开关。",
+    "auto_reply_prioritize_resume": true,
+    "_comment_auto_reply_prioritize_resume": "在线资料不能代替附件，按岗位索要简历话术发送一次并核对回执，避免再点索要卡。",
     "auto_reply_contact_wheel_distance": 1800,
     "_comment_auto_reply_contact_wheel_distance": "跨分组恢复较远的已读会话时，按实时位置缩短最后一段滚动。",
     "auto_reply_online_profile_url": "https://h.liepin.com/im/showmsgnewpage",

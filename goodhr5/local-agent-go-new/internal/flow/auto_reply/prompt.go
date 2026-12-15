@@ -211,6 +211,12 @@ func initialToolMessages(input ReplyContext) ([]ai.ToolMessage, error) {
 	result := []ai.ToolMessage{
 		{Role: "system", Content: firstNonEmpty(input.Position.Config.Prompts.Dialogue, autoReplySystemPrompt) + "\n\n" + autoReplyToolContract},
 	}
+	if !input.ConditionsOnly && input.PrioritizeResume {
+		result[0].Content += "\n附件由程序按岗位话术和聊天记录统一索要。在线资料可能不完整，不能当作收到附件。你先回答有依据的问题，不要自己拼接索要话术，不要因为在线资料不全就拒绝候选人。需要 HR 补充时直接转人工。"
+	}
+	if !input.ConditionsOnly && silentHandoff(input.Position.Config) {
+		result[0].Content += "\n本岗位人工跟进话术为空，以下规则优先于上述回执和混合问题规则。只要本批招聘问题有一项需要 HR 补充或核实，就只调用 notify_hr，reason_key 使用 missing_recruitment_info，逐字摘录缺少依据的问题。不要填 known_answer 或 followup，不调用 send_messages，不发送已知部分、签收、等待提示、追问或资料请求。"
+	}
 	if cloud.IsAutoReplyResumeOfferMessage(basedOnMessage) {
 		result = append(result, ai.ToolMessage{Role: "system", Content: "本轮 based_on_message_key 指向页面尾部的原生附件申请控制事件，它只用于严格核验新消息。native_control_event 不是候选人问题，接收动作已经暂停或完成，不要再次同意、索要或声称已收到简历，也不要据此生成到岗目标。请只回答 pending_messages 中尚未处理的普通原话。"})
 	}

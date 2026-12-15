@@ -410,7 +410,8 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 	for refreshes := 0; ; refreshes++ {
 
 		replyInput := ReplyContext{
-			TaskID: prepared.Request.TaskID, Credentials: credentials(prepared), Position: position, NativeInfoRequests: prepared.Platform.Behavior.AutoReplyNativeInfoRequests,
+			PrioritizeResume: prepared.Platform.Behavior.AutoReplyPrioritizeResume,
+			TaskID:           prepared.Request.TaskID, Credentials: credentials(prepared), Position: position, NativeInfoRequests: prepared.Platform.Behavior.AutoReplyNativeInfoRequests,
 			AIConfig: prepared.Position.AI, EnableThinking: prepared.Position.EnableThinking,
 			Conversation: cloudConversation, CandidateState: state, Messages: messages, PendingMessages: pending,
 			ConfirmationItems: confirmations, PageSnapshot: pageSnapshot, Resume: resume,
@@ -553,7 +554,7 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 			state.Candidate.Phone = phone
 		}
 		applyReplyDecisionScenes(replyInput, &decision)
-		if decision.ManualReason == "" && len(decision.Messages) == 0 && (fixedID != "" || decision.TextSuppressed) {
+		if decision.ManualReason == "" && len(decision.Messages) == 0 && (fixedID != "" || decision.TextSuppressed) && !(hardMismatch && replyInput.PrioritizeResume) {
 			return f.completeSilentReply(ctx, prepared, replyInput, decision.InfoRequests, !hardMismatch)
 		}
 		outcome := "sent"
@@ -579,6 +580,11 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 				return err
 			}
 			if reasonKey == "missing_recruitment_info" {
+				if silentHandoff(position.Config) {
+					// 已登记待办。人工处理结果会阻止后续简历补审追问，HR 补好资料后仍走独立补答流程。
+					stats.Skipped++
+					return f.completeReplyBatch(ctx, prepared, replyInput, "manual")
+				}
 				decision.Messages = handoffReplyMessages(decision.KnownAnswer, fixedReplyPhrase(position.Config, "manual_followup"))
 				if len(decision.Messages) > 0 {
 					// 等 HR 补资料不等于 HR 已接管，后续简历证据仍可推进候选人的独立目标。
@@ -594,6 +600,7 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 			}
 		}
 		applyReplyDecisionScenes(replyInput, &decision)
+		priorityRequest := replyInput.PrioritizeResume && outcome == "sent" && prioritizeResumeRequest(replyInput, &decision, hardMismatch)
 		if len(decision.Messages) == 0 && decision.TextSuppressed {
 			return f.completeSilentReply(ctx, prepared, replyInput, decision.InfoRequests, !hardMismatch)
 		}
@@ -643,6 +650,7 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 				}
 			}
 			sendCtx := cloud.WithAutoReplyTextPolicy(ctx, position, reply.PhraseID)
+			sendStarted := time.Now()
 			sent, sendErr := f.sendVerifiedMessageWithGoal(sendCtx, prepared, runtime, cloudConversation, pageSnapshot, latestCandidateKey, content, index == 0, goalBinding, index+1)
 			if errors.Is(sendErr, model.ErrAutoReplySupersededBeforeSend) {
 				f.reportChangedMessage(prepared.Request.TaskID, pageSnapshot.CandidateName)
@@ -663,6 +671,13 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 				continue
 			}
 			sentCount++
+			if priorityRequest && reply.PhraseID == "request_resume" {
+				// 只有回读到本人消息后才记录等待附件，新来信打断时保留下一轮机会。
+				if err = f.saveResumeConversationStatus(ctx, prepared, &cloudConversation, "waiting_resume"); err != nil {
+					return err
+				}
+				f.log(prepared.Request.TaskID, "resume_requested", "success", sendStarted, nil)
+			}
 		}
 		nativeInfoHandled := false
 		if !hardMismatch && prepared.Platform.Behavior.AutoReplyNativeInfoRequests && outcome == "sent" && sentCount > 0 && len(decision.Messages) == 1 && decision.Messages[0].Type == "answer" && !candidateEndedAllContact(pending) {
@@ -675,7 +690,7 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 			stats.Skipped++
 			return nil
 		}
-		if !hardMismatch && sentCount == 1 && len(decision.Messages) == 1 && (outcome == "sent" || outcome == "awaiting_hr") && fixedID == "" && !candidateEndedContact(pending) {
+		if !priorityRequest && !hardMismatch && sentCount == 1 && len(decision.Messages) == 1 && (outcome == "sent" || outcome == "awaiting_hr") && fixedID == "" && !candidateEndedContact(pending) {
 			goalPlanned := false
 			reviewPlan := decision
 			if outcome == "awaiting_hr" {

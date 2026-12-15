@@ -17,6 +17,13 @@ import (
 	"goodhr5/local-agent-go-new/internal/storage"
 )
 
+// TestHandoffReceiptScope 验证否定句不会拦下已知答案，混合未知问题时仍应转人工。
+func TestHandoffReceiptScope(t *testing.T) {
+	if isHandoffReceipt("预约后不需要再确认。") || !isHandoffReceipt("时间不需要确认，地点需要核实。") || !isHandoffReceipt("稍后给您回复。") {
+		t.Fatal("人工回执识别不符合预期")
+	}
+}
+
 // TestRuntimePromptsReachFourModelRequests 从两版服务器快照运行四种真实模型调用，确认改配置后下轮立即生效。
 func TestRuntimePromptsReachFourModelRequests(t *testing.T) {
 	ctx := context.Background()
@@ -166,7 +173,7 @@ func TestPhraseDisablingPhoneAndHandoff(t *testing.T) {
 	if _, err = verifiedHandoffQuestions(input, notifyHRToolArgs{ReasonKey: "missing_recruitment_info", Question: "福利好不好"}); err == nil {
 		t.Fatal("接受了非原话的问题")
 	}
-	if len(handoffReplyMessages("回答一", "")) != 1 || len(handoffReplyMessages("", "")) != 0 {
-		t.Fatal("禁用签收不能影响已证实问题的回复")
+	if len(handoffReplyMessages("回答一", "")) != 0 || len(handoffReplyMessages("", "")) != 0 {
+		t.Fatal("禁用人工跟进时不应发送混合问题的部分答案")
 	}
 }
