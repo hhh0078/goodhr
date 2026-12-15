@@ -19,6 +19,7 @@ type replyBrowser struct {
 	cfg                            model.Config
 	page, id, cid, position, draft string
 	unread, interrupt, closed      bool
+	drawerClosed                   bool
 	incoming, sent                 []contract.FindAllItem
 	presses                        int
 }
@@ -63,7 +64,12 @@ func (b *replyBrowser) FindAll(_ context.Context, q contract.ElementFindAllReque
 		}
 		return nil, nil
 	case b.cfg.Selectors["message.drawer"].Description:
+		if b.drawerClosed {
+			return nil, nil
+		}
 		return []contract.FindAllItem{{}}, nil
+	case b.cfg.Selectors["message.entry_unread_count"].Description:
+		return nil, nil
 	case b.cfg.Selectors["message.unread_tab_selected"].Description:
 		if b.unread {
 			return []contract.FindAllItem{{}}, nil
@@ -85,8 +91,12 @@ func (b *replyBrowser) FindAll(_ context.Context, q contract.ElementFindAllReque
 	return nil, fmt.Errorf("未预期的列表 %s", q.Selector.Description)
 }
 
-// Click 只允许切换未读标签和关闭已确认的注销提示。
+// Click 只允许打开联系人、切换未读标签和关闭已确认的注销提示。
 func (b *replyBrowser) Click(_ context.Context, q contract.ElementClickRequest) (contract.ClickResult, error) {
+	if b.drawerClosed && q.Selector.Description == b.cfg.Selectors["message.entry"].Description {
+		b.drawerClosed = false
+		return contract.ClickResult{Clicked: true}, nil
+	}
 	if b.closed && q.Selector.Description == b.cfg.Selectors["message.closed_account_ack"].Description {
 		b.closed = false
 		return contract.ClickResult{Clicked: true}, nil
@@ -338,6 +348,16 @@ func (b *hunterBatchBrowser) FindAll(ctx context.Context, q contract.ElementFind
 		items[i].Fields = map[string]string{"name": "同名", "unread_count": "1", "last_message": summary, "thread_meta": url.QueryEscape(fmt.Sprintf(`{"to_imid":"%032x"}`, i+1))}
 	}
 	return items, nil
+}
+
+// TestHunterUnreadWithoutBadge 验证已收起的入口没有红点时，仍可处理启动前的历史未读。
+func TestHunterUnreadWithoutBadge(t *testing.T) {
+	b, _ := newReplyBrowser(t, 0)
+	b.drawerClosed = true
+	rows, err := NewRuntime().ScanUnreadConversations(context.Background(), b, b.cfg)
+	if err != nil || b.drawerClosed || !b.unread || len(rows) != 1 || rows[0].PlatformThreadID != b.id {
+		t.Fatalf("没有取到历史未读 rows=%d err=%v", len(rows), err)
+	}
 }
 
 // TestHunterUnreadWindow 验证连续短扫后定期深入列表，开头全是通知时本轮立即扩大读取。
