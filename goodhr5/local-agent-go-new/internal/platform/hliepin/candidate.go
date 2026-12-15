@@ -84,7 +84,11 @@ func (r *Runtime) ScrollToCandidate(ctx context.Context, browser model.Browser, 
 			return err
 		}
 	}
-	return common.ScrollToCandidate(ctx, browser, cfg, candidate)
+	err := common.ScrollToCandidate(ctx, browser, cfg, candidate)
+	if ctx.Err() != nil || !candidateWheelStalled(err) || strings.TrimSpace(cfg.Behavior.CandidateIdentityField) == "" {
+		return err
+	}
+	return recoverCandidateScroll(ctx, browser, cfg, candidate, err)
 }
 
 // AdvanceCandidateList 按网页实际页码寻找下一页，只有页面明确禁用下一页时才结束列表。
