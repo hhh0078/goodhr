@@ -50,6 +50,16 @@ func serveViewportTable(w http.ResponseWriter, req *http.Request) {
 		page = 2
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if req.URL.Path == "/edge" {
+		// 页面已经在顶部，首行完整但距窗口上沿只有 20px，详情入口仍在安全区内。
+		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><style>
+body{margin:20px 60px}.ant-table-body,table{width:100%}table{border-collapse:collapse}
+td{height:210px;vertical-align:middle}.new-resume-personal{display:block;width:160px;height:40px}
+</style><div class="ant-table-body"><table><tbody><tr data-tlg-elem-id="h_pc_search_res_listcard"><td>
+<input type="hidden" name="res_id_encode" value="edge-01"><a class="new-resume-personal" href="/selected?id=edge-01">本地测试</a>
+</td></tr><tr data-tlg-elem-id="h_pc_search_res_listcard"><td>下一位</td></tr></tbody></table></div>`)
+		return
+	}
 	fmt.Fprint(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>猎聘本机合成验证</title>
 <style>body{margin:0;padding:24px 24px 0;font:16px sans-serif}header{height:160px}.ant-table-body{width:min(760px,calc(100vw - 48px))}table{width:100%;border-collapse:collapse}td{height:450px;border:1px solid #ddd;padding:8px;box-sizing:border-box}.new-resume-personal{display:block;width:max-content;padding:8px}.ant-pagination{display:flex;gap:16px;list-style:none;height:24px;padding:0;margin:0}.ant-pagination li,.ant-pagination form{height:24px;margin:0}.ant-pagination button,.ant-pagination a{display:inline-block;box-sizing:border-box;height:24px;font:16px/20px sans-serif;padding:0 8px}</style>
 <header>本机合成候选人名单<textarea id="native-keyboard-target" aria-label="原生快捷键测试区">让快捷键只处理输入框光标</textarea></header><div class="ant-table-body"><table><tbody>`)
@@ -327,4 +337,17 @@ func TestCandidateViewportIsolatedBrowser(t *testing.T) {
 		t.Fatal("备用首位候选人无法通过真实滚轮定位", err)
 	}
 	t.Log("当前屏幕没有可见候选人时，备用起点为当前页第一位，随后真实滚轮可正常定位")
+
+	if _, err := browser.OpenPage(ctx, contract.PageOpenRequest{URL: server.URL + "/edge", WaitUntil: "load"}); err != nil {
+		t.Fatal(err)
+	}
+	edge := model.Candidate{Index: 0, IdentityByIndex: true, Fields: map[string]string{"platform_candidate_id": "edge-01"}}
+	var stall *contract.WorkerError
+	if err := common.ScrollToCandidate(ctx, browser, cfg, edge); !errors.As(err, &stall) || stall.Body.Code != "SCROLL_NO_PROGRESS" {
+		t.Fatalf("贴边页面未复现旧版整行滚动停滞：%v", err)
+	}
+	if err := runtime.ScrollToCandidate(ctx, browser, cfg, edge); err != nil || len(selections) != 0 {
+		t.Fatalf("安全入口应能恢复，定位期间不允许点击：%v", err)
+	}
+	t.Log("贴边完整行复现原滚轮无进展，按原行编号复核详情入口后恢复，零点击")
 }
