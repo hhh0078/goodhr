@@ -1,0 +1,20 @@
+{
+  "name": "goodhr-recruitment-sites",
+  "private": true,
+  "description": "五个招聘平台独立官网的静态构建、预览和搜索验收工具",
+  "type": "module",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "preview": "node preview.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "test:ui": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "@agentmarkup/core": "0.8.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.60.0"
+  }
+}
