@@ -13,6 +13,38 @@ import (
 const run10CandidateRef = "f039954c7d4560f8d19975e862c1af39"
 const run10CandidateQuote = "我可以到成都上班，学历是大专。"
 
+// TestOriginalResumeQuote 只有换行或空格不同且可唯一定位时才还原，保留标点，不吞掉中间文字。
+func TestOriginalResumeQuote(t *testing.T) {
+	for _, tc := range []struct{ raw, quote, want string }{
+		{"技能：C++\n  编程 3年", "C++ 编程", "C++\n  编程"},
+		{"C++\n编程 C++\t编程", "C++ 编程", "C++ 编程"},
+		{"甲\n甲\n甲", "甲 甲", "甲 甲"},
+		{"C++暂未学习编程", "C++ 编程", "C++ 编程"},
+		{"A1 B2", "A. B2", "A. B2"},
+		{"", "原文", "原文"},
+	} {
+		if got := originalResumeQuote(tc.raw, tc.quote); got != tc.want {
+			t.Fatalf("证据还原错误 %q，预期 %q", got, tc.want)
+		}
+	}
+}
+
+// TestStoredResumeQuote 验证换行原文有据可查，不把拼接内容或聊天引用改绑到简历。
+func TestStoredResumeQuote(t *testing.T) {
+	s := confirmationSourceState()
+	const quote = "开发工程师\n项目：\"订单系统\""
+	s.input.CandidateState.Candidate = &cloud.AutoReplyStoredCandidate{ResumeStructured: true, RawText: quote}
+	if ref, err := s.normalizeConfirmationSource("resume", quote, false); err != nil || ref != "resume" {
+		t.Fatalf("未识别原始简历换行和引号 %v", err)
+	}
+	if _, err := s.normalizeConfirmationSource(run10CandidateRef, quote, false); err == nil {
+		t.Fatal("不能用消息编号引用附件内容")
+	}
+	if _, err := s.normalizeConfirmationSource("resume", strings.ReplaceAll(quote, "\n", ""), false); err == nil {
+		t.Fatal("不可跨段拼接原文")
+	}
+}
+
 // confirmationSourceState 使用run10真实非敏感原话和run11旧消息编号构造同一会话的模型可见上下文。
 func confirmationSourceState() *toolExecutionState {
 	s := proposalState()

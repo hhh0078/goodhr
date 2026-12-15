@@ -56,7 +56,7 @@ func (f *Flow) prepareOnlineProfile(ctx context.Context, prepared shared.Prepare
 		return state, nil
 	}
 	if err != nil {
-		return state, fmt.Errorf("读取在线基础资料失败，尚未索要附件：%w", err)
+		return state, onlineProfileStageError(fmt.Errorf("读取在线基础资料失败，尚未索要附件：%w", err), "读取在线资料", "未能核对当前会话的在线资料，请检查招聘页是否已切换")
 	}
 	expectedMode := model.DetailRecognitionMode(prepared.Platform.ID)
 	if profile.Mode != expectedMode {

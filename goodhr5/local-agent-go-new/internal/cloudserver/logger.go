@@ -183,6 +183,9 @@ func (l *runLogger) logEventWithError(title, status, description string, began t
 	}
 	if notice != nil {
 		l.run.rememberFailure(*notice)
+	} else if cause == nil && len(details) == 0 && position != "" {
+		duration, _ := event["duration_ms"].(int64)
+		l.run.rememberProgress(position, title, status, description, now, duration)
 	}
 }
 
@@ -212,14 +215,65 @@ func (r *activeRun) rememberFailure(n cloud.AutoReplyFailureNotice) {
 	r.failureNotices = append(r.failureNotices, n)
 }
 
+// rememberProgress 只在云端事件持久化成功后按真实岗位生成有限的设备摘要，绝不下发原始描述。
+func (r *activeRun) rememberProgress(position, title, status, description string, at time.Time, duration int64) {
+	step := title
+	switch title + ":" + status {
+	case "online_profile:unavailable":
+		step = "online_unavailable"
+	case "resume_ai:loading":
+		step = "resume_ai_started"
+	case "tool:error":
+		step = "tool_failed"
+	case "goal_followup:result", "silent:result", "manual:result", "message_changed:result":
+		// 追问只在确认回执后报告，静默、转人工和新消息打断均不作为发送成功。
+	case "resume_ai:result", "resume_deferred:result", "resume_review_deferred:result", "resume_exhausted:result", "resume_review_exhausted:result":
+		// 仅镜像流程报告的最终状态，带诊断的独立 warning 由故障通道处理。
+	case "tool:loading":
+		switch {
+		case strings.HasPrefix(description, "AI 正在修正参数"):
+			step = "tool_retry"
+		case strings.HasPrefix(description, "AI 工具完成："):
+			name, _, ok := strings.Cut(strings.TrimPrefix(description, "AI 工具完成："), "，结果 ")
+			if !ok {
+				return
+			}
+			step = "tool:" + name
+		default:
+			return
+		}
+	case "sync:loading", "online_profile:success", "resume_saved:result", "resume_published:result", "reply:result", "resume_review:result", "sent:result":
+	default:
+		return
+	}
+	if position == "" || cloud.ProgressLabel(step) == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.progressSequence++
+	if len(r.progressNotices) >= 128 {
+		r.progressNotices = r.progressNotices[1:]
+	}
+	r.progressNotices = append(r.progressNotices, cloud.AutoReplyProgressNotice{Sequence: r.progressSequence, PositionID: position, Step: step, At: at, DurationMS: duration})
+}
+
 // nextPayload 根据本设备已落盘游标返回最近千条安全故障，兼容旧请求，并在已停止的任务上完成最后补领。
-func (r *activeRun) nextPayload(command any, running bool, after *int64) map[string]any {
+func (r *activeRun) nextPayload(command any, running bool, after *int64, progress ...*int64) map[string]any {
 	result := map[string]any{"ok": true, "running": running, "command": command}
 	if after == nil {
 		return result
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if len(progress) > 0 && progress[0] != nil {
+		for i, n := range r.progressNotices {
+			if n.Sequence > *progress[0] {
+				result["progress"] = append([]cloud.AutoReplyProgressNotice(nil), r.progressNotices[i:]...)
+				break
+			}
+		}
+	}
 	for i, n := range r.failureNotices {
 		if n.Sequence > *after {
 			result["failures"] = append([]cloud.AutoReplyFailureNotice(nil), r.failureNotices[i:]...)

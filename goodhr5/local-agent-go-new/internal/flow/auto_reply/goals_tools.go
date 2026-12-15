@@ -68,6 +68,9 @@ func (s *toolExecutionState) proposeGoalUpdates(call ai.ToolCall) (json.RawMessa
 	saved := make([]cloud.CandidateConfirmationItem, 0, len(args.Items))
 	seenIDs, seenContent := map[string]bool{}, map[string]bool{}
 	for index, item := range args.Items {
+		if candidate := s.input.CandidateState.Candidate; candidate != nil && candidate.ResumeStructured && strings.EqualFold(strings.TrimSpace(item.SourceRef), "resume") {
+			item.EvidenceText = originalResumeQuote(candidate.RawText, item.EvidenceText)
+		}
 		if err := validateConfirmationToolItem(item); err != nil {
 			return nil, argumentError(fmt.Sprintf("第%d条确认项%s", index+1, err.Error()))
 		}

@@ -174,7 +174,7 @@ func TestEnsureConfiguredConversationDrawerSelectsAllTab(t *testing.T) {
 		"message.all_tab":          autoReplyTestSelector("全部标签"),
 		"message.all_tab_selected": autoReplyTestSelector("全部标签已选中"),
 	}}
-	if err := ensureConfiguredConversationDrawer(context.Background(), browser, cfg); err != nil {
+	if err := EnsureConfiguredConversationDrawer(context.Background(), browser, cfg); err != nil {
 		t.Fatalf("恢复全部联系人失败：%v", err)
 	}
 	if len(browser.clicks) != 1 || browser.clicks[0] != "全部标签" {

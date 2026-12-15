@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
 	"time"
 
 	"goodhr5/local-agent-go-new/internal/browser/contract"
 	"goodhr5/local-agent-go-new/internal/platform/common"
+	"goodhr5/local-agent-go-new/internal/platform/liepinim"
 	"goodhr5/local-agent-go-new/internal/platform/model"
 )
 
@@ -38,13 +40,16 @@ func (r *Runtime) InitializeAutoReplyPage(ctx context.Context, browser model.Bro
 
 // ScanUnreadConversations 返回猎聘猎头端真实带未读数字的会话。
 func (r *Runtime) ScanUnreadConversations(ctx context.Context, browser model.Browser, cfg model.Config) ([]model.Conversation, error) {
-	return scanHLiepinUnread(ctx, browser, cfg)
+	return r.scanHLiepinUnread(ctx, browser, cfg)
 }
 
 // OpenAutoReplyConversation 打开猎聘猎头端会话并读取身份、岗位和差量历史。
 func (r *Runtime) OpenAutoReplyConversation(ctx context.Context, browser model.Browser, cfg model.Config, conversation model.Conversation, knownMessageKeys []string, maxHistory int) (model.AutoReplyConversationSnapshot, error) {
 	scoped, err := threadConfig(cfg, conversation.PlatformThreadID)
 	if err != nil {
+		return model.AutoReplyConversationSnapshot{}, err
+	}
+	if err = prepareHunterThread(ctx, browser, scoped, conversation.Unread); err != nil {
 		return model.AutoReplyConversationSnapshot{}, err
 	}
 	snapshot, err := common.OpenConfiguredAutoReplyConversation(ctx, browser, scoped, hliepinAutoReplyAdapter, conversation, knownMessageKeys, maxHistory)
@@ -80,19 +85,55 @@ func (r *Runtime) RequestAutoReplyResume(ctx context.Context, browser model.Brow
 	return common.RequestCandidateInfo(ctx, browser, cfg, model.CandidateInfoRequest{RequestResume: true})
 }
 
+// checkHunterAttachmentSource 对照最新卡片与本轮任务的来源，防止重试旧任务时认领后来收到的新附件。
+func checkHunterAttachmentSource(ctx context.Context, browser model.Browser, cfg model.Config, source string) error {
+	// 直接复用入口的最后一张卡片定位，只读取该行，长会话不必再通读两次。
+	entry, err := common.RequiredSelector(cfg, "message.resume_attachment_entry")
+	if err != nil || len(entry.Parents) != 2 {
+		return fmt.Errorf("没有找到用于核对附件来源的消息定位")
+	}
+	row := cfg.Selectors["message.item"]
+	row.Parents, row.Target = entry.Parents[:1], entry.Parents[1]
+	cfg.Selectors = maps.Clone(cfg.Selectors)
+	cfg.Selectors["message.item"] = row
+	items, err := common.ReadConfiguredConversationMessageTail(ctx, browser, cfg, 2)
+	if err != nil {
+		return err
+	}
+	messages, err := parseHLiepinAutoReplyMessages(items, time.Now())
+	if err != nil {
+		return err
+	}
+	if ok, id := common.ConfiguredAutoReplyResumeCard(messages); len(messages) == 1 && ok && id != "" && id == source {
+		return nil
+	}
+	return fmt.Errorf("最新附件和待办来源没有核对上，先保留原任务")
+}
+
 // CollectAutoReplyResume 下载猎聘猎头端真实附件，不用整页正文冒充在线简历。
 func (r *Runtime) CollectAutoReplyResume(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) (model.AutoReplyResumeBundle, error) {
 	if err := r.ensureChat(ctx, browser, cfg, snapshot); err != nil {
 		return model.AutoReplyResumeBundle{}, err
 	}
-	bundle, err := common.CollectConfiguredAutoReplyResume(ctx, browser, cfg, hliepinAutoReplyAdapter, snapshot, false)
+	if !snapshot.ResumeCardAvailable || snapshot.ResumeSourceMessageID == "" {
+		return model.AutoReplyResumeBundle{}, fmt.Errorf("还没有可核对来源的附件简历")
+	}
+	if err := checkHunterAttachmentSource(ctx, browser, cfg, snapshot.ResumeSourceMessageID); err != nil {
+		return model.AutoReplyResumeBundle{}, err
+	}
+	text, files, err := liepinim.CollectAttachment(ctx, browser, cfg, func(check context.Context) error { return r.checkDelivery(check, browser, cfg, snapshot) })
 	if err != nil {
+		return model.AutoReplyResumeBundle{}, err
+	}
+	if err = checkHunterAttachmentSource(ctx, browser, cfg, snapshot.ResumeSourceMessageID); err != nil {
 		return model.AutoReplyResumeBundle{}, err
 	}
 	if err = r.checkDelivery(ctx, browser, cfg, snapshot); err != nil {
 		return model.AutoReplyResumeBundle{}, err
 	}
-	return bundle, nil
+	phone, email, wechat := common.ParseConfiguredResumeContacts(text)
+	birth, precision := common.ParseConfiguredResumeBirthYM(text, time.Now())
+	return model.AutoReplyResumeBundle{CandidateName: snapshot.CandidateName, Gender: snapshot.Gender, Phone: phone, Email: email, Wechat: wechat, BirthYM: birth, BirthYMPrecision: precision, OnlineResumeText: text, AttachmentPaths: files, ResumeSourceMessageID: snapshot.ResumeSourceMessageID}, nil
 }
 
 // SendAutoReplyMessage 核对猎聘猎头端候选人和岗位后发送消息。

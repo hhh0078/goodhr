@@ -170,6 +170,26 @@ func TestHunterSendGuard(t *testing.T) {
 	}
 }
 
+// TestHunterAttachmentSource 验证下载只认本次候选人发来的单张目标卡片，重试时不接收其他来源。
+func TestHunterAttachmentSource(t *testing.T) {
+	b, _ := newReplyBrowser(t, 1)
+	check := func(id string) error { return checkHunterAttachmentSource(context.Background(), b, b.cfg, id) }
+	if check("in") == nil {
+		t.Fatal("普通来信不能作附件依据")
+	}
+	b.incoming[0].Fields["resume_card"] = "附件简历"
+	if err := check("in"); err != nil {
+		t.Fatal(err)
+	}
+	if check("old") == nil {
+		t.Fatal("新卡片不可冒充旧附件")
+	}
+	b.incoming[0].Fields["body_class"] = "message-item-send"
+	if check("in") == nil {
+		t.Fatal("不应采集自己发送的简历")
+	}
+}
+
 // TestHunterHundredReplies 验证一百个同名会话各自回读成功，重复使用原来信不能再按发送键。
 func TestHunterHundredReplies(t *testing.T) {
 	ctx := context.Background()
@@ -199,5 +219,111 @@ func TestHunterClosedAccount(t *testing.T) {
 	}
 	if err := acknowledgeClosedAccount(context.Background(), b, b.cfg); err != nil {
 		t.Fatal("普通页面被误判为注销", err)
+	}
+}
+
+// pendingHunterBrowser 模拟未读消失、全部分组分批加载后才出现目标行的情况。
+type pendingHunterBrowser struct {
+	*replyBrowser
+	all    bool
+	wheels int
+}
+
+// FindAll 仅在两次真实滚动之后允许按原编号找到行，拒绝以名称代替。
+func (b *pendingHunterBrowser) FindAll(ctx context.Context, q contract.ElementFindAllRequest) ([]contract.FindAllItem, error) {
+	switch q.Selector.Description {
+	case b.cfg.Selectors["message.all_tab_selected"].Description:
+		if b.all {
+			return []contract.FindAllItem{{}}, nil
+		}
+		return nil, nil
+	case b.cfg.Selectors["message.thread_row"].Description:
+		if !strings.Contains(q.Selector.Target.Selectors[0].Value, b.id) {
+			return nil, errors.New("未使用会话编号")
+		}
+		if b.all && b.wheels == 2 {
+			return []contract.FindAllItem{{}}, nil
+		}
+		return nil, nil
+	}
+	return b.replyBrowser.FindAll(ctx, q)
+}
+
+// Click 验证恢复过程中只切分组，不能点击任何候选人。
+func (b *pendingHunterBrowser) Click(ctx context.Context, q contract.ElementClickRequest) (contract.ClickResult, error) {
+	if q.Selector.Description == b.cfg.Selectors["message.all_tab"].Description {
+		b.all = true
+		b.unread = false
+		return contract.ClickResult{Clicked: true}, nil
+	}
+	b.all = false
+	return b.replyBrowser.Click(ctx, q)
+}
+
+// Scroll 只允许在全部联系人抽屉上向下滚动。
+func (b *pendingHunterBrowser) Scroll(_ context.Context, q contract.ScrollRequest) (contract.ScrollResult, error) {
+	if !b.all || q.WheelAnchor == nil || q.WheelAnchor.Description != b.cfg.Selectors["message.drawer_scroll"].Description || q.Distance <= 0 {
+		return contract.ScrollResult{}, errors.New("错误的滚动区域")
+	}
+	b.wheels++
+	return contract.ScrollResult{Scrolled: true}, nil
+}
+
+// TestHunterPendingThreadReload 验证补回已读待办后会返回未读列表，不会反复扫描同一人。
+func TestHunterPendingThreadReload(t *testing.T) {
+	base, s := newReplyBrowser(t, 5)
+	b := &pendingHunterBrowser{replyBrowser: base}
+	b.unread = true
+	cfg, err := threadConfig(b.cfg, s.PlatformThreadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = prepareHunterThread(context.Background(), b, cfg, false); err != nil || !b.all || b.wheels != 2 {
+		t.Fatal("未找回已读待办", err, b.wheels)
+	}
+	if err = selectHunterUnread(context.Background(), b, b.cfg); err != nil || !b.unread || b.all {
+		t.Fatal("未回到未读分组", err)
+	}
+}
+
+// hunterBatchBrowser 模拟含系统提示的长列表，记录每轮实际请求条数。
+type hunterBatchBrowser struct {
+	*replyBrowser
+	sparse bool
+	limits []int
+}
+
+// FindAll 返回指定数量的真实编号，稀疏模式下前十二行都是通知。
+func (b *hunterBatchBrowser) FindAll(ctx context.Context, q contract.ElementFindAllRequest) ([]contract.FindAllItem, error) {
+	if q.Selector.Description != b.cfg.Selectors["message.unread_item"].Description {
+		return b.replyBrowser.FindAll(ctx, q)
+	}
+	b.limits = append(b.limits, q.MaxItems)
+	items := make([]contract.FindAllItem, q.MaxItems)
+	for i := range items {
+		summary := "沟通消息"
+		if b.sparse && i < 12 {
+			summary = "对方向您发起沟通"
+		}
+		items[i].Fields = map[string]string{"name": "同名", "unread_count": "1", "last_message": summary, "thread_meta": url.QueryEscape(fmt.Sprintf(`{"to_imid":"%032x"}`, i+1))}
+	}
+	return items, nil
+}
+
+// TestHunterUnreadWindow 验证连续短扫后定期深入列表，开头全是通知时本轮立即扩大读取。
+func TestHunterUnreadWindow(t *testing.T) {
+	base, _ := newReplyBrowser(t, 0)
+	b := &hunterBatchBrowser{replyBrowser: base}
+	r := NewRuntime()
+	for _, num := range []int{12, 12, 12, 100} {
+		rows, err := r.ScanUnreadConversations(context.Background(), b, b.cfg)
+		if err != nil || len(rows) != num {
+			t.Fatal("连续扫描未保留完整列表", err, len(rows))
+		}
+	}
+	b.sparse = true
+	rows, err := r.ScanUnreadConversations(context.Background(), b, b.cfg)
+	if err != nil || len(rows) != 88 || len(b.limits) != 6 || b.limits[5] != 100 {
+		t.Fatal("未读被系统提示挡住", err, len(rows), b.limits)
 	}
 }

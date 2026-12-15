@@ -73,6 +73,7 @@ func (f *Flow) deliverGoalFollowup(ctx context.Context, prepared shared.Prepared
 		return finish()
 	}
 	page.ExpectedSendMessageKey = key
+	started := time.Now()
 	binding := &cloud.AutoReplyGoalSend{ConfirmationItemID: goal.ID, ExpectedVersion: intent.ExpectedGoalVersion, BasedOnMessageKey: intent.BasedOnMessageKey, ExpectedLatestKey: intent.ExpectedLatestKey, AllowNoPending: true}
 	sent, err := f.sendVerifiedMessageWithGoal(cloud.WithAutoReplyTextPolicy(ctx, position, intent.PhraseID), prepared, runtime, current, page, messageKey, intent.Content, false, binding, 1)
 	if errors.Is(err, model.ErrAutoReplySupersededBeforeSend) || errors.Is(err, cloud.ErrAutoReplyGoalChanged) {
@@ -91,7 +92,8 @@ func (f *Flow) deliverGoalFollowup(ctx context.Context, prepared shared.Prepared
 		return err
 	}
 	if sent {
-		shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{PositionID: position.Position.ID, Kind: "auto_reply", Phase: "result", Stage: "goal_followup", Terminal: true, CandidateName: page.CandidateName, Reason: "新资料已核对，已追问一个待确认事项", UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+		elapsed := time.Since(started).Milliseconds()
+		shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{PositionID: position.Position.ID, Kind: "auto_reply", Phase: "result", Stage: "goal_followup", DurationMS: &elapsed, Terminal: true, CandidateName: page.CandidateName, Reason: "新资料已核对，已追问一个待确认事项", UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 	}
 	return nil
 }

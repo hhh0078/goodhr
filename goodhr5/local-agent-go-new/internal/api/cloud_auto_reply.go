@@ -155,7 +155,7 @@ func (s *Server) pumpCloudReply(ctx context.Context, credentials cloud.AgentCred
 		s.cloudReplyMu.Unlock()
 	}()
 	cursorKey := "cloud_reply_log_cursor:" + owner + ":" + runID
-	var after int64
+	var after, afterProgress int64
 	if s.store != nil {
 		value, _ := s.store.GetSetting(ctx, cursorKey)
 		after, _ = strconv.ParseInt(value, 10, 64)
@@ -166,13 +166,14 @@ func (s *Server) pumpCloudReply(ctx context.Context, credentials cloud.AgentCred
 			return
 		}
 		var response struct {
-			Failures []cloud.AutoReplyFailureNotice `json:"failures"`
-			OK       bool                           `json:"ok"`
-			Command  *replybridge.Command           `json:"command"`
-			Running  *bool                          `json:"running"`
+			Progress []cloud.AutoReplyProgressNotice `json:"progress"`
+			Failures []cloud.AutoReplyFailureNotice  `json:"failures"`
+			OK       bool                            `json:"ok"`
+			Command  *replybridge.Command            `json:"command"`
+			Running  *bool                           `json:"running"`
 		}
 		pollCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-		err = s.cloud.AutoReplyRuntimeRequest(pollCtx, current, "next", map[string]any{"run_id": runID, "after_failure": after}, &response)
+		err = s.cloud.AutoReplyRuntimeRequest(pollCtx, current, "next", map[string]any{"run_id": runID, "after_failure": after, "after_progress": afterProgress}, &response)
 		cancel()
 		if err != nil {
 			if cloudDeviceTerminal(err) {
@@ -182,6 +183,20 @@ func (s *Server) pumpCloudReply(ctx context.Context, credentials cloud.AgentCred
 				return
 			}
 			continue
+		}
+		if len(response.Progress) > 0 && s.store != nil {
+			if _, err = s.cloudReplyRunCredentials(credentials, owner, ownerGeneration); err != nil || ctx.Err() != nil {
+				return
+			}
+			for _, n := range response.Progress {
+				if n.Sequence <= afterProgress {
+					continue
+				}
+				if err = s.saveCloudProgress(ctx, runID, n); err != nil {
+					break
+				}
+				afterProgress = n.Sequence
+			}
 		}
 		if len(response.Failures) > 0 {
 			if _, err = s.cloudReplyRunCredentials(credentials, owner, ownerGeneration); err != nil || ctx.Err() != nil {
@@ -357,6 +372,28 @@ func (s *Server) retryCloudReplyReports(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeSuccess(w, 200, result)
+}
+
+// saveCloudProgress 使用固定中文动作名称保存普通岗位日志，业务数据和模型输入输出留在服务器。
+func (s *Server) saveCloudProgress(ctx context.Context, runID string, n cloud.AutoReplyProgressNotice) error {
+	message := cloud.ProgressLabel(n.Step)
+	if message == "" || n.PositionID == "" || n.At.IsZero() || n.DurationMS < 0 {
+		return nil
+	}
+	if n.DurationMS > 0 && n.DurationMS < 1000 {
+		message += fmt.Sprintf("，耗时 %d 毫秒", n.DurationMS)
+	} else if n.DurationMS >= 1000 {
+		message += fmt.Sprintf("，耗时 %.2f 秒", float64(n.DurationMS)/1000)
+	}
+	status, level := "success", "info"
+	switch n.Step {
+	case "online_unavailable", "tool_retry", "manual", "message_changed", "resume_deferred", "resume_review_deferred", "resume_exhausted", "resume_review_exhausted":
+		status, level = "warning", "warn"
+	case "tool_failed":
+		status, level = "failed", "error"
+	}
+	_, err := s.store.SaveTaskLog(ctx, storage.TaskLog{PositionID: n.PositionID, TaskID: runID, Flow: "auto_reply", Step: n.Step, Status: status, Level: level, Category: "服务器自动回复", Message: message, DurationMS: n.DurationMS, CreatedAt: n.At.UTC().Format(time.RFC3339Nano)})
+	return err
 }
 
 // saveCloudFailure 只镜像当前已认证运行的安全分类，不读取候选人资料，也不会重放网页命令。

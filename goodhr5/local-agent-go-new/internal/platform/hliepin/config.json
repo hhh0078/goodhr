@@ -38,6 +38,10 @@
   "_comment_max_items": "单次最多读取的候选人或会话数量。",
   "behavior": {
     "_comment": "猎聘猎头端页面行为开关。",
+    "auto_reply_contact_wheel_distance": 1800,
+    "_comment_auto_reply_contact_wheel_distance": "跨分组恢复较远的已读会话时，按实时位置缩短最后一段滚动。",
+    "auto_reply_online_profile_url": "https://h.liepin.com/im/showmsgnewpage",
+    "_comment_auto_reply_online_profile_url": "从聊天框跳转的新沟通页，仅用于核对同一会话的在线简历，不拼接地址。",
     "auto_reply_send_enter_first": true,
     "_comment_auto_reply_send_enter_first": "先核验当前岗位、聊天与来信，再按输入框的回车快捷键发送，回执不明时不补发。",
     "candidate_start_from_viewport": true,
@@ -1353,6 +1357,110 @@
       "read_attribute": "data-tlg-scm",
       "description": "猎聘猎头端候选人平台编号来源"
     },
+    "message.online_profile_entry": {
+      "_comment": "当前聊天框的跳转沟通页按钮",
+      "parents": [],
+      "target": {
+        "_comment": "当前聊天框的跳转沟通页按钮",
+        "selectors": [
+          {
+            "_comment": "当前聊天框的跳转沟通页按钮",
+            "type": "css",
+            "value": ".im-ui-basic-chat-modal:visible .im-ui-basic-chat-header-jump-btn:text-is(\"跳转沟通页\")"
+          }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 1500,
+      "description": "猎聘猎头端当前聊天框的跳转沟通页按钮"
+    },
+    "message.online_profile_name": {
+      "_comment": "沟通页当前姓名",
+      "parents": [],
+      "target": {
+        "_comment": "沟通页当前姓名",
+        "selectors": [
+          {
+            "_comment": "沟通页当前姓名",
+            "type": "css",
+            "value": ".im-ui-pro-chat-header-name:visible"
+          }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 4000,
+      "description": "猎聘猎头端沟通页当前姓名"
+    },
+    "message.online_profile_thread": {
+      "_comment": "沟通页高亮联系人",
+      "parents": [],
+      "target": {
+        "_comment": "沟通页高亮联系人",
+        "selectors": [
+          {
+            "_comment": "沟通页高亮联系人",
+            "type": "css",
+            "value": ".im-ui-contact-item.active:visible"
+          }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 350,
+      "description": "猎聘猎头端沟通页高亮联系人",
+      "read_attribute": "data-tlg-ext"
+    },
+    "message.online_profile_candidate": {
+      "_comment": "沟通页当前操作区候选人编号",
+      "parents": [],
+      "target": {
+        "_comment": "沟通页当前操作区候选人编号",
+        "selectors": [
+          {
+            "_comment": "沟通页当前操作区候选人编号",
+            "type": "css",
+            "value": ".im-ui-action-button.action-resume:visible"
+          }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 1300,
+      "description": "猎聘猎头端沟通页当前操作区候选人编号",
+      "read_attribute": "data-tlg-scm"
+    },
+    "message.online_profile_header": {
+      "_comment": "沟通页公开基本信息",
+      "parents": [],
+      "target": {
+        "_comment": "沟通页公开基本信息",
+        "selectors": [
+          {
+            "_comment": "沟通页公开基本信息",
+            "type": "css",
+            "value": ".im-ui-pro-chat-header-user-info:visible"
+          }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 650,
+      "description": "猎聘猎头端沟通页公开基本信息"
+    },
+    "message.online_profile_body": {
+      "_comment": "沟通页右侧已加载的在线简历正文",
+      "parents": [],
+      "target": {
+        "_comment": "沟通页右侧已加载的在线简历正文",
+        "selectors": [
+          {
+            "_comment": "沟通页右侧已加载的在线简历正文",
+            "type": "css",
+            "value": ".im-ui-resume-container .im-ui-resume-wrap:visible:has(.resume-title)"
+          }
+        ]
+      },
+      "state": "visible",
+      "timeout_ms": 3200,
+      "description": "猎聘猎头端沟通页右侧已加载的在线简历正文"
+    },
     "message.resume_online_entry": {
       "_comment": "候选人简历卡片中的在线简历入口。",
       "parents": [
@@ -1557,7 +1665,7 @@
       "description": "猎聘猎头端附件简历正文"
     },
     "message.current_avatar": {
-      "_comment": "当前聊天框候选人消息里的头像；固定取第一条候选人消息头像，同一会话头像一致。",
+      "_comment": "仅在当前聊天框内取最近的候选人消息头像，避免长会话首条已滚出视口。",
       "parents": [
         {
           "_comment": "限定在当前猎聘聊天框内。",
@@ -1571,12 +1679,12 @@
         }
       ],
       "target": {
-        "_comment": "候选人消息头像，序号从 0 开始。",
+        "_comment": "取最后一条带候选人头像的消息，不改变滚动位置。",
         "selectors": [
           {
             "_comment": "猎聘候选人消息头像图片。",
             "type": "css",
-            "value": ".im-ui-message-item-receive .im-ui-avatar-img"
+            "value": ".im-ui-message-item-wrapper:has(.im-ui-message-item-receive .im-ui-avatar-img):not(:has(~ .im-ui-message-item-wrapper .im-ui-message-item-receive .im-ui-avatar-img)) .im-ui-message-item-receive .im-ui-avatar-img"
           }
         ],
         "index": 0

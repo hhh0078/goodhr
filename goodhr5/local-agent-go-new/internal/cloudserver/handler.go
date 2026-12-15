@@ -38,6 +38,8 @@ type Service struct {
 }
 type runScope struct{ tenant, user, machine string }
 type activeRun struct {
+	progressSequence                                   int64
+	progressNotices                                    []cloud.AutoReplyProgressNotice
 	failureMu                                          sync.Mutex
 	failureSequence                                    int64
 	failureNotices                                     []cloud.AutoReplyFailureNotice
@@ -58,6 +60,7 @@ type activeRun struct {
 	lastPoll                                           time.Time
 }
 type runtimeRequest struct {
+	AfterProgress     *int64                  `json:"after_progress,omitempty"`
 	AfterFailure      *int64                  `json:"after_failure,omitempty"`
 	RunID             string                  `json:"run_id"`
 	TaskID            string                  `json:"task_id"`
@@ -157,21 +160,21 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		running := run.status == "running"
 		run.mu.Unlock()
 		if !running {
-			output(w, 200, run.nextPayload(nil, false, in.AfterFailure))
+			output(w, 200, run.nextPayload(nil, false, in.AfterFailure, in.AfterProgress))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
 		cmd, err := run.broker.Next(ctx)
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			output(w, 200, run.nextPayload(nil, true, in.AfterFailure))
+			output(w, 200, run.nextPayload(nil, true, in.AfterFailure, in.AfterProgress))
 			return
 		}
 		if err != nil {
 			output(w, 503, map[string]any{"ok": false, "error": "命令暂未取得，请稍后重试"})
 			return
 		}
-		output(w, 200, run.nextPayload(cmd, true, in.AfterFailure))
+		output(w, 200, run.nextPayload(cmd, true, in.AfterFailure, in.AfterProgress))
 	case "complete":
 		if err := run.broker.Complete(r.Context(), in.Result); err != nil {
 			output(w, 409, map[string]any{"ok": false, "error": "这次回执未被服务器确认"})
@@ -394,6 +397,8 @@ func safeRunFailure(stage string) string {
 		return "AI 处理未完成，请检查模型配置，再查看候选人的处理记录。"
 	case "resume_offer":
 		return "未确认附件是否已接收，不重复点同意。请核对聊天里的简历卡片，其他消息会继续处理。"
+	case "resume_deferred", "resume_review_deferred", "resume_exhausted", "resume_review_exhausted":
+		return cloud.ProgressLabel(stage)
 	case "sync_candidate_avatar":
 		return "头像暂时没保存，聊天和简历处理会继续。"
 	case "handoff_notice_pending":

@@ -1,5 +1,5 @@
-// Package liepin 本文件从下载前后标签清单中识别且只识别本次原生回执对应的新文件页。
-package liepin
+// Package liepinim 本文件从下载前后标签清单中识别且只识别本次原生回执对应的新文件页。
+package liepinim
 
 import (
 	"fmt"

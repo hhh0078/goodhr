@@ -46,6 +46,7 @@ func captureIntentForConversation(prepared shared.PreparedTask, conversation mod
 
 // processConversation 平铺执行页面读取、岗位归属、云端同步、简历门槛、AI决定和安全发送。
 func (f *Flow) processConversation(ctx context.Context, prepared shared.PreparedTask, runtime model.AutoReplyRuntime, positions []cloud.AutoReplyPositionSnapshot, conversation model.Conversation, openSnapshot *model.AutoReplyConversationSnapshot, stats *shared.Stats) (resultErr error) {
+	conversationStarted := time.Now()
 	if !targetConversationAllowed(prepared.Request.AutoReplyTarget, conversation) {
 		return fmt.Errorf("这个会话不在本次自动回复范围内，已跳过")
 	}
@@ -704,8 +705,9 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 			return err
 		}
 		stats.Succeeded++
+		elapsed := time.Since(conversationStarted).Milliseconds()
 		shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{
-			PositionID: position.Position.ID, Kind: "auto_reply", Phase: "result", Stage: "sent", Terminal: true,
+			PositionID: position.Position.ID, Kind: "auto_reply", Phase: "result", Stage: "sent", Terminal: true, DurationMS: &elapsed,
 			CandidateName: pageSnapshot.CandidateName, Accepted: boolPointer(true),
 			Reason: fmt.Sprintf("候选人消息已经回复，共%d条", sentCount), UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		})
