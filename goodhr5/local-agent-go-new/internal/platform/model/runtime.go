@@ -124,6 +124,8 @@ type Behavior struct {
 
 	CandidateViewportFallbackFirst bool `json:"candidate_viewport_fallback_first"` // 没有完整可见卡片时回到当前页首行作为备用起点，读取失败不兜底。
 
+	AutoReplyContactWheelDistance           int    `json:"auto_reply_contact_wheel_distance"`            // 联系人目标距离较远时每次滚动的上限，Worker 按实际间距缩短末次滚动。
+	AutoReplyOnlineProfileURL               string `json:"auto_reply_online_profile_url"`                // 原生沟通页地址，仅读取点击后新出现且会话编号一致的页面。
 	AutoReplyOnlineProfileFragment          string `json:"auto_reply_online_profile_fragment"`           // 在线弹层允许的唯一URL片段；仅同源同路径同查询的空片段和此值可切换，空值保持原URL严格校验。
 	AutoReplyOnlineProfileHidesConversation bool   `json:"auto_reply_online_profile_hides_conversation"` // 已实证的DOM在线弹层会隐藏原聊天；仅本次从原生核身入口打开后允许临时缺少聊天，关闭后仍须重新核身。
 	AutoReplyMessageIdentityVersion         int    `json:"auto_reply_message_identity_version"`          // 平台消息键算法版本；零值不启用旧会话的一次性完整重采。

@@ -215,7 +215,11 @@ func initialToolMessages(input ReplyContext) ([]ai.ToolMessage, error) {
 		result = append(result, ai.ToolMessage{Role: "system", Content: "本轮 based_on_message_key 指向页面尾部的原生附件申请控制事件，它只用于严格核验新消息。native_control_event 不是候选人问题，接收动作已经暂停或完成，不要再次同意、索要或声称已收到简历，也不要据此生成到岗目标。请只回答 pending_messages 中尚未处理的普通原话。"})
 	}
 	if input.ConditionsOnly {
-		result = append(result, ai.ToolMessage{Role: "system", Content: firstNonEmpty(input.Position.Config.Prompts.Review, autoReplyConditionsOnlyPrompt) + "\n\n" + autoReplyToolContract})
+		review := firstNonEmpty(input.Position.Config.Prompts.Review, autoReplyConditionsOnlyPrompt) + "\n\n" + autoReplyToolContract
+		if !input.MessageFollowup && !input.ReceiptFollowup {
+			review += "\n附件复核时，evidence_text 只摘能证明结论的一小段连续原文，保留空格和标点，勿拼接或整段复制。附件简历用 source_ref=resume，在线资料用 online_profile。附件卡片编号只能引用聊天原话，不能引用文件正文。证据无法逐字核实时跳过该项，保留原判断。没有可靠更新或可追问目标时直接 finish_review。"
+		}
+		result = append(result, ai.ToolMessage{Role: "system", Content: review})
 	}
 	if input.ReceiptFollowup {
 		result = append(result, ai.ToolMessage{Role: "system", Content: "本轮候选人刚提供手机号，系统会先按配置发送固定签收。你只维护沟通目标：用这条新资料更新已有判断；有尚未问过且确实需要了解的信息时最多准备一条confirmation，否则finish_review。不另写签收、不补答历史、不重复询问手机号或已问未答的问题。"})

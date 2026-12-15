@@ -56,23 +56,88 @@ func threadConfig(cfg model.Config, id string) (model.Config, error) {
 	return cfg, nil
 }
 
+// selectHunterUnread 在已展开的联系人抽屉中切回未读，恢复已读待办后不能沿用全部分组。
+func selectHunterUnread(ctx context.Context, browser model.Browser, cfg model.Config) error {
+	selected, err := common.ProbeSelectorExists(ctx, browser, cfg, "message.unread_tab_selected")
+	if err != nil {
+		return err
+	}
+	if !selected {
+		if err = common.ClickRequired(ctx, browser, cfg, "message.unread_tab"); err != nil {
+			return err
+		}
+		if selected, err = common.SelectorExists(ctx, browser, cfg, "message.unread_tab_selected"); err != nil || !selected {
+			return errors.Join(err, errors.New("未能确认已切换到猎聘未读列表"))
+		}
+	}
+	return nil
+}
+
+// prepareHunterThread 通过稳定会话编号寻找已读待办。未读分组中已消失的行须从全部联系人恢复。
+func prepareHunterThread(ctx context.Context, browser model.Browser, scoped model.Config, unread bool) error {
+	if !unread {
+		found, err := common.ProbeSelectorExists(ctx, browser, scoped, "message.contact_item")
+		if err != nil || found {
+			return err
+		}
+		if err = common.EnsureConfiguredConversationDrawer(ctx, browser, scoped); err != nil {
+			return err
+		}
+		return locatePendingHunterThread(ctx, browser, scoped)
+	}
+	ready, _, err := common.EnsureUnreadConversationDrawer(ctx, browser, scoped)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return errors.New("未读列表尚未打开，暂不切换会话")
+	}
+	return selectHunterUnread(ctx, browser, scoped)
+}
+
+// locatePendingHunterThread 在全部联系人按需加载时仅滚动抽屉，每次滚动后重新按平台会话编号定位。
+func locatePendingHunterThread(ctx context.Context, browser model.Browser, scoped model.Config) error {
+	anchor, err := common.RequiredSelector(scoped, "message.drawer_scroll")
+	if err != nil {
+		return err
+	}
+	row, err := common.RequiredSelector(scoped, "message.contact_item")
+	if err != nil {
+		return err
+	}
+	row.TimeoutMS = 260
+	for attempt := 0; attempt <= 14; attempt++ {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		items, readErr := browser.FindAll(ctx, contract.ElementFindAllRequest{Selector: row, MaxItems: 1, ExpectedMissing: true, ProbeOnly: true})
+		if readErr != nil && !common.IsElementMissing(readErr) {
+			return readErr
+		}
+		if len(items) > 0 {
+			return nil
+		}
+		if attempt == 14 {
+			break
+		}
+		if ok, e := common.ProbeSelectorExists(ctx, browser, scoped, "message.all_tab_selected"); e != nil || !ok {
+			return errors.Join(e, errors.New("联系人已离开全部分组，暂不滚动"))
+		}
+		if _, err = browser.Scroll(ctx, contract.ScrollRequest{WheelAnchor: &anchor, Distance: scoped.Behavior.AutoReplyContactWheelDistance, MaxAttempts: 1, WaitMS: 350}); err != nil {
+			return err
+		}
+	}
+	return errors.New("已翻找全部联系人，仍未定位到原聊天，本轮不代发")
+}
+
 // scanHLiepinUnread 切到未读分组，跳过全部标签仅渲染首屏的限制；入口数字并非可见未读会话数。
-func scanHLiepinUnread(ctx context.Context, browser model.Browser, cfg model.Config) ([]model.Conversation, error) {
+func (r *Runtime) scanHLiepinUnread(ctx context.Context, browser model.Browser, cfg model.Config) ([]model.Conversation, error) {
 	ready, _, err := common.EnsureUnreadConversationDrawer(ctx, browser, cfg)
 	if err != nil || !ready {
 		return nil, err
 	}
-	selected, err := common.ProbeSelectorExists(ctx, browser, cfg, "message.unread_tab_selected")
-	if err != nil {
+	if err = selectHunterUnread(ctx, browser, cfg); err != nil {
 		return nil, err
-	}
-	if !selected {
-		if err = common.ClickRequired(ctx, browser, cfg, "message.unread_tab"); err != nil {
-			return nil, err
-		}
-		if selected, err = common.SelectorExists(ctx, browser, cfg, "message.unread_tab_selected"); err != nil || !selected {
-			return nil, errors.Join(err, errors.New("未能确认已切换到猎聘未读列表"))
-		}
 	}
 	selector, err := common.RequiredSelector(cfg, "message.unread_item")
 	if err != nil {
@@ -82,13 +147,41 @@ func scanHLiepinUnread(ctx context.Context, browser model.Browser, cfg model.Con
 	for _, key := range []string{"name", "avatar_url", "last_message", "thread_meta", "unread_count"} {
 		fields[key] = cfg.ConversationFields[key]
 	}
-	items, err := browser.FindAll(ctx, contract.ElementFindAllRequest{Selector: selector, Fields: fields, MaxItems: cfg.MaxItems, ReadConcurrency: 4, ExpectedMissing: true})
+	// 每轮最多处理三个会话，先读取前十二行。有效行不足或短扫三次后扩大范围，旧消息、指定会话仍能被发现。
+	request := contract.ElementFindAllRequest{Selector: selector, Fields: fields, MaxItems: cfg.MaxItems, ReadConcurrency: 10, ExpectedMissing: true}
+	const firstBatch = 12
+	if cfg.MaxItems > firstBatch && r.shortUnreadScans < 3 {
+		request.MaxItems = firstBatch
+		items, err := browser.FindAll(ctx, request)
+		if common.IsElementMissing(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		rows, err := hunterUnreadRows(items)
+		if err != nil {
+			return nil, err
+		}
+		if len(items) < firstBatch || len(rows) >= 3 {
+			r.shortUnreadScans++
+			return rows, nil
+		}
+		request.MaxItems = cfg.MaxItems
+	}
+	r.shortUnreadScans = 0
+	items, err := browser.FindAll(ctx, request)
 	if common.IsElementMissing(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	return hunterUnreadRows(items)
+}
+
+// hunterUnreadRows 对短扫描和完整扫描统一执行真实未读、稳定会话编号和去重检查。
+func hunterUnreadRows(items []contract.FindAllItem) ([]model.Conversation, error) {
 	rows, err := parseHLiepinAutoReplyConversations(items, true)
 	if err != nil {
 		return nil, err

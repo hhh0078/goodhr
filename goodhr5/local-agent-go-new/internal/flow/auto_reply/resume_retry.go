@@ -29,6 +29,11 @@ func (f *Flow) beginResumeRetry(ctx context.Context, prepared shared.PreparedTas
 
 // recordResumeRetryFailure 保存真实原因并显示下一步，不把可延期的简历错误计作问答失败。
 func (f *Flow) recordResumeRetryFailure(ctx context.Context, prepared shared.PreparedTask, conversation *cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, cause error) error {
+	return f.deferResumeTask(ctx, prepared, conversation, snapshot, cause, false)
+}
+
+// deferResumeTask 依照已完成的步骤区分资料采集与后续复核，避免将补审失败误报成附件或设备故障。
+func (f *Flow) deferResumeTask(ctx context.Context, prepared shared.PreparedTask, conversation *cloud.AutoReplyConversation, snapshot model.AutoReplyConversationSnapshot, cause error, review bool) error {
 	if conversation.ResumeRetry == nil {
 		return fmt.Errorf("简历失败记录缺少持久待办：%w", cause)
 	}
@@ -39,13 +44,20 @@ func (f *Flow) recordResumeRetryFailure(ctx context.Context, prepared shared.Pre
 	if err != nil {
 		return fmt.Errorf("保存简历失败原因失败：%w", err)
 	}
-	f.log(prepared.Request.TaskID, "resume_deferred", "warning", time.Now(), cause)
-	reason := "简历暂时没读好，已留待办稍后重试；有依据的岗位问题继续回答"
-	if retry.Attempts >= 3 {
-		reason = "简历已尝试三次，请先检查附件；岗位问答继续，推荐暂不生成"
+	stage := "resume_deferred"
+	if review {
+		stage = "resume_review_deferred"
 	}
+	if retry.Attempts >= 3 {
+		stage = "resume_exhausted"
+		if review {
+			stage = "resume_review_exhausted"
+		}
+	}
+	reason := cloud.ProgressLabel(stage)
+	f.log(prepared.Request.TaskID, stage, "warning", time.Now(), cause)
 	shared.ReportAnalysis(f.Logger, prepared.Request.TaskID, shared.AnalysisStatus{
-		PositionID: conversation.PositionID, Kind: "auto_reply", Phase: "result", Stage: "resume_deferred",
+		PositionID: conversation.PositionID, Kind: "auto_reply", Phase: "result", Stage: stage,
 		CandidateName: snapshot.CandidateName, Reason: reason, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	})
 	return nil
@@ -76,7 +88,7 @@ func (f *Flow) reviewRecoveredResume(ctx context.Context, prepared shared.Prepar
 		err = fmt.Errorf("本轮仅补审条件，模型没有返回有效的内部复核结果")
 	}
 	if err != nil {
-		return f.recordResumeRetryFailure(ctx, prepared, &input.Conversation, input.PageSnapshot, err)
+		return f.deferResumeTask(ctx, prepared, &input.Conversation, input.PageSnapshot, err, true)
 	}
 	after, err := runtime.ReadLatestAutoReplyMessage(ctx, f.Browser, prepared.Platform, input.PageSnapshot)
 	if err != nil {
@@ -98,6 +110,7 @@ func (f *Flow) reviewRecoveredResume(ctx context.Context, prepared shared.Prepar
 	if err = f.Cloud.CommitAutoReplyResumeProposal(ctx, input.Credentials, input.Conversation.ID, input.BasedOnMessageKey, input.Conversation.ResumeRetry.SourceMessageID, cloud.AutoReplyResumeRevision(*input.CandidateState.Candidate), input.Position.Config.Version, decision.ConfirmationUpdates, followup...); err != nil {
 		return err
 	}
+	f.reportResumeStage(prepared, input.Position, input.PageSnapshot.CandidateName, "resume_review", "result", "简历补审结果已保存", !validFollowup)
 	// 新目标追问和补审结果同时落账，发送前再核对原页；重启也能恢复这一次事件。
 	return f.deliverGoalFollowup(ctx, prepared, runtime, input.Position, input.Conversation, input.PageSnapshot)
 }

@@ -79,8 +79,13 @@ func OpenConfiguredConversationItem(ctx context.Context, browser model.Browser, 
 		return err
 	}
 	requireFull := true
+	attempts := 18
+	if cfg.Behavior.AutoReplyContactWheelDistance > 0 {
+		// 长列表的已读会话可能在几屏以外，滚轮落点和最后一步移动距离由 Worker 实时核实。
+		attempts = 30
+	}
 	_, scrollErr := browser.Scroll(ctx, contract.ScrollRequest{
-		Target: &selector, WheelAnchor: &anchor, Distance: 180, MaxAttempts: 18,
+		Target: &selector, WheelAnchor: &anchor, Distance: positiveOr(cfg.Behavior.AutoReplyContactWheelDistance, 180), MaxAttempts: attempts,
 		WaitMS: 180, RequireFull: &requireFull, ViewportMargin: 12,
 	})
 	if _, err = browser.Click(ctx, contract.ElementClickRequest{

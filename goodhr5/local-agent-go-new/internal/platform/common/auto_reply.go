@@ -249,7 +249,7 @@ func EnsureConfiguredAutoReplyConversation(ctx context.Context, browser model.Br
 	if matched {
 		return nil
 	}
-	if err = ensureConfiguredConversationDrawer(ctx, browser, cfg); err != nil {
+	if err = EnsureConfiguredConversationDrawer(ctx, browser, cfg); err != nil {
 		return err
 	}
 	expected := snapshot.Conversation
@@ -366,8 +366,8 @@ func locateConfiguredAutoReplyConversation(ctx context.Context, browser model.Br
 	return matches[0].Index, nil
 }
 
-// ensureConfiguredConversationDrawer 不依赖未读数字打开联系人列表，供恢复已读会话使用。
-func ensureConfiguredConversationDrawer(ctx context.Context, browser model.Browser, cfg model.Config) error {
+// EnsureConfiguredConversationDrawer 不依赖未读数字打开联系人列表，供恢复已读会话使用。
+func EnsureConfiguredConversationDrawer(ctx context.Context, browser model.Browser, cfg model.Config) error {
 	opened, err := ProbeSelectorExists(ctx, browser, cfg, "message.drawer")
 	if err != nil {
 		return err

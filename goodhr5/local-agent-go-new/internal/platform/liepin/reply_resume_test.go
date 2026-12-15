@@ -4,6 +4,7 @@ package liepin
 import (
 	"context"
 	"errors"
+	"goodhr5/local-agent-go-new/internal/platform/liepinim"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -155,7 +156,7 @@ func TestAttachmentScrollFailureNeverClicks(t *testing.T) {
 			"message.attachment_preview":      testLiepinSelector("测试附件预览"),
 			"message.history_scroll":          testLiepinSelector("测试聊天滚动区域"),
 		}}
-		err := openLiepinAttachmentPreview(context.Background(), browser, cfg)
+		err := liepinim.OpenAttachmentPreview(context.Background(), browser, cfg)
 		if !errors.Is(err, failure) || len(browser.clicks) != 0 {
 			t.Fatalf("滚动失败仍继续点击：err=%v clicks=%v", err, browser.clicks)
 		}
@@ -186,18 +187,18 @@ func TestAttachmentSourceFromVisibleViewer(t *testing.T) {
 	viewer := "https://preview.example/show?file=" + url.QueryEscape(file)
 	b := &previewSourceBrowser{src: viewer}
 	for _, href := range []string{"", "javascript:void(0)", "#"} {
-		got, ignored, err := liepinAttachmentDownloadSource(context.Background(), b, cfg, page, href)
+		got, ignored, err := liepinim.AttachmentDownloadSource(context.Background(), b, cfg, page, href)
 		if err != nil || got != file || !slices.Equal(ignored, []string{"tk", "download"}) {
 			t.Fatalf("无法核对预览来源: %v %v", ignored, err)
 		}
 	}
-	got, ignored, err := liepinAttachmentDownloadSource(context.Background(), b, cfg, page, "/direct.pdf")
+	got, ignored, err := liepinim.AttachmentDownloadSource(context.Background(), b, cfg, page, "/direct.pdf")
 	if err != nil || got != "https://recruit.example/direct.pdf" || len(ignored) != 0 {
 		t.Fatal("直链应精确匹配")
 	}
 	for _, bad := range []string{"", viewer + "&file=" + url.QueryEscape(file), "https://preview.example/show?file=" + url.QueryEscape("https://files.example/")} {
 		b.src = bad
-		if _, _, err := liepinAttachmentDownloadSource(context.Background(), b, cfg, page, ""); err == nil {
+		if _, _, err := liepinim.AttachmentDownloadSource(context.Background(), b, cfg, page, ""); err == nil {
 			t.Fatal("无法唯一核对的文件不应下载")
 		}
 	}

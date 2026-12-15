@@ -338,20 +338,24 @@ func (r *AIResponder) executeAuditedTool(ctx context.Context, input ReplyContext
 	if _, err := r.Cloud.SaveAutoReplyToolCall(context.WithoutCancel(ctx), input.Credentials, finished); err != nil {
 		return nil, fmt.Errorf("保存 AI 工具完成记录失败：%w", err)
 	}
+	elapsed := completedAt.Sub(now).Milliseconds()
 	if executeErr != nil {
 		phase, label := "error", "AI 工具失败："
 		if finished.ErrorCode == "INVALID_TOOL_ARGUMENTS" && argumentRepairs < maxAutoReplyArgumentRepairs {
 			phase = "loading"
 			label = fmt.Sprintf("AI 正在修正参数（%d/%d）：", argumentRepairs+1, maxAutoReplyArgumentRepairs)
 		}
-		elapsed := completedAt.Sub(now).Milliseconds()
 		shared.ReportAnalysis(r.Logger, input.TaskID, shared.AnalysisStatus{
 			Kind: "auto_reply", PositionID: input.Position.Position.ID, CandidateName: input.PageSnapshot.CandidateName, Phase: phase, Stage: "tool",
 			DurationMS: &elapsed, FailureDiagnostics: failurediag.Details(executeErr), UpdatedAt: completedAt.Format(time.RFC3339Nano),
 			Reason: label + toolDisplayName(toolName) + "，" + truncateRunText(finished.ErrorMessage, 120),
 		})
 	} else {
-		r.report(input, "loading", "tool", "AI 工具完成："+toolDisplayName(toolName)+"，结果 "+truncateRunText(string(result), 160), false)
+		shared.ReportAnalysis(r.Logger, input.TaskID, shared.AnalysisStatus{
+			Kind: "auto_reply", PositionID: input.Position.Position.ID, CandidateName: input.PageSnapshot.CandidateName,
+			Phase: "loading", Stage: "tool", DurationMS: &elapsed, UpdatedAt: completedAt.Format(time.RFC3339Nano),
+			Reason: "AI 工具完成：" + toolDisplayName(toolName) + "，结果 " + truncateRunText(string(result), 160),
+		})
 	}
 	return result, executeErr
 }
@@ -369,7 +373,10 @@ func (r *AIResponder) completeRun(input ReplyContext, run cloud.AutoReplyAIRun, 
 		return ReplyDecision{}, fmt.Errorf("保存 AI 总记录完成状态失败：%w", err)
 	}
 	if input.ConditionsOnly {
-		r.report(input, "result", "resume_review", "简历补审已完成，没有重复发送聊天", true)
+		// 普通答复、电话签收和附件补审都走此处，是否通过及落库由各自的提交步骤确认。
+		if decision.ManualReason == "" {
+			r.report(input, "loading", "review_proposal", "已收到 AI 的复核建议，正在核对", false)
+		}
 	} else if len(decision.Messages) > 0 {
 		parts := make([]string, 0, len(decision.Messages))
 		for _, item := range decision.Messages {

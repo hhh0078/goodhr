@@ -3,8 +3,41 @@ package auto_reply
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 )
+
+// originalResumeQuote 仅恢复本份简历内唯一连续匹配的排版空白，保存真实原文。缺字、增字、多处命中均交还原校验。
+func originalResumeQuote(raw, quote string) string {
+	if utf8.RuneCountInString(quote) > 2000 {
+		return quote
+	}
+	quote = strings.TrimSpace(quote)
+	if raw == "" || quote == "" || strings.Contains(raw, quote) {
+		return quote
+	}
+	parts := strings.Fields(quote)
+	if len(parts) < 2 || len(parts) > 128 {
+		return quote
+	}
+	for i := range parts {
+		parts[i] = regexp.QuoteMeta(parts[i])
+	}
+	pattern, err := regexp.Compile(strings.Join(parts, `[ \t\r\n　]+`))
+	if err != nil {
+		return quote
+	}
+	first := pattern.FindStringIndex(raw)
+	if first == nil {
+		return quote
+	}
+	_, size := utf8.DecodeRuneInString(raw[first[0]:])
+	if pattern.MatchString(raw[first[0]+size:]) {
+		return quote
+	}
+	return raw[first[0]:first[1]]
+}
 
 // normalizeConfirmationSource 只为完全未知的引用绑定唯一逐字命中的当前候选人消息，岗位与简历来源不能互相冒用。
 func (s *toolExecutionState) normalizeConfirmationSource(ref, quote string, allowPosition bool) (string, error) {
@@ -61,6 +94,10 @@ func (s *toolExecutionState) normalizeConfirmationSource(ref, quote string, allo
 			return "resume", nil
 		}
 		if s.input.CandidateState.Candidate != nil && s.input.CandidateState.Candidate.ResumeStructured {
+			// JSON 编码会转义换行和引号，补审复用已保存的结构化简历时仍按原文逐字核对。
+			if strings.Contains(s.input.CandidateState.Candidate.RawText, quote) {
+				return "resume", nil
+			}
 			raw, _ := json.Marshal(s.input.CandidateState.Candidate)
 			if strings.Contains(string(raw), quote) {
 				return "resume", nil
