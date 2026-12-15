@@ -15,7 +15,7 @@
 | [zhilian](https://zhilian.goodhr.58it.cn/) · zhilian | 参照[智联企业帮助中心](https://rd6.zhaopin.com/app/help)，重点面向需要搜索、联系不同城市与多个岗位人选的企业招聘专员 | 智联搜索与推荐怎么选、沟通岗位核对、跨城市咨询。提供初筛条件模板 |
 | [51job](https://51job.goodhr.58it.cn/) · 51job | 参照[前程无忧企业招聘指南](https://zhinan.51job.com/qizhao/)，重点面向持续搜简历、邀投递、整理人才库的网才用户 | 人才搜索条件、邀投递与收到简历的区别、附件入库。提供邀投递模板 |
 
-猎头站以“猎聘助手”为主名称，保留“猎聘猎头助手”和“猎聘猎头端”场景词，和猎聘企业版双向引导。猎头站有 8 篇指南，其余每站 6 篇。每篇有场景、操作步骤和例子。每站另含首页、指南目录、工具、定价和关于本站。工具仅处理本页输入。按[搜索垃圾内容政策](https://developers.google.com/search/docs/essentials/spam-policies?hl=zh-cn)和[生成式搜索指南](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide?hl=zh-cn)维护实际可用的内容，不批量替换平台名生产相似页面。
+猎聘两站共用“猎聘助手”这个名称。企业站的搜索标题突出“企业招聘”，猎头站突出“猎头找人”。两站首页提供切换入口，账号选择和功能说明保留“猎聘企业端”和“猎聘猎头端”的区别。猎头站有 8 篇指南，其余每站 6 篇。每篇有场景、操作步骤和例子。每站另含首页、指南目录、工具、定价和关于本站。工具仅处理本页输入。按[搜索垃圾内容政策](https://developers.google.com/search/docs/essentials/spam-policies?hl=zh-cn)和[生成式搜索指南](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide?hl=zh-cn)维护实际可用的内容，不批量替换平台名生产相似页面。
 
 ## 数据与能力
 

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `/platforms/boss` | BOSS直聘助手 | BOSS助手、BOSS工具、招聘自动化、自动打招呼、批量打招呼、AI筛简历、简历导入 |
 | `/platforms/zhilian` | 智联招聘助手 | 智联工具、推荐与搜索人才、自动打招呼、AI筛简历、简历导入 |
-| `/platforms/liepin` | 猎聘企业端助手 | 猎聘助手、猎聘工具、企业招聘、AI筛选、自动打招呼 |
+| `/platforms/liepin` | 猎聘助手 | 猎聘招聘助手、猎聘工具、企业招聘、AI筛选、自动打招呼 |
 | `/platforms/liepin-headhunter` | 猎聘猎头助手 | 猎头工具、人才寻访、客户岗位、推荐历史、AI筛选 |
 | `/platforms/51job` | 前程无忧51job助手 | 前程无忧工具、51job工具、推荐与搜索人才、自动打招呼、邀投递 |
 

@@ -9,7 +9,7 @@ import {sites,describeSite,pagesFor,goodhr,replySites} from "../shared/catalog.m
 const titles=new Set(), descriptions=new Set(), paragraphs=new Set();
 for(const entry of sites) {
   const site=describeSite(entry), dir=join("dist",site.id), pages=pagesFor(site);
-  test(site.name+" 的地图、索引、正文和购买入口",async()=>{
+  test(site.platform+" 的地图、索引、正文和购买入口",async()=>{
     const sitemap=await readFile(join(dir,"sitemap.xml"),"utf8");
     const robots=await readFile(join(dir,"robots.txt"),"utf8");
     const llms=await readFile(join(dir,"llms.txt"),"utf8");
@@ -42,7 +42,16 @@ for(const entry of sites) {
       if (p.kind==="home") {
         assert.ok(html.includes("<h1>"+site.name+"</h1>"));
         assert.ok(site.keywords.length>=8);
-        if(site.domain==="lietou") assert.equal(site.name,"猎聘助手");
+        if(site.domain==="lietou" || site.domain==="liepin") {
+          assert.equal(site.name,"猎聘助手");
+          assert.equal(site.label,site.name);
+          assert.equal(site.keywords[0],site.name);
+          assert.ok(site.title.startsWith(site.name+"｜"+(site.domain==="liepin"?"企业招聘":"猎头找人")));
+          assert.ok(html.includes(`href="https://${site.counterpart.domain}.goodhr.58it.cn/"`));
+          for(const text of [llms,full]) assert.ok(text.startsWith("# GoodHR · 猎聘助手\n"));
+          const schema=extractJsonLdScriptContents(html).map(item=>JSON.parse(item)).find(data=>data["@type"]==="WebSite");
+          assert.equal(schema.name,"猎聘助手 · GoodHR");
+        }
         const script=await readFile(join(dir,html.match(/src="\/(client-[^"]+\.js)"/)[1]),"utf8");
         assert.doesNotMatch(script,/fetch\(|time-plans|app-config/);
         const faq=extractJsonLdScriptContents(html).map(item=>JSON.parse(item)).find(data=>data["@type"]==="FAQPage");

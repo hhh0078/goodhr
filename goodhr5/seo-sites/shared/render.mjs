@@ -121,7 +121,7 @@ function home(s,pricing) {
   return `${hero(s,pricing)}${featureLinks(s)}
     <div class="wrap"><section class="block">
       <div class="heading"><h2>${s.focus}</h2><a class="text-link" href="/guides/">全部指南 ${icon("arrow")}</a></div>
-      <p>${s.guideIntro}</p>${s.counterpart?`<a class="text-link switch-site" href="https://${s.counterpart.domain}.goodhr.58it.cn/">${s.domain==="lietou"?"给自己公司招人？看猎聘企业版助手":"替客户找人？看猎聘助手的猎头指南"} ${icon("arrow")}</a>`:""}${readingList(s,s.guides.slice(0,3))}
+      <p>${s.guideIntro}</p>${s.counterpart?`<a class="text-link switch-site" href="https://${s.counterpart.domain}.goodhr.58it.cn/">${s.domain==="lietou"?"给自己公司招人？看猎聘助手的企业招聘指南":"替客户找人？看猎聘助手的猎头指南"} ${icon("arrow")}</a>`:""}${readingList(s,s.guides.slice(0,3))}
     </section>${promo(s)}
     <section class="block"><div class="heading"><h2>GoodHR 套餐价格</h2><a class="text-link" href="/pricing/">价格详情 ${icon("arrow")}</a></div>${plans(s,pricing)}</section>
     <section class="block faq" id="faq"><h2>常见问题</h2>${s.faq.map(([q,a,slug])=>`<details><summary>${q}${icon("plus")}</summary><p>${a}${slug?` <a class="text-link" href="/guides/${slug}/">查看具体做法 →</a>`:""}</p></details>`).join("")}</section></div>`;
