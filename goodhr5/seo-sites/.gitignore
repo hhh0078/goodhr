@@ -1,4 +1,5 @@
 # 文件作用：忽略本地预览、构建和审查产物。
 /dist/
 /reports/
+/server-dist/
 /node_modules/

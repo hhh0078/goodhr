@@ -40,7 +40,11 @@ header{background:white;border-bottom:1px solid #17161210;position:sticky;top:0;
 .eyebrow{gap:9px;font-size:14px;font-weight:650;letter-spacing:.045em}
 .eyebrow img{border-radius:6px}
 h1{font-size:clamp(29px,3vw,45px)}
-.hero h1{margin:20px 0 25px;font-size:clamp(49px,4.8vw,72px);letter-spacing:-.05em;line-height:1.23;font-weight:900}
+.hero .headline{margin:20px 0 25px;font-size:clamp(49px,4.8vw,72px);letter-spacing:-.05em;line-height:1.23;font-weight:900}
+.headline h1{font:inherit;letter-spacing:inherit}
+.switch-site{margin-top:10px;white-space:normal}
+article .references{font-size:14px;margin-top:18px}
+.references a,article p a{color:var(--dark);text-decoration:underline;text-underline-offset:4px}
 em{font-style:normal;color:var(--accent);position:relative;display:inline-block}
 em svg{position:absolute;bottom:-5px;width:106%;height:.24em;left:-1%;color:var(--mark);z-index:-1}
 .pitch>p{font-size:clamp(16px,1.35vw,19px);line-height:1.85;max-width:26em;width:94%}
@@ -132,7 +136,7 @@ textarea{min-height:218px;flex:1;resize:vertical;line-height:1.9;margin-bottom:2
   .bar nav{display:none;position:absolute;left:0;right:0;top:100%;background:white;padding:18px 5%;box-shadow:0 14px 24px #1111}
   .bar nav.open{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
   .features,.reading{grid-template-columns:1fr 1fr}.features{row-gap:24px}.features a:nth-child(odd){padding-left:0;border:0}
-  .hero h1{font-size:5.2vw}.actions{gap:10px}.button{padding:0 18px;font-size:15px}
+  .hero .headline{font-size:5.2vw}.actions{gap:10px}.button{padding:0 18px;font-size:15px}
   .reading{gap:15px}.block{padding:48px 0}.faq{display:block}.faq h2{margin-bottom:12px}
   .footer-nav .brand{width:100%}.promo{padding:28px}
 }
@@ -141,7 +145,7 @@ textarea{min-height:218px;flex:1;resize:vertical;line-height:1.9;margin-bottom:2
   .admin{height:37px;padding:0 12px;font-size:14px;gap:4px}#menu{margin-right:-8px}
   .hero-inner{grid-template-columns:1fr;padding:36px 0 24px;gap:20px}.hero-art{width:min(92%,430px);margin:auto}
   .eyebrow{font-size:13px}.eyebrow img{width:21px}
-  .hero h1{font-size:clamp(35px,10.7vw,54px);margin:16px 0 19px;line-height:1.22}
+  .hero .headline{font-size:clamp(35px,10.7vw,54px);margin:16px 0 19px;line-height:1.22}
   .pitch>p{font-size:16px;width:100%;max-width:unset;line-height:1.75}.daily{font-size:13px;margin-top:13px}
   .actions{margin-top:21px}.actions .button{height:46px;gap:6px;padding:0 17px}
   .features{padding:25px 0;gap:20px 8px}.features a,.features a:nth-child(odd){padding:0;border:0;display:block}.features h2{font-size:17px;margin-top:9px}.features p{font-size:12px}
