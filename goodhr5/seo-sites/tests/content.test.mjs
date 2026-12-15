@@ -13,6 +13,9 @@ for(const entry of sites) {
     const sitemap=await readFile(join(dir,"sitemap.xml"),"utf8");
     const robots=await readFile(join(dir,"robots.txt"),"utf8");
     const llms=await readFile(join(dir,"llms.txt"),"utf8");
+    const full=await readFile(join(dir,"llms-full.txt"),"utf8");
+    assert.ok(llms.includes(site.origin+"/llms-full.txt"));
+    assert.ok(full.includes(site.reply));
     assert.deepEqual(validateLlmsTxt(llms),[]);
     assert.ok(robots.includes("Sitemap: "+site.origin+"/sitemap.xml"));
     assert.equal(sitemap.match(/<loc>/g).length,pages.length);
@@ -22,6 +25,9 @@ for(const entry of sites) {
       const html=await readFile(join(dir,p.path,"index.html"),"utf8");
       assert.ok(sitemap.includes(`<loc>${url}</loc>`));
       assert.ok(llms.includes(`](${url})`));
+      assert.ok(new Set(p.terms).size>=3,p.title);
+      assert.ok(html.includes(p.terms.join(",")));
+      assert.ok(full.includes(url),url);
       assert.ok(html.includes(`rel="canonical" href="${url}"`));
       assert.equal(html.match(/<h1>/g)?.length,1);
       assert.ok(html.includes(`href="${goodhr}/login">进入后台`));
@@ -30,10 +36,15 @@ for(const entry of sites) {
       titles.add(p.title);descriptions.add(p.description);
       assert.deepEqual(validateExistingJsonLd(html,p.path),[]);
       if(p.guide) for(const [,paragraph] of p.guide.steps) {
-        assert.ok(html.includes(paragraph)&&!paragraphs.has(paragraph));
+        assert.ok(full.includes(paragraph)&&html.includes(paragraph)&&!paragraphs.has(paragraph));
         paragraphs.add(paragraph);
       }
       if (p.kind==="home") {
+        assert.ok(html.includes("<h1>"+site.name+"</h1>"));
+        assert.ok(site.keywords.length>=8);
+        if(site.domain==="lietou") assert.equal(site.name,"猎聘助手");
+        const script=await readFile(join(dir,html.match(/src="\/(client-[^"]+\.js)"/)[1]),"utf8");
+        assert.doesNotMatch(script,/fetch\(|time-plans|app-config/);
         const faq=extractJsonLdScriptContents(html).map(item=>JSON.parse(item)).find(data=>data["@type"]==="FAQPage");
         assert.equal(faq.mainEntity.length,site.faq.length);
         for(const item of faq.mainEntity) {

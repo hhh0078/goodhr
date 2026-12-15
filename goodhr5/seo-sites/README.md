@@ -1,7 +1,7 @@
 <!-- 文件作用：记录独立官网的人群研究、内容选题、价格来源、验证方式与发布边界。 -->
 # GoodHR 招聘平台独立站
 
-五个站分别提供可直接使用的工具和独立操作指南。共用 GoodHR 的账号、价格、支付和下载，不新建数据库、认证或运行服务。每个站点由独立的 site.mjs 和 hero.webp 维护，公共页面、交互和配色放在 shared 目录。
+五个站分别提供可直接使用的工具和独立操作指南。共用 GoodHR 的账号、价格、支付和下载，不新建数据库、认证或运行服务。各站 site.mjs 和 hero.webp 维护平台内容与插画，shared/search-topics.mjs 按平台整理问答、文章和检索词，公共页面、交互和配色放在 shared 目录。
 
 ## 客户与搜索意图
 
@@ -15,22 +15,29 @@
 | [zhilian](https://zhilian.goodhr.58it.cn/) · zhilian | 参照[智联企业帮助中心](https://rd6.zhaopin.com/app/help)，重点面向需要搜索、联系不同城市与多个岗位人选的企业招聘专员 | 智联搜索与推荐怎么选、沟通岗位核对、跨城市咨询。提供初筛条件模板 |
 | [51job](https://51job.goodhr.58it.cn/) · 51job | 参照[前程无忧企业招聘指南](https://zhinan.51job.com/qizhao/)，重点面向持续搜简历、邀投递、整理人才库的网才用户 | 人才搜索条件、邀投递与收到简历的区别、附件入库。提供邀投递模板 |
 
-猎头站有 6 篇指南，其余每站 4 篇。每篇有场景、操作步骤和例子。每站另含首页、指南目录、工具、定价。工具仅处理本页输入。按[搜索垃圾内容政策](https://developers.google.com/search/docs/essentials/spam-policies?hl=zh-cn)和[生成式搜索指南](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide?hl=zh-cn)维护实际可用的内容，不批量替换平台名生产相似页面。
+猎头站以“猎聘助手”为主名称，保留“猎聘猎头助手”和“猎聘猎头端”场景词，和猎聘企业版双向引导。猎头站有 8 篇指南，其余每站 6 篇。每篇有场景、操作步骤和例子。每站另含首页、指南目录、工具、定价和关于本站。工具仅处理本页输入。按[搜索垃圾内容政策](https://developers.google.com/search/docs/essentials/spam-policies?hl=zh-cn)和[生成式搜索指南](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide?hl=zh-cn)维护实际可用的内容，不批量替换平台名生产相似页面。
 
 ## 数据与能力
 
-- 构建时由 esbuild 引入现有 frontend-next/lib/public-data.ts 中的 getPublicPricing 和 ai-time-plan-pricing.ts 中的 timePlanRates。浏览器仅访问主站公开的 /api/payment/time-plans 与 /api/system/app-config。仅展示在售项，赠金缺失时不承诺具体数额。年付日均价只有在 yearly 套餐存在、期限为 365 天且金额有效时展示。静态正文和搜索摘要不固化价格。
-- 右上角进入后台、免费试用均指向主站 /login。订阅沿用主站登录后选择对应 time_plan 的路径，所有支付在 GoodHR 内完成。未开启脚本也能查看文章和主站套餐入口。
+- 构建时由 esbuild 引入现有 frontend-next/lib/public-data.ts 中的 getPublicPricing 和 ai-time-plan-pricing.ts 中的 timePlanRates。构建机和服务端定时任务访问主站公开的 /api/payment/time-plans 与 /api/system/app-config。仅展示在售项，赠金缺失时不承诺具体数额。年付日均价只有在 yearly 套餐存在、期限为 365 天且金额有效时展示。首页、定价页、JSON-LD 报价和 AI 全文读取同一份套餐。网页脚本没有读价请求。
+- 右上角进入后台、免费试用均指向主站 /login。订阅沿用主站登录后选择对应 time_plan 的路径，所有支付在 GoodHR 内完成。未开启脚本也能查看正文、金额、天数、赠金和订阅链接。
 - 按 cloud/backend/internal/httpapi/auto_reply_rollout.go 的开放名单，BOSS直聘、猎聘企业端、智联招聘支持自动回复测试。猎头端与前程无忧介绍主动沟通和人工跟进。若后台更新开放范围，同步核对 shared/catalog.mjs、各站指南及问答。
-- 每站有规范地址、站点地图、robots.txt、静态 HTML、JSON-LD 和 llms.txt。使用 [AgentMarkup](https://github.com/agentmarkup/agentmarkup) 的 MIT 许可核心包生成阅读目录、序列化结构化数据并验收。llms.txt 是供支持该格式的工具发现内容的补充。收录、自然搜索点击、AI 引用、进入主站和试用转化需在发布后分别观察。可按五个子域名拆分站长平台和现有访问日志，避免引入跨站跟踪。
+- 每站有规范地址、站点地图、robots.txt、静态 HTML、JSON-LD、llms.txt 和 llms-full.txt。指南开头给出明确答复，标明适用范围、平台说明和费用出处。首页的业务问答可以直接进入对应指南。全文包含规范链接、问答、操作步骤、示例及报价。使用 [AgentMarkup](https://github.com/agentmarkup/agentmarkup) 的 MIT 许可核心包生成阅读目录、序列化结构化数据并验收。llms.txt 是供支持该格式的工具发现内容的补充。收录、自然搜索点击、AI 引用、进入主站和试用转化需在发布后分别观察。可按五个子域名拆分站长平台和现有访问日志，避免引入跨站跟踪。
+
+## 服务端价格刷新
+
+构建时从 GoodHR 获取在售套餐，无法读取时终止构建。构建输出 server-dist/refresh.mjs 是自包含的 Node 程序，仅放在服务器的 /opt/goodhr-seo/refresh.mjs，禁止发布到公开目录。此程序与同次构建的 dist 五站配套更新。静态文件带渲染版本号，程序检查五站的版本和规范地址后才会写入。部署新版本时先验收静态文件，再切换刷新程序。
+
+宝塔任务“GoodHR 五站价格同步”每分钟执行一次，使用 www 身份并加互斥锁。调用命令为 `/usr/bin/flock -n /opt/goodhr-seo/refresh.lock /usr/sbin/runuser -u www -- /usr/bin/node /opt/goodhr-seo/refresh.mjs --check`。仅内容变化时用临时文件原子替换各站的 index.html、pricing/index.html 和 llms-full.txt。同一轮五站共用两次公开读取。接口暂不可用或响应格式异常时不展示失效的金额，保留主站入口。恢复后下轮自动更新。定时任务停止时页面保留最后一次生成结果，可在宝塔查看运行日志。
 
 ## 开发与验收
 
 从仓库 goodhr5/seo-sites 运行，使用 Node 22.14 或更高版本。先检查 npm 镜像。首次使用执行 `npm ci`。
 
-- `npm test` 构建 dist 下五个独立目录，检查地图、阅读目录、唯一标题和描述、正文、问答与链接。
+- `npm test` 构建 dist 下五个独立目录，检查地图、阅读目录、唯一标题和描述、正文、问答与链接，另在临时目录模拟改价、下架、故障和版本冲突。
 - `npm run preview` 在 127.0.0.1 的 4321 至 4325 端口依次预览猎头、BOSS、猎聘企业、智联、前程无忧。
-- `npm run test:ui` 使用 Chrome 的桌面和手机视口校验所有页面，检查真实接口、菜单、复制和模拟异常，截图写到 reports。可用 CHROME_BIN 指定 Chrome。测试不会登录、购买或给候选人发送消息。
-- `npm run test:ui -- --live` 通过正式 HTTPS 逐站核查。另用 [Lighthouse](https://github.com/GoogleChrome/lighthouse) 手机模式检查首页，工具采用 Apache-2.0 许可。自动分数仅代表本次测试环境。
+- `npm run test:ui` 使用 Chrome 的桌面和手机视口校验所有页面，检查真实接口、禁用 JavaScript 的首屏价格、菜单和复制，截图写到 reports。可用 CHROME_BIN 指定 Chrome。测试不会登录、购买或给候选人发送消息。
+- `node tests/geo.mjs` 检查预览版的阅读入口、站点地图及每篇指南的全文出处。`node tests/geo.mjs --live` 从 HTTPS 原始响应重新验收，结果存放在 reports。工具得分仅用于排查技术问题。
+- `node tests/browser.mjs --live` 通过正式 HTTPS 逐站核查。另用 [Lighthouse](https://github.com/GoogleChrome/lighthouse) 手机模式检查首页，工具采用 Apache-2.0 许可。自动分数仅代表本次测试环境。
 - 发布时仅将 dist 各站内的文件放入对应的宝塔静态项目，根目录为 /www/wwwroot/对应完整域名。启用独立 HTTPS，保留真实的 404。先核对域名、输出清单、证书及 Nginx 配置，再分别访问首页、定价、工具、全部指南和搜索目录。主站前后端、数据库及客户端不在本目录的发布范围。
 - 插画提示与来源见 [ART.md](ART.md)。

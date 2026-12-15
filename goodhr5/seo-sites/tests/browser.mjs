@@ -28,23 +28,18 @@ async function verifyPricing(page) {
   }
 }
 
-/** verifyFallback 只在本机用模拟响应检查断网、下架、异常价格、改价和赠金。 */
-async function verifyFallback(page,url) {
-  const plan={name:"年付示例",duration_days:365,id:"yearly",price_cents:73000};
-  const values=[null,[],[{...plan,price_cents:0}],[{...plan,enabled:false}],[plan]];
-  await page.route("**/api/system/app-config",route=>route.fulfill({json:{config:{builtin_ai:{signup_bonus_cents:257}}}}));
-  await page.route("**/api/payment/time-plans",route=>{
-    const plans=values.shift();
-    return plans===null ? route.abort() : route.fulfill({json:{plans}});
-  });
-  await page.goto(url);
-  for(const pattern of [/暂时没读到/,/暂无在售/,/暂时没读到/,/暂无在售/]) {
-    await page.getByText(pattern).first().waitFor();
-    assert.equal(await page.locator("#plans strong, .daily strong").count(),0);
-    await page.getByRole("button",{name:"重新读取"}).click();
+/** verifyWithoutScripts 关闭脚本验证首页和价格页，并核对返回正文而非后续脚本更新。 */
+async function verifyWithoutScripts(url,site) {
+  const page=await browser.newPage({javaScriptEnabled:false});
+  for(const path of ["/","/pricing/"]) {
+    const response=await page.goto(url+path);
+    const html=await response.text();
+    assert.equal(response.status(),200);
+    if(path==="/") assert.equal(await page.locator("h1").innerText(),site.name);
+    for(const plan of enabled) assert.ok(html.includes("<strong>¥"+(plan.price_cents/100).toFixed(2)+"</strong>"));
+    await verifyPricing(page);
   }
-  await page.getByText("年付每天约 2 元").waitFor();
-  assert.match(await page.locator("[data-bonus]").innerText(),/2\.57/);
+  await page.close();
 }
 
 /** check 检查每站两种常用布局和完整路由，线上只读取并操作无提交的本地模板。 */
@@ -53,10 +48,14 @@ async function check(entry) {
   const {url,server}=live ? {url:site.origin}:await preview(site);
   const errors=[];
   try {
+    await verifyWithoutScripts(url,site);
     for(const width of [1440,390]) {
       const page=await browser.newPage({viewport:{width,height:width>600?955:870},deviceScaleFactor:width>600?0.65:1});
       page.setDefaultTimeout(9000);
       page.on("pageerror",error=>errors.push(error.message));
+      page.on("request",request=>{
+        if(/\/api\/(payment\/time-plans|system\/app-config)/.test(request.url())) errors.push("网页仍在请求套餐或赠金");
+      });
       for(const p of pagesFor(site)) {
         const result=await page.goto(url+p.path);
         assert.equal(result.status(),200,url+p.path);
@@ -88,11 +87,11 @@ async function check(entry) {
           }
         }
       }
-      if(!live && width===390 && site.domain==="lietou") await verifyFallback(page,url);
+
       await page.close();
     }
     assert.deepEqual(errors,[]);
-    console.log(site.name,url,"双端已验证");
+    console.log(site.name,url,"双端及禁用脚本的价格已验证");
   } finally {server?.close();}
 }
 try {
