@@ -218,8 +218,8 @@ func (f *Flow) processConversation(ctx context.Context, prepared shared.Prepared
 		return err
 	}
 	pageSnapshot.ResumeOfferMessageID = visibleResumeOffer(pageSnapshot)
-	if pageSnapshot.ResumeOfferMessageID != "" && positionErr != nil {
-		// 未启用岗位的简历邀请沿用人工处理水位；列表清掉红点后，恢复队列也不能反复打开同一会话。
+	if positionErr != nil && (pageSnapshot.ResumeOfferMessageID != "" || pageSnapshot.ResumeCardAvailable && strings.TrimSpace(pageSnapshot.CommunicationPosition) == "") {
+		// 没有可见岗位的简历卡片、未启用岗位的邀请只登记人工处理，不排附件待办。
 		key := ""
 		if len(pending) > 0 {
 			last := pending[len(pending)-1]

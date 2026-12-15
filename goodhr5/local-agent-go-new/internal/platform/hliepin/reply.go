@@ -56,10 +56,29 @@ func (r *Runtime) OpenAutoReplyConversation(ctx context.Context, browser model.B
 	if err != nil {
 		return model.AutoReplyConversationSnapshot{}, err
 	}
-	if err = r.checkDelivery(ctx, browser, cfg, snapshot); err != nil {
+	if err = r.checkOpenedConversation(ctx, browser, cfg, snapshot); err != nil {
 		return model.AutoReplyConversationSnapshot{}, err
 	}
 	return snapshot, nil
+}
+
+// checkOpenedConversation 对无沟通职位的来信只允许采集并交给主流程转人工，发送及下载始终要求真实岗位。
+func (r *Runtime) checkOpenedConversation(ctx context.Context, b model.Browser, cfg model.Config, s model.AutoReplyConversationSnapshot) error {
+	if s.CommunicationPosition != "" || s.Conversation.CommunicationPosition != "" {
+		return r.checkDelivery(ctx, b, cfg, s)
+	}
+	if err := r.VerifyAutoReplyConversationIdentity(ctx, b, cfg, s); err != nil {
+		return err
+	}
+	// 首次读头部及读完历史后都未显示岗位时才允许转人工，中途出现岗位不能归入原快照。
+	position, _, err := common.ReadOptional(ctx, b, cfg, "message.current_position")
+	if err != nil {
+		return err
+	}
+	if cleanHLiepinAutoReplyPosition(position) != "" {
+		return fmt.Errorf("读取来信时沟通岗位出现了变化，先不回复")
+	}
+	return nil
 }
 
 // ReadAutoReplyMessages 读取猎聘猎头端当前聊天框的差量消息。
@@ -155,6 +174,10 @@ func (r *Runtime) ReadLatestAutoReplyMessage(ctx context.Context, browser model.
 
 // ReadOpenAutoReplyLatestMessage 仅在猎聘猎头端目标聊天框仍打开时读取最新消息。
 func (r *Runtime) ReadOpenAutoReplyLatestMessage(ctx context.Context, browser model.Browser, cfg model.Config, snapshot model.AutoReplyConversationSnapshot) (model.ConversationMessage, bool, error) {
+	// 无岗位来信已走人工处理，下一轮从新未读重新进入，不把它当作可复用的发送窗口。
+	if strings.TrimSpace(snapshot.CommunicationPosition) == "" {
+		return model.ConversationMessage{}, false, nil
+	}
 	latest, opened, err := common.ReadOpenLatestConfiguredAutoReplyMessage(ctx, browser, cfg, hliepinAutoReplyAdapter, snapshot)
 	if err != nil || !opened {
 		return model.ConversationMessage{}, false, err
