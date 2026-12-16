@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const maxPositionLogsPerPosition = 1000
+const maxPositionLogsPerUser = 1000
 
 // PositionLog 表示一条云端岗位日志摘要。
 type PositionLog struct {
@@ -67,8 +67,8 @@ func (s *MemoryPositionLogStore) ReplacePositionLogs(positionID, userEmail strin
 			kept = append(kept, item)
 		}
 	}
-	if len(logs) > maxPositionLogsPerPosition {
-		logs = logs[len(logs)-maxPositionLogsPerPosition:]
+	if len(logs) > maxPositionLogsPerUser {
+		logs = logs[len(logs)-maxPositionLogsPerUser:]
 	}
 	for _, item := range logs {
 		item.PositionID, item.UserEmail, item.ID = positionID, userEmail, s.nextID()
@@ -78,12 +78,8 @@ func (s *MemoryPositionLogStore) ReplacePositionLogs(positionID, userEmail strin
 		kept = append(kept, item)
 	}
 	s.logs = kept
+	s.trimPositionLogsLocked(userEmail, 0)
 	return nil
-}
-
-// PositionLogFlushStore 定义岗位日志缓存落库能力。
-type PositionLogFlushStore interface {
-	FlushPositionLogs(positionID, userEmail string) error
 }
 
 // MemoryPositionLogStore 提供开发期使用的内存岗位日志存储。
@@ -121,7 +117,7 @@ func (s *MemoryPositionLogStore) AddPositionLog(log PositionLog) (PositionLog, e
 	if log.Level == "" {
 		log.Level = "info"
 	}
-	s.trimPositionLogsLocked(log.PositionID, log.UserEmail, 1)
+	s.trimPositionLogsLocked(log.UserEmail, 1)
 	s.logs = append(s.logs, log)
 	return log, nil
 }
@@ -201,20 +197,20 @@ func (s *MemoryPositionLogStore) SummarizePositionCounts(tenantID, userEmail str
 }
 
 // trimPositionLogsLocked 写入前检查内存日志数量，超过上限时删除最早日志。
-func (s *MemoryPositionLogStore) trimPositionLogsLocked(positionID string, userEmail string, incoming int) {
+func (s *MemoryPositionLogStore) trimPositionLogsLocked(userEmail string, incoming int) {
 	count := 0
 	for _, item := range s.logs {
-		if item.PositionID == positionID && item.UserEmail == userEmail {
+		if item.UserEmail == userEmail {
 			count++
 		}
 	}
-	removeCount := count + incoming - maxPositionLogsPerPosition
+	removeCount := count + incoming - maxPositionLogsPerUser
 	if removeCount <= 0 {
 		return
 	}
 	targets := make([]PositionLog, 0, count)
 	for _, item := range s.logs {
-		if item.PositionID == positionID && item.UserEmail == userEmail {
+		if item.UserEmail == userEmail {
 			targets = append(targets, item)
 		}
 	}

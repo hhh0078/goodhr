@@ -11,7 +11,10 @@ import (
 )
 
 // postgresSystemStatistics 仅查询云端业务表，不访问本地浏览器或招聘平台。
-type postgresSystemStatistics struct{ db *sql.DB }
+type postgresSystemStatistics struct {
+	db      *sql.DB
+	runtime *RedisPositionLogStore
+}
 
 // Summary 在同一个只读事务读取汇总与图表，期间数据和当前快照分别返回。
 func (s *postgresSystemStatistics) Summary(ctx context.Context, start, end, now time.Time) (SystemStatistics, error) {
@@ -49,7 +52,15 @@ func (s *postgresSystemStatistics) Summary(ctx context.Context, start, end, now 
 	if err = statisticsCoverage(ctx, tx, &r, start); err != nil {
 		return r, err
 	}
-	return r, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return r, err
+	}
+	if s.runtime != nil {
+		if err := s.addRuntimeStatistics(ctx, &r, start, end); err != nil {
+			r.Warnings = append(r.Warnings, "运行日志暂时没读全，错误统计可能偏少。")
+		}
+	}
+	return r, nil
 }
 
 // statisticsCurrent 读取当前总量和真实本金/赠送余额，不套用用户管理页的固定赠送估算。

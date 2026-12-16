@@ -240,12 +240,12 @@ func TestResumeVectorsRechecksVersionsAndEligibility(t *testing.T) {
 		t.Fatal("旧版本被当成当前完成")
 	}
 	service.persistent = true
-	if eligible, _ := service.eligibility(scope); eligible {
+	if eligible, _ := service.eligibility(t.Context(), scope); eligible {
 		t.Fatal("无Redis生产环境允许付费")
 	}
 	service.persistent = false
 	_, _ = service.wallet.aiConfigs.SaveUserConfig(candidate.UserEmail, AIConfig{BaseURL: "https://external.test/goodhr.example.com", APIKey: "embedding-user-key", Enabled: true})
-	if eligible, _ := service.eligibility(scope); eligible {
+	if eligible, _ := service.eligibility(t.Context(), scope); eligible {
 		t.Fatal("外部AI配置允许生成内置向量")
 	}
 }

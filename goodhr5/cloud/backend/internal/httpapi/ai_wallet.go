@@ -85,7 +85,7 @@ type AIWalletStore interface {
 	// UsageUnitsBetween 汇总时间区间内全部用户的 AI 调用扣费，单位为 0.0001 元，左闭右开。
 	UsageUnitsBetween(start time.Time, end time.Time) (int64, error)
 	// UserEmailByAIKey 通过用户专属 AI Key 找到账号邮箱。
-	UserEmailByAIKey(apiKey string) (string, error)
+	UserEmailByAIKey(ctx context.Context, apiKey string) (string, error)
 }
 
 // builtinAIConfig 表示 system.app_config 中的内置 AI 配置。
@@ -321,19 +321,13 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusUnauthorized, "missing ai key")
 		return
 	}
-	email, err := s.wallet.UserEmailByAIKey(apiKey)
-	if err != nil {
+	email, funding, balance, cachedConfig, err := s.chatAccount(r.Context(), apiKey)
+	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusUnauthorized, "AI Key 不太对，我先不敢乱花钱。")
 		return
 	}
-	funding, err := captureAIUsageFunding(s.wallet, email)
 	if err != nil {
-		writeError(w, 503, "套餐额度暂时没查清楚，请稍后再试")
-		return
-	}
-	balance, err := balanceForFunding(s.wallet, email, funding)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed load ai balance")
+		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	if balance <= 0 {
@@ -345,7 +339,12 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "failed read ai request")
 		return
 	}
-	cfg, err := s.loadBuiltinAIConfig()
+	var cfg builtinAIConfig
+	if cachedConfig != nil {
+		cfg = *cachedConfig
+	} else {
+		cfg, err = s.loadBuiltinAIConfig()
+	}
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, ErrBuiltinAIConfigUnavailable.Error())
 		return
@@ -383,6 +382,7 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 	resp, err := doServerAIRequest(s.httpClient, req, serverAIRequestOptions{
 		ProfileTrace: profileTrace, Fallback: cfg.Fallback, PrimaryCooldown: &s.primaryCooldown, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
 		Before: func(attempt int) error {
+			// 仍在实际发出请求前复核原账期，防止读取请求体期间发生退款、扣款或到期。
 			balance, balanceErr := balanceForFunding(s.wallet, email, funding)
 			if balanceErr != nil {
 				return &serverAIRequestError{Attempts: attempt - 1, Status: 422, Reason: "balance_unavailable"}
@@ -711,8 +711,13 @@ func loadBuiltinAIConfig(systemConfigs SystemConfigStore) (builtinAIConfig, erro
 		}
 		return builtinAIConfig{}, fmt.Errorf("%w: %v", ErrBuiltinAIConfigUnavailable, err)
 	}
+	return parseBuiltinAIConfig(cfg, item.ConfigValue)
+}
+
+// parseBuiltinAIConfig 复用原有默认值和主备模型校验，不把上游凭据存入 Redis。
+func parseBuiltinAIConfig(cfg builtinAIConfig, value string) (builtinAIConfig, error) {
 	var app map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(item.ConfigValue), &app); err != nil {
+	if err := json.Unmarshal([]byte(value), &app); err != nil {
 		return builtinAIConfig{}, fmt.Errorf("%w: %v", ErrBuiltinAIConfigUnavailable, err)
 	}
 	if app == nil {
@@ -906,7 +911,7 @@ func (s *MemoryAIWalletStore) UsageUnitsBetween(start time.Time, end time.Time) 
 }
 
 // UserEmailByAIKey 通过内存 AI Key 查找用户邮箱。
-func (s *MemoryAIWalletStore) UserEmailByAIKey(apiKey string) (string, error) {
+func (s *MemoryAIWalletStore) UserEmailByAIKey(_ context.Context, apiKey string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	email, ok := s.aiKeys[apiKey]
@@ -925,6 +930,7 @@ func (s *MemoryAIWalletStore) BindAIKey(apiKey string, email string) {
 
 // PostgresAIWalletStore 使用 PostgreSQL 保存 AI 钱包数据。
 type PostgresAIWalletStore struct {
+	accountCache *aiAccountCache
 	timePackages AITimeStore
 	db           *sql.DB
 }
@@ -1032,23 +1038,6 @@ func (s *PostgresAIWalletStore) UsageUnitsBetween(start time.Time, end time.Time
 		return 0, errors.New("历史消费按日汇总，请使用完整北京时间日期查询")
 	}
 	return units, err
-}
-
-// UserEmailByAIKey 通过 PostgreSQL 中的 AI Key 查找用户邮箱。
-func (s *PostgresAIWalletStore) UserEmailByAIKey(apiKey string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	var email string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT u.email
-		FROM user_ai_configs ai
-		INNER JOIN users u ON u.id=ai.user_id
-		WHERE ai.api_key_encrypted=$1 AND ai.enabled=true
-	`, apiKey).Scan(&email)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return email, err
 }
 
 // generateBuiltinAIKey 生成用户专属内置 AI Key。

@@ -1,4 +1,4 @@
-// 本文件验证同账号跨设备的启动互斥及猎聘故障日志从 HTTP 写入 PostgreSQL 后可通过分享读取。
+// 本文件验证同账号跨设备的启动互斥及猎聘故障日志从 HTTP 写入 Redis 后可通过分享读取。
 package httpapi
 
 import (
@@ -40,7 +40,10 @@ func TestPositionStartAndGreetingDiagnosticsPostgres(t *testing.T) {
 	target.RawQuery = q.Encode()
 	t.Chdir(filepath.Join("..", ".."))
 	t.Setenv("GOODHR_PG_DSN", target.String())
-	t.Setenv("GOODHR_REDIS_ADDR", "")
+	redisClient := vectorRedisForTest(t)
+	t.Setenv("GOODHR_REDIS_ADDR", redisClient.Options().Addr)
+	t.Setenv("GOODHR_REDIS_PASSWORD", "")
+	t.Setenv("GOODHR_REDIS_DB", "0")
 	t.Setenv("GOODHR_SMTP_HOST", "")
 	server := mustNewServer(t)
 	routes := server.Routes()
@@ -97,10 +100,13 @@ func TestPositionStartAndGreetingDiagnosticsPostgres(t *testing.T) {
 	if res.Code != 200 {
 		t.Fatalf("诊断日志没进入云端接口：%d %s", res.Code, res.Body)
 	}
-	var stored string
-	if err = db.QueryRow("SELECT message FROM "+schema+".position_logs WHERE position_id=$1 AND level='error'", running).Scan(&stored); err != nil ||
-		!strings.Contains(stored, "observed_y_delta") || !strings.Contains(stored, "same_display_title_after_failure") {
-		t.Fatalf("PostgreSQL 缺少滚动或定位明细：%v %s", err, stored)
+	read := httptest.NewRequest(http.MethodGet, logPath, nil)
+	read.Header.Set("Authorization", "Bearer "+token)
+	result := httptest.NewRecorder()
+	routes.ServeHTTP(result, read)
+	stored := result.Body.String()
+	if result.Code != 200 || !strings.Contains(stored, "observed_y_delta") || !strings.Contains(stored, "same_display_title_after_failure") {
+		t.Fatalf("Redis 缺少滚动或定位明细：%s", stored)
 	}
 	share := postPositionExecutionForTest(t, routes, token, logPath+"/share", `{}`)
 	var grant struct {

@@ -34,6 +34,14 @@ func NewPositionLogService(auth *AuthService, positions PositionStore, logStore 
 	}
 }
 
+// positionLogOwner 管理员操作同团队岗位时，始终使用经权限校验的真实岗位所有者。
+func positionLogOwner(position Position, fallback string) string {
+	if value := strings.TrimSpace(position.UserEmail); value != "" {
+		return value
+	}
+	return fallback
+}
+
 // WriteLog 写入岗位日志摘要（内部调用，不验证 session）。
 func (s *PositionLogService) WriteLog(positionID, userEmail, level, message string) error {
 	_, err := s.logStore.AddPositionLog(PositionLog{
@@ -43,15 +51,6 @@ func (s *PositionLogService) WriteLog(positionID, userEmail, level, message stri
 		Message:    message,
 	})
 	return err
-}
-
-// FlushLogs 将指定岗位的缓存日志写入持久化存储。
-func (s *PositionLogService) FlushLogs(positionID, userEmail string) error {
-	flusher, ok := s.logStore.(PositionLogFlushStore)
-	if !ok {
-		return nil
-	}
-	return flusher.FlushPositionLogs(positionID, userEmail)
 }
 
 // Collection 按请求方法处理岗位日志集合资源。
@@ -85,7 +84,8 @@ func (s *PositionLogService) Add(w http.ResponseWriter, r *http.Request) {
 	tenantID, isAdmin := s.getTenantInfo(session.Email)
 
 	// 调用岗位存储确认岗位归属，避免写入其他用户岗位日志。
-	if _, err := s.positions.PositionByID(tenantID, session.Email, positionID, isAdmin); errors.Is(err, ErrNotFound) {
+	position, err := s.positions.PositionByID(tenantID, session.Email, positionID, isAdmin)
+	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "position not found")
 		return
 	} else if err != nil {
@@ -108,7 +108,7 @@ func (s *PositionLogService) Add(w http.ResponseWriter, r *http.Request) {
 	// 调用岗位日志存储写入摘要，候选人详情仍保存在本地 Agent。
 	log, err := s.logStore.AddPositionLog(PositionLog{
 		PositionID: positionID,
-		UserEmail:  session.Email,
+		UserEmail:  positionLogOwner(position, session.Email),
 		Level:      strings.TrimSpace(req.Level),
 		Message:    message,
 	})
@@ -138,7 +138,8 @@ func (s *PositionLogService) List(w http.ResponseWriter, r *http.Request) {
 	tenantID, isAdmin := s.getTenantInfo(session.Email)
 
 	// 调用岗位存储确认岗位归属，避免读取其他用户岗位日志。
-	if _, err := s.positions.PositionByID(tenantID, session.Email, positionID, isAdmin); errors.Is(err, ErrNotFound) {
+	position, err := s.positions.PositionByID(tenantID, session.Email, positionID, isAdmin)
+	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "position not found")
 		return
 	} else if err != nil {
@@ -153,7 +154,7 @@ func (s *PositionLogService) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	logs, hasMore, err := s.listPositionLogs(tenantID, session.Email, positionID, isAdmin, logQuery)
+	logs, hasMore, err := s.listPositionLogs(tenantID, positionLogOwner(position, session.Email), positionID, isAdmin, logQuery)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list position logs")
 		return
@@ -206,7 +207,7 @@ func (s *PositionLogService) Clear(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.logStore.ClearPositionLogs(tenantID, session.Email, positionID, isAdmin); err != nil {
+	if err := s.logStore.ClearPositionLogs(tenantID, positionLogOwner(position, session.Email), positionID, isAdmin); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to clear position logs")
 		return
 	}
@@ -247,8 +248,8 @@ func normalizePositionLogLimit(limit int) int {
 	if limit <= 0 {
 		return 100
 	}
-	if limit > maxPositionLogsPerPosition {
-		return maxPositionLogsPerPosition
+	if limit > maxPositionLogsPerUser {
+		return maxPositionLogsPerUser
 	}
 	return limit
 }

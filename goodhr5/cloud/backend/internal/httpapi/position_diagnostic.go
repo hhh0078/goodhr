@@ -76,8 +76,8 @@ func (s *PositionLogService) Replace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "logs are required")
 		return
 	}
-	if len(body.Logs) > maxPositionLogsPerPosition {
-		body.Logs = body.Logs[len(body.Logs)-maxPositionLogsPerPosition:]
+	if len(body.Logs) > maxPositionLogsPerUser {
+		body.Logs = body.Logs[len(body.Logs)-maxPositionLogsPerUser:]
 	}
 	items := make([]PositionLog, 0, len(body.Logs))
 	for _, event := range body.Logs {

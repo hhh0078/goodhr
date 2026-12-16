@@ -287,7 +287,7 @@ func (s *AssistantService) recommend(ctx context.Context, scope CandidateLibrary
 		return nil, err
 	}
 	source := assistantJobSource(job, preferences)
-	cfg, err := s.builtinForScope(scope)
+	cfg, err := s.builtinForScope(ctx, scope)
 	if err != nil {
 		return nil, err
 	}

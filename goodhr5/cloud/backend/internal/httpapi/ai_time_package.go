@@ -128,6 +128,19 @@ func routeTimeAdjustment(store AITimeStore, record AIWalletRecord) (int64, bool,
 
 // balanceForFunding 在重试前检查同一账期，不借用新套餐或按量本金继续旧请求。
 func balanceForFunding(wallet AIWalletStore, email string, funding aiUsageFunding) (int64, error) {
+	// 实际发请求前只读复核原账期，避免每次先写用户行或开启整套套餐写事务。到期回收仍由原清理和账本处理。
+	if pg, ok := wallet.(*PostgresAIWalletStore); ok && pg.accountCache != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		var balance int64
+		var err error
+		if funding.AccountID == "" {
+			err = pg.db.QueryRowContext(ctx, `SELECT ai_balance_units FROM users WHERE email=$1`, email).Scan(&balance)
+		} else {
+			err = pg.db.QueryRowContext(ctx, `SELECT CASE WHEN expires_at>statement_timestamp() THEN balance_units ELSE 0 END FROM ai_time_accounts WHERE user_email=$1 AND id=$2`, email, funding.AccountID).Scan(&balance)
+		}
+		return balance, err
+	}
 	if funding.AccountID != "" {
 		store := timeStoreOf(wallet)
 		if store == nil {

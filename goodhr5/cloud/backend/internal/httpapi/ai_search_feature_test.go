@@ -46,7 +46,7 @@ func TestAISearchPauseStopsPaidRequests(t *testing.T) {
 	if _, err := server.aiWallet.EmbedForUser(context.Background(), scope.UserEmail, []string{"合成测试"}); err == nil {
 		t.Fatal("内部向量调用绕过暂停")
 	}
-	if _, err := server.assistant.builtinForScope(scope); err == nil {
+	if _, err := server.assistant.builtinForScope(t.Context(), scope); err == nil {
 		t.Fatal("后台助手调用绕过暂停")
 	}
 	status, _ := candidateTestRequest(t, routes, token, http.MethodPost, "/api/assistant/references/validate", map[string]any{"references": []any{}})

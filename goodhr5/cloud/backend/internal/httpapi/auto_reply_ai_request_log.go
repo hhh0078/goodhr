@@ -64,7 +64,7 @@ func (s *PostgresAutoReplyStore) aiRequestPositionLogs(tenantID, owner, position
 		JOIN positions p ON p.user_id=u.id AND p.id::text=$3
 		WHERE e.tenant_id=$1 AND u.email=$2 AND e.kind='runtime_events'
 		AND e.payload->>'title'='ai_request_attempt' AND e.payload->>'position_id'=p.id::text
-		ORDER BY e.updated_at DESC,e.id DESC LIMIT $4`, tenantID, owner, positionID, maxPositionLogsPerPosition)
+		ORDER BY e.updated_at DESC,e.id DESC LIMIT $4`, tenantID, owner, positionID, maxPositionLogsPerUser)
 	if err != nil {
 		return nil, err
 	}

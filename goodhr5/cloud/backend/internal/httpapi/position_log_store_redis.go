@@ -1,247 +1,245 @@
-// 本文件负责提供岗位运行期日志 Redis 缓存，并在岗位结束时批量落库。
+// 本文件把同一账号全部岗位和浏览器日志放在一个 Redis 有序集合，追加后原子裁剪并刷新三天有效期。
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"sort"
+	"errors"
+	"io"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-const positionLogRedisTTL = 24 * time.Hour
+const positionLogRedisTTL = 72 * time.Hour
+const runtimeLogPrefix = "goodhr:runtime:v2:"
 
-// RedisPositionLogStore 将岗位日志先写入 Redis，读取时优先读取缓存。
+// RedisPositionLogStore 只存短期日志。主动生成的分享快照独立于运行记录。
 type RedisPositionLogStore struct {
-	client     *redis.Client
-	persistent PositionLogStore
-	now        func() time.Time
+	client *redis.Client
+	shares PositionLogShareStore
 }
 
-// NewRedisPositionLogStore 创建 Redis 岗位日志缓存存储。
-func NewRedisPositionLogStore(addr string, password string, db int, persistent PositionLogStore) *RedisPositionLogStore {
-	return &RedisPositionLogStore{
-		client: redis.NewClient(&redis.Options{
-			Addr:     addr,
-			Password: password,
-			DB:       db,
-		}),
-		persistent: persistent,
-		now:        time.Now,
+// NewRedisPositionLogStore 复用现有 Redis 地址，不再将运行日志回写数据库。
+func NewRedisPositionLogStore(addr, password string, db int, shares PositionLogShareStore) *RedisPositionLogStore {
+	return &RedisPositionLogStore{client: redis.NewClient(&redis.Options{Addr: addr, Password: password, DB: db, MaxRetries: -1, ContextTimeoutEnabled: true}), shares: shares}
+}
+
+// positionLogCacheKey 按登录账号隔离全部岗位，Redis 键名不包含邮箱。
+func positionLogCacheKey(email string) string {
+	sum := sha256.Sum256([]byte(email))
+	return runtimeLogPrefix + hex.EncodeToString(sum[:])
+}
+
+// runtimeLogHeader 仅保存筛选所需信息，管理员翻页无需解压全部日志。
+type runtimeLogHeader struct {
+	ID, PositionID, Level, Category string
+	Time                            time.Time
+	Browser                         bool
+	Action                          string
+}
+
+// runtimeEncoders 复用压缩缓冲，避免一次上传千条诊断时重复分配大块内存。
+var runtimeEncoders = sync.Pool{New: func() any {
+	w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return w
+}}
+
+// encodeRuntimeLog 把来源与岗位放在固定前缀，便于只替换一个岗位。大段诊断正文压缩后存放。
+func encodeRuntimeLog(h runtimeLogHeader, message string) (string, error) {
+	prefix := "p:" + h.PositionID + ":"
+	if h.Browser {
+		prefix = "b:" + h.PositionID + ":"
 	}
-}
-
-// ReplacePositionLogs 先原子覆盖持久层，再移除该岗位旧缓存。
-func (s *RedisPositionLogStore) ReplacePositionLogs(positionID, userEmail string, logs []PositionLog) error {
-	if err := s.persistent.ReplacePositionLogs(positionID, userEmail, logs); err != nil {
-		return err
+	raw, err := json.Marshal(h)
+	if err != nil {
+		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return s.client.Del(ctx, positionLogCacheKey(positionID)).Err()
+	head := prefix + string(raw) + "\n"
+	if len(message) < 768 {
+		return head + "t" + message, nil
+	}
+	var buf bytes.Buffer
+	zw := runtimeEncoders.Get().(*gzip.Writer)
+	zw.Reset(&buf)
+	defer func() { zw.Reset(io.Discard); runtimeEncoders.Put(zw) }()
+	if _, err = io.WriteString(zw, message); err != nil {
+		return "", err
+	}
+	if err = zw.Close(); err != nil {
+		return "", err
+	}
+	return head + "z" + buf.String(), nil
 }
 
-// AddPositionLog 将岗位日志写入 Redis 缓存，并限制单岗位最多 1000 条。
-func (s *RedisPositionLogStore) AddPositionLog(log PositionLog) (PositionLog, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+// decodeLogBody 限制解压上限与原诊断上传上限一致，损坏的单条日志不影响其他记录。
+func decodeLogBody(body string) (string, error) {
+	if strings.HasPrefix(body, "t") {
+		return body[1:], nil
+	}
+	if !strings.HasPrefix(body, "z") {
+		return "", errors.New("日志格式不正确")
+	}
+	r, err := gzip.NewReader(strings.NewReader(body[1:]))
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	raw, err := io.ReadAll(io.LimitReader(r, 64<<20+1))
+	if len(raw) > 64<<20 {
+		return "", errors.New("日志超过上限")
+	}
+	return string(raw), err
+}
 
+// splitLogHeader 解析内部头部，正文始终按二进制处理。
+func splitLogHeader(member string) (h runtimeLogHeader, body string, ok bool) {
+	head, body, _ := strings.Cut(member, "\n")
+	_, head, _ = strings.Cut(head, ":")
+	_, head, ok = strings.Cut(head, ":")
+	ok = ok && json.Unmarshal([]byte(head), &h) == nil
+	return h, body, ok
+}
+
+// 追加、替换、单岗清理、裁剪和续期不可交错。只清理时保留其他岗位剩余的过期时间。
+var writeRuntimeLogs = redis.NewScript(`
+local prefix=ARGV[1]
+if prefix~='' then
+ for _,v in ipairs(redis.call('ZRANGE',KEYS[1],0,-1)) do
+  if string.sub(v,1,#prefix)==prefix then redis.call('ZREM',KEYS[1],v) end
+ end
+end
+if #ARGV>3 then
+ for i=4,#ARGV,2 do redis.call('ZADD',KEYS[1],ARGV[i],ARGV[i+1]) end
+ redis.call('ZREMRANGEBYRANK',KEYS[1],0,-tonumber(ARGV[2])-1)
+ redis.call('EXPIRE',KEYS[1],ARGV[3])
+end
+return 1`)
+
+// write 只处理当前账号。批量诊断替换不会覆盖其他岗位和浏览器的独立事件。
+func (s *RedisPositionLogStore) write(ctx context.Context, email, replace string, items []runtimeLogHeader, messages []string) error {
+	if email == "" || len(items) != len(messages) {
+		return errors.New("日志账号或条数不正确")
+	}
+	args := []any{replace, maxPositionLogsPerUser, int(positionLogRedisTTL / time.Second)}
+	for i, h := range items {
+		member, err := encodeRuntimeLog(h, messages[i])
+		if err != nil {
+			return err
+		}
+		args = append(args, h.Time.UnixMicro(), member)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	return writeRuntimeLogs.Run(ctx, s.client, []string{positionLogCacheKey(email)}, args...).Err()
+}
+
+// positionHeader 规范原岗位日志的事件编号、时间和级别，保留前端字段。
+func positionHeader(log *PositionLog) runtimeLogHeader {
+	if log.ID == "" {
+		log.ID = newWSMessageID()
+	}
 	if log.CreatedAt.IsZero() {
-		log.CreatedAt = s.now().UTC()
+		log.CreatedAt = time.Now().UTC()
 	}
 	if log.Level == "" {
 		log.Level = "info"
 	}
-	if log.ID == "" {
-		log.ID = "position_log_cache_" + strconv.FormatInt(log.CreatedAt.UnixNano(), 10)
+	category := "运行"
+	if log.Level == "error" {
+		category = "错误"
 	}
-	key := positionLogCacheKey(log.PositionID)
-	body, err := json.Marshal(log)
-	if err != nil {
-		return PositionLog{}, err
+	if strings.Contains(log.Message, `"category":"异常退出"`) {
+		category = "异常退出"
 	}
-	pipeline := s.client.TxPipeline()
-	pipeline.RPush(ctx, key, body)
-	pipeline.LTrim(ctx, key, -maxPositionLogsPerPosition, -1)
-	pipeline.Expire(ctx, key, positionLogRedisTTL)
-	if _, err := pipeline.Exec(ctx); err != nil {
-		return PositionLog{}, err
-	}
-	return log, nil
+	return runtimeLogHeader{ID: log.ID, PositionID: log.PositionID, Level: log.Level, Category: category, Time: log.CreatedAt}
 }
 
-// ListPositionLogs 优先从 Redis 增量读取岗位日志，缓存不存在时读取持久化存储。
-func (s *RedisPositionLogStore) ListPositionLogs(tenantID, userEmail, positionID string, isAdmin bool, query PositionLogQuery) ([]PositionLog, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+// AddPositionLog 追加一条岗位记录。
+func (s *RedisPositionLogStore) AddPositionLog(item PositionLog) (PositionLog, error) {
+	h := positionHeader(&item)
+	return item, s.write(context.Background(), item.UserEmail, "", []runtimeLogHeader{h}, []string{item.Message})
+}
+
+// ReplacePositionLogs 只替换上传岗位的诊断快照，重复上传不叠加。
+func (s *RedisPositionLogStore) ReplacePositionLogs(positionID, email string, logs []PositionLog) error {
+	headers := make([]runtimeLogHeader, 0, len(logs))
+	messages := make([]string, 0, len(logs))
+	for _, item := range logs {
+		item.PositionID = positionID
+		headers = append(headers, positionHeader(&item))
+		messages = append(messages, item.Message)
+	}
+	return s.write(context.Background(), email, "p:"+positionID+":", headers, messages)
+}
+
+// ClearPositionLogs 仅清除指定岗位可见的诊断日志，后台浏览器事件不会混入共享页面。
+func (s *RedisPositionLogStore) ClearPositionLogs(tenantID, email, positionID string, isAdmin bool) error {
+	return s.write(context.Background(), email, "p:"+positionID+":", nil, nil)
+}
+
+// positionItems 按账号和时间读取，跳过后台专用事件和其他岗位，避免把浏览器日志发给候选人或分享页。
+func (s *RedisPositionLogStore) positionItems(email, positionID string, q PositionLogQuery) ([]PositionLog, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-
-	key := positionLogCacheKey(positionID)
-	count, err := s.client.LLen(ctx, key).Result()
-	if err != nil {
-		return nil, false, err
+	bounds := &redis.ZRangeBy{Min: "-inf", Max: "+inf"}
+	if q.Since != nil {
+		bounds.Min = strconv.FormatInt(q.Since.UnixMicro(), 10)
 	}
-	if count == 0 {
-		return s.persistent.ListPositionLogs(tenantID, userEmail, positionID, isAdmin, query)
+	if q.Before != nil {
+		bounds.Max = strconv.FormatInt(q.Before.UnixMicro(), 10)
 	}
-	logs, err := s.cachedPositionLogs(ctx, key)
-	if err != nil {
-		return nil, false, err
-	}
-	matches := matchingPositionLogs(logs, userEmail, positionID, isAdmin, query)
-	limit := normalizePositionLogLimit(query.Limit)
-	if query.Since != nil {
-		return limitPositionLogs(matches, limit), len(matches) > limit, nil
-	}
-	if len(matches) >= limit {
-		return matches[:limit], true, nil
-	}
-	merged := append([]PositionLog{}, matches...)
-	nextQuery := query
-	nextQuery.Limit = limit - len(merged)
-	if len(matches) > 0 {
-		oldest := matches[len(matches)-1].CreatedAt
-		nextQuery.Before = &oldest
-	}
-	persistentLogs, persistentHasMore, err := s.persistent.ListPositionLogs(tenantID, userEmail, positionID, isAdmin, nextQuery)
-	if err != nil {
-		return nil, false, err
-	}
-	merged = append(merged, persistentLogs...)
-	return merged, persistentHasMore, nil
-}
-
-// ClearPositionLogs 同时清空 Redis 缓存和持久化数据库中的岗位日志。
-func (s *RedisPositionLogStore) ClearPositionLogs(tenantID, userEmail, positionID string, isAdmin bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	if err := s.client.Del(ctx, positionLogCacheKey(positionID)).Err(); err != nil {
-		return err
-	}
-	return s.persistent.ClearPositionLogs(tenantID, userEmail, positionID, isAdmin)
-}
-
-// SummarizePositionCounts 汇总数据库和 Redis 缓存中的岗位日志统计。
-func (s *RedisPositionLogStore) SummarizePositionCounts(tenantID, userEmail string, isAdmin bool, since *time.Time) (map[string]PositionCountSummary, error) {
-	result, err := s.persistent.SummarizePositionCounts(tenantID, userEmail, isAdmin, since)
+	rows, err := s.client.ZRevRangeByScore(ctx, positionLogCacheKey(email), bounds).Result()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	iter := s.client.Scan(ctx, 0, "position_logs:*", 100).Iterator()
-	for iter.Next(ctx) {
-		logs, err := s.cachedPositionLogs(ctx, iter.Val())
+	items := []PositionLog{}
+	for _, r := range rows {
+		if !strings.HasPrefix(r, "p:") {
+			continue
+		}
+		h, body, ok := splitLogHeader(r)
+		if !ok || h.Browser || (positionID != "" && h.PositionID != positionID) || (q.Since != nil && h.Time.Before(*q.Since)) || (q.Before != nil && !h.Time.Before(*q.Before)) {
+			continue
+		}
+		msg, err := decodeLogBody(body)
 		if err != nil {
-			return nil, err
+			continue
 		}
-		addPositionLogSummary(result, logs, userEmail, isAdmin, since)
+		items = append(items, PositionLog{ID: h.ID, Level: h.Level, Message: msg, CreatedAt: h.Time, PositionID: h.PositionID, UserEmail: email})
 	}
-	return result, iter.Err()
+	return items, nil
 }
 
-// FlushPositionLogs 将 Redis 中指定岗位日志写入持久化存储，并清空缓存。
-func (s *RedisPositionLogStore) FlushPositionLogs(positionID, userEmail string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	key := positionLogCacheKey(positionID)
-	logs, err := s.cachedPositionLogs(ctx, key)
-	if err != nil {
-		return err
+// ListPositionLogs 在单用户集合内分页，管理员的岗位归属由上层权限检查确定。
+func (s *RedisPositionLogStore) ListPositionLogs(tenantID, email, positionID string, isAdmin bool, q PositionLogQuery) ([]PositionLog, bool, error) {
+	items, err := s.positionItems(email, positionID, q)
+	limit := normalizePositionLogLimit(q.Limit)
+	if len(items) > limit {
+		return items[:limit], true, err
 	}
-	sort.SliceStable(logs, func(i, j int) bool {
-		return logs[i].CreatedAt.Before(logs[j].CreatedAt)
-	})
-	for _, item := range logs {
-		if item.PositionID != positionID || item.UserEmail != userEmail {
-			continue
-		}
-		if _, err := s.persistent.AddPositionLog(item); err != nil {
-			return err
-		}
-	}
-	return s.client.Del(ctx, key).Err()
+	return items, false, err
 }
 
-// cachedPositionLogs 读取 Redis 中某个岗位的全部缓存日志。
-func (s *RedisPositionLogStore) cachedPositionLogs(ctx context.Context, key string) ([]PositionLog, error) {
-	values, err := s.client.LRange(ctx, key, 0, -1).Result()
-	if err != nil {
-		return nil, err
+// SummarizePositionCounts 只汇总指定账号，不在普通请求中扫描所有租户。
+func (s *RedisPositionLogStore) SummarizePositionCounts(tenantID, email string, isAdmin bool, since *time.Time) (map[string]PositionCountSummary, error) {
+	items, err := s.positionItems(email, "", PositionLogQuery{Since: since})
+	result := map[string]PositionCountSummary{}
+	for _, item := range items {
+		a, b, c, d := classifyPositionLogMessage(item.Message)
+		v := result[item.PositionID]
+		v.ScannedCount += a
+		v.GreetedCount += b
+		v.SkippedCount += c
+		v.FailedCount += d
+		result[item.PositionID] = v
 	}
-	logs := make([]PositionLog, 0, len(values))
-	for _, value := range values {
-		var item PositionLog
-		if err := json.Unmarshal([]byte(value), &item); err != nil {
-			return nil, err
-		}
-		logs = append(logs, item)
-	}
-	return logs, nil
-}
-
-// positionLogCacheKey 返回岗位日志缓存 key。
-func positionLogCacheKey(positionID string) string {
-	return "position_logs:" + positionID
-}
-
-// matchingPositionLogs 返回符合查询条件的岗位日志，并按创建时间倒序排列。
-func matchingPositionLogs(logs []PositionLog, userEmail, positionID string, isAdmin bool, query PositionLogQuery) []PositionLog {
-	items := make([]PositionLog, 0)
-	for _, item := range logs {
-		if item.PositionID != positionID {
-			continue
-		}
-		if !isAdmin && item.UserEmail != userEmail {
-			continue
-		}
-		if query.Since != nil && item.CreatedAt.Before(*query.Since) {
-			continue
-		}
-		if query.Before != nil && !item.CreatedAt.Before(*query.Before) {
-			continue
-		}
-		items = append(items, item)
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].CreatedAt.After(items[j].CreatedAt)
-	})
-	return items
-}
-
-// limitPositionLogs 按前端分页大小截取岗位日志。
-func limitPositionLogs(logs []PositionLog, normalizedLimit int) []PositionLog {
-	if normalizedLimit <= 0 {
-		normalizedLimit = normalizePositionLogLimit(0)
-	}
-	if len(logs) > normalizedLimit {
-		return logs[:normalizedLimit]
-	}
-	return logs
-}
-
-// addPositionLogSummary 将缓存日志统计合并到岗位统计结果中。
-func addPositionLogSummary(result map[string]PositionCountSummary, logs []PositionLog, userEmail string, isAdmin bool, since *time.Time) {
-	for _, item := range logs {
-		if !isAdmin && item.UserEmail != userEmail {
-			continue
-		}
-		if since != nil && item.CreatedAt.Before(*since) {
-			continue
-		}
-		scanned, greeted, skipped, failed := classifyPositionLogMessage(item.Message)
-		if scanned == 0 && greeted == 0 && skipped == 0 && failed == 0 {
-			continue
-		}
-		summary := result[item.PositionID]
-		summary.ScannedCount += scanned
-		summary.GreetedCount += greeted
-		summary.SkippedCount += skipped
-		summary.FailedCount += failed
-		result[item.PositionID] = summary
-	}
+	return result, err
 }

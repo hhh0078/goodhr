@@ -42,7 +42,7 @@ func NewResumeVectorService(candidates *CandidateService, wallet *AIWalletServic
 }
 
 // eligibility 校验本人同站点内置AI、余额、搜索配置与生产任务持久化，不通过时禁止创建付费任务。
-func (s *ResumeVectorService) eligibility(scope CandidateLibraryScope) (bool, string) {
+func (s *ResumeVectorService) eligibility(ctx context.Context, scope CandidateLibraryScope) (bool, string) {
 	if s.tasks == nil || s.store == nil || s.wallet == nil || s.wallet.aiConfigs == nil || s.wallet.wallet == nil {
 		return false, "向量化服务还没准备好，请稍后再试"
 	}
@@ -58,7 +58,10 @@ func (s *ResumeVectorService) eligibility(scope CandidateLibraryScope) (bool, st
 	if err != nil || !config.Enabled || !isCurrentSiteAIURL(config.BaseURL) || strings.TrimSpace(config.APIKey) == "" {
 		return false, "请先启用当前GoodHR站点的内置AI配置"
 	}
-	owner, err := s.wallet.wallet.UserEmailByAIKey(config.APIKey)
+	owner, err := lookupAIKey(ctx, s.wallet.wallet, config.APIKey)
+	if errors.Is(err, errAIKeyLookupUnavailable) {
+		return false, err.Error()
+	}
 	if err != nil || !strings.EqualFold(owner, scope.UserEmail) {
 		return false, "内置AI Key与当前账号没有核对上，请检查个人配置"
 	}
@@ -109,7 +112,7 @@ func (s *ResumeVectorService) Route(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 503, "向量化数量暂时没读清楚，请稍后再试")
 		return
 	}
-	eligible, reason := s.eligibility(scope)
+	eligible, reason := s.eligibility(ctx, scope)
 	task := resumeVectorTask{}
 	if s.tasks != nil {
 		current, getErr := s.tasks.Get(ctx, scope.UserEmail)
@@ -275,7 +278,7 @@ func (s *ResumeVectorService) run(owner string) {
 			s.finish(&task, "failed", "账号团队或权限已经变化，任务已停止")
 			return
 		}
-		if eligible, reason := s.eligibility(scope); !eligible {
+		if eligible, reason := s.eligibility(ctx, scope); !eligible {
 			s.finish(&task, "failed", reason)
 			return
 		}

@@ -177,7 +177,7 @@ func TestPositionLogListSupportsSince(t *testing.T) {
 // TestMemoryPositionLogStoreKeepsLatestThousand 验证内存日志最多保留每个岗位最新 1000 条。
 func TestMemoryPositionLogStoreKeepsLatestThousand(t *testing.T) {
 	store := NewMemoryPositionLogStore()
-	for i := 0; i < maxPositionLogsPerPosition+5; i++ {
+	for i := 0; i < maxPositionLogsPerUser+5; i++ {
 		if _, err := store.AddPositionLog(PositionLog{
 			PositionID: "position_limit",
 			UserEmail:  "limit@example.com",
@@ -187,8 +187,8 @@ func TestMemoryPositionLogStoreKeepsLatestThousand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := len(store.logs); got != maxPositionLogsPerPosition {
-		t.Fatalf("log count = %d, want %d", got, maxPositionLogsPerPosition)
+	if got := len(store.logs); got != maxPositionLogsPerUser {
+		t.Fatalf("log count = %d, want %d", got, maxPositionLogsPerUser)
 	}
 	for _, item := range store.logs {
 		if item.Message == "日志0" {

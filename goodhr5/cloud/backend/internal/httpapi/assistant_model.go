@@ -88,8 +88,11 @@ func assistantUniqueJSON(decoder *json.Decoder) error {
 	return err
 }
 
+// 核验本身已限次重试，禁止助手把核验失败当成模型输出错误再跑整轮。
+var errAssistantKeyLookup = assistantFatalError{errAIKeyLookupUnavailable.Error()}
+
 // builtinForScope 校验当前用户确实使用本站内置 Key，防止只伪造 URL 绕过钱包。
-func (s *AssistantService) builtinForScope(scope CandidateLibraryScope) (AIConfig, error) {
+func (s *AssistantService) builtinForScope(ctx context.Context, scope CandidateLibraryScope) (AIConfig, error) {
 	if !aiSearchEnabled() {
 		return AIConfig{}, assistantFatalError{"AI招聘助手暂未启用"}
 	}
@@ -97,7 +100,10 @@ func (s *AssistantService) builtinForScope(scope CandidateLibraryScope) (AIConfi
 	if err != nil || !cfg.Enabled || !isCurrentSiteAIURL(cfg.BaseURL) {
 		return AIConfig{}, assistantFatalError{"请先在个人配置中选择使用内置 AI，再来找我干活"}
 	}
-	email, err := s.wallet.wallet.UserEmailByAIKey(cfg.APIKey)
+	email, err := lookupAIKey(ctx, s.wallet.wallet, cfg.APIKey)
+	if errors.Is(err, errAIKeyLookupUnavailable) {
+		return AIConfig{}, errAssistantKeyLookup
+	}
 	if err != nil || !strings.EqualFold(email, scope.UserEmail) {
 		return AIConfig{}, assistantFatalError{"内置 AI 配置还没接好，请重新选择使用内置 AI"}
 	}
@@ -110,7 +116,7 @@ func (s *AssistantService) builtinForScope(scope CandidateLibraryScope) (AIConfi
 
 // callModel 使用原内置配置和原钱包扣费；每条完整 JSON 通过验证后才交给调用方。
 func (s *AssistantService) callModel(ctx context.Context, scope CandidateLibraryScope, messages []AIMsg, emit func(assistantModelEvent) error) error {
-	cfg, err := s.builtinForScope(scope)
+	cfg, err := s.builtinForScope(ctx, scope)
 	if err != nil {
 		return err
 	}

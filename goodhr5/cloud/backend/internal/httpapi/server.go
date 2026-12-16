@@ -38,7 +38,6 @@ type Server struct {
 	positions             *PositionService
 	positionExecution     *PositionExecutionService
 	positionLogs          *PositionLogService
-	positionLogRetention  *PositionLogRetentionService
 	screeningRecords      *ScreeningRecordService
 	browserEvents         *BrowserEventService
 	candidates            *CandidateService
@@ -124,6 +123,7 @@ func NewServer() (*Server, error) {
 	}
 	if wallet, ok := aiWalletStore.(*PostgresAIWalletStore); ok {
 		wallet.timePackages = NewPostgresAITimeStore(db)
+		wallet.accountCache = newAIAccountCache(config)
 	}
 	if memory, ok := subscriptionStore.(*MemorySubscriptionStore); ok {
 		memory.systemConfigs = systemConfigStore
@@ -232,9 +232,8 @@ func NewServer() (*Server, error) {
 		positions:             NewPositionService(auth, positionStore, subscriptionStore, systemConfigStore, aiConfigStore, userFlowStore),
 		positionExecution:     NewPositionExecutionService(auth, positionStore, *positionLogs, tenantStore, platformAccountStore, candidateStore, subscriptionStore, systemConfigStore, aiWalletStore, mailer, dailyStatsStore, userFlowStore, aiConfigStore),
 		positionLogs:          positionLogs,
-		positionLogRetention:  newPositionLogRetentionService(positionLogStore),
 		screeningRecords:      NewScreeningRecordService(auth, positionStore, tenantStore, screeningStore),
-		browserEvents:         NewBrowserEventService(auth, db),
+		browserEvents:         NewBrowserEventService(auth, db, positionLogStore),
 		candidates:            candidates,
 		recruitment:           recruitment,
 		recruitmentMail:       recruitmentMail,
@@ -247,7 +246,7 @@ func NewServer() (*Server, error) {
 		invitations:           NewInvitationService(auth, invitationStore, systemConfigStore),
 		activationCodes:       NewActivationCodeService(auth, activationCodeStore, subscriptionStore, systemConfigStore, mailer),
 		adminUsers:            adminUserService,
-		systemStatistics:      NewSystemStatisticsService(adminUserService, db),
+		systemStatistics:      NewSystemStatisticsService(adminUserService, db, positionLogStore),
 		adminEmails:           adminEmails,
 		publicStats:           NewPublicStatsService(adminUserStore, positionStore, agentStore, dailyStatsStore),
 		articles:              NewArticleService(auth, articleStore),

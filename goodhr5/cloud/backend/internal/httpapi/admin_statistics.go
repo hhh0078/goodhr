@@ -64,10 +64,11 @@ type SystemStatisticsService struct {
 }
 
 // NewSystemStatisticsService 注入既有鉴权和数据库连接，无数据库时明确返回不可用。
-func NewSystemStatisticsService(admin *AdminUserService, db *sql.DB) *SystemStatisticsService {
+func NewSystemStatisticsService(admin *AdminUserService, db *sql.DB, logs PositionLogStore) *SystemStatisticsService {
 	service := &SystemStatisticsService{admin: admin, now: time.Now}
 	if db != nil {
-		service.store = &postgresSystemStatistics{db: db}
+		runtime, _ := logs.(*RedisPositionLogStore)
+		service.store = &postgresSystemStatistics{db: db, runtime: runtime}
 	}
 	return service
 }

@@ -33,8 +33,11 @@ func (s *MemoryPositionLogStore) LoadPositionLogShare(tokenHash string) ([]Posit
 	return append([]PositionLog(nil), item.Snapshot...), item.ExpiresAt, nil
 }
 
+// postgresPositionShareStore 仅保存主动分享的限时快照，独立于短期运行日志。
+type postgresPositionShareStore struct{ db *sql.DB }
+
 // SavePositionLogShare 在 PostgreSQL 中只保留该岗位一条有效快照。
-func (s *PostgresPositionLogStore) SavePositionLogShare(tokenHash, positionID, userEmail string, snapshot []PositionLog, expiresAt time.Time) error {
+func (s *postgresPositionShareStore) SavePositionLogShare(tokenHash, positionID, userEmail string, snapshot []PositionLog, expiresAt time.Time) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	content, err := json.Marshal(snapshot)
@@ -56,7 +59,7 @@ func (s *PostgresPositionLogStore) SavePositionLogShare(tokenHash, positionID, u
 }
 
 // LoadPositionLogShare 从 PostgreSQL 读取未过期的日志快照。
-func (s *PostgresPositionLogStore) LoadPositionLogShare(tokenHash string) ([]PositionLog, time.Time, error) {
+func (s *postgresPositionShareStore) LoadPositionLogShare(tokenHash string) ([]PositionLog, time.Time, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var content []byte
@@ -77,8 +80,8 @@ func (s *PostgresPositionLogStore) LoadPositionLogShare(tokenHash string) ([]Pos
 
 // SavePositionLogShare 把 Redis 包装层的快照写入持久化存储。
 func (s *RedisPositionLogStore) SavePositionLogShare(tokenHash, positionID, userEmail string, snapshot []PositionLog, expiresAt time.Time) error {
-	store, ok := s.persistent.(PositionLogShareStore)
-	if !ok {
+	store := s.shares
+	if store == nil {
 		return errors.New("position log share storage unavailable")
 	}
 	return store.SavePositionLogShare(tokenHash, positionID, userEmail, snapshot, expiresAt)
@@ -86,8 +89,8 @@ func (s *RedisPositionLogStore) SavePositionLogShare(tokenHash, positionID, user
 
 // LoadPositionLogShare 从 Redis 包装层对应的持久化存储读取快照。
 func (s *RedisPositionLogStore) LoadPositionLogShare(tokenHash string) ([]PositionLog, time.Time, error) {
-	store, ok := s.persistent.(PositionLogShareStore)
-	if !ok {
+	store := s.shares
+	if store == nil {
 		return nil, time.Time{}, errors.New("position log share storage unavailable")
 	}
 	return store.LoadPositionLogShare(tokenHash)

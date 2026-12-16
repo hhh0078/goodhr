@@ -218,7 +218,7 @@ func (c Config) SystemDailyStatsStore(db *sql.DB) SystemDailyStatsStore {
 	return NewMemorySystemDailyStatsStore()
 }
 
-// PositionLogStore 创建岗位运行日志存储；配置 PostgreSQL 时使用 PostgreSQL，否则使用内存实现。
+// CookieStore 创建账号授权存储。
 func (c Config) CookieStore(db *sql.DB) CookieStore {
 	if db != nil {
 		return NewPostgresCookieStore(db)
@@ -284,18 +284,16 @@ func (c Config) PaymentStore(db *sql.DB) PaymentStore {
 	return NewMemoryPaymentStore()
 }
 
-// PositionLogStore 创建岗位日志存储，并在配置 Redis 时增加缓存层。
+// PositionLogStore 运行日志有 Redis 时只存 Redis；无 Redis 的开发环境使用内存。主动分享的固定快照单独保留。
 func (c Config) PositionLogStore(db *sql.DB) PositionLogStore {
-	var persistent PositionLogStore
+	if c.RedisAddr == "" {
+		return NewMemoryPositionLogStore()
+	}
+	var shares PositionLogShareStore = NewMemoryPositionLogStore()
 	if db != nil {
-		persistent = NewPostgresPositionLogStore(db)
-	} else {
-		persistent = NewMemoryPositionLogStore()
+		shares = &postgresPositionShareStore{db: db}
 	}
-	if c.RedisAddr != "" {
-		return NewRedisPositionLogStore(c.RedisAddr, c.RedisPassword, c.RedisDB, persistent)
-	}
-	return persistent
+	return NewRedisPositionLogStore(c.RedisAddr, c.RedisPassword, c.RedisDB, shares)
 }
 
 // CandidateStore 创建候选人存储；配置 PostgreSQL 时使用 PostgreSQL，否则使用内存实现。

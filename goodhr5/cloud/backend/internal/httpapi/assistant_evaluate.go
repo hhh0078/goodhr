@@ -105,7 +105,7 @@ func (s *AssistantService) recommendationJSON(ctx context.Context, scope Candida
 			return fmt.Errorf("%w: %w", assistantFatalError{errRecommendationBudget.Error()}, errRecommendationBudget)
 		}
 		budget.Calls++
-		cfg, err := s.builtinForScope(scope)
+		cfg, err := s.builtinForScope(ctx, scope)
 		if err != nil {
 			return err
 		}

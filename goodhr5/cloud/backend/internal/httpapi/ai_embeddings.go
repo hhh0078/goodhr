@@ -88,8 +88,12 @@ func (s *AIWalletService) Embeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := bearerToken(r.Header.Get("Authorization"))
-	email, err := s.wallet.UserEmailByAIKey(key)
-	if key == "" || err != nil || email == "" {
+	email, err := lookupAIKey(r.Context(), s.wallet, key)
+	if errors.Is(err, errAIKeyLookupUnavailable) {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if err != nil {
 		writeError(w, http.StatusUnauthorized, "内置 AI Key 没核对上，请检查个人配置")
 		return
 	}
@@ -198,7 +202,10 @@ func (s *AIWalletService) embedForUser(ctx context.Context, email string, texts 
 	if err != nil || !user.Enabled || !isCurrentSiteAIURL(user.BaseURL) || strings.TrimSpace(user.APIKey) == "" {
 		return empty, &embeddingCallError{http.StatusConflict, "请先启用当前 GoodHR 站点的内置 AI 配置，再生成向量"}
 	}
-	owner, err := s.wallet.UserEmailByAIKey(user.APIKey)
+	owner, err := lookupAIKey(ctx, s.wallet, user.APIKey)
+	if errors.Is(err, errAIKeyLookupUnavailable) {
+		return empty, &embeddingCallError{http.StatusServiceUnavailable, err.Error()}
+	}
 	if err != nil || !strings.EqualFold(owner, email) {
 		return empty, &embeddingCallError{http.StatusForbidden, "内置 AI 配置和当前账号没有核对上"}
 	}

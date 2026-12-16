@@ -171,7 +171,11 @@ func (s *AssistantService) send(w http.ResponseWriter, r *http.Request, scope Ca
 		writeError(w, 400, "请填写消息和有效请求编号")
 		return
 	}
-	if _, err := s.builtinForScope(scope); err != nil {
+	if _, err := s.builtinForScope(r.Context(), scope); err != nil {
+		if errors.Is(err, errAssistantKeyLookup) {
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
 		writeError(w, 409, err.Error())
 		return
 	}
