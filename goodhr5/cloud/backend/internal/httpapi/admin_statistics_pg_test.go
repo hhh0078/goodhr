@@ -178,7 +178,8 @@ func TestSystemStatisticsPostgres(t *testing.T) {
 
 // TestSystemStatisticsPostgresFacts 验证即时视图不复制记录、原业务去重仍有效且清理源记录后不保留隐藏明细。
 func TestSystemStatisticsPostgresFacts(t *testing.T) {
-	db := statisticsPostgresFixture(t)
+	// 此用例专门验证退役前的兼容视图，退役后的运行统计另由 Redis 集成测试覆盖。
+	db := statisticsPostgresFixtureBefore(t, "0136_retire_runtime_logs.sql")
 	var tenant, user, position string
 	if err := db.QueryRow(`INSERT INTO tenants(name,owner_email) VALUES('合成团队','facts@example.test') RETURNING id::text`).Scan(&tenant); err != nil {
 		t.Fatal(err)

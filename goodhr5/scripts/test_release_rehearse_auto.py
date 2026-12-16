@@ -14,11 +14,31 @@ from release_rehearse import Rehearsal, migration_fingerprint
 from release_rehearse_auto import (AI_MAIN_URL, AI_MAIN_URL_MIGRATION, AI_MAIN_URL_MIGRATION_SHA256,
                                    AI_URL, AI_URL_MIGRATION, AI_URL_MIGRATION_SHA256,
                                    AutomaticUpgradeRehearsal, verify_ai_url_upgrade,
+                                   RUNTIME_RETIREMENT, RUNTIME_ROLLBACK, RUNTIME_SHA256, RUNTIME_TABLES,
+                                   runtime_retirement_receipts,
                                    verify_fact_retirement, without_retired_fact_data)
 
 
 class AutomaticMigrationTests(unittest.TestCase):
     """用隔离的合成数据检查恢复流程，不连接真实数据库或Docker。"""
+
+    def test_runtime_log_retirement_scope(self):
+        """只允许目标两表、已核对版本、固定 SQL 和完整备份，缺任意一项均阻止退役。"""
+        path = Path(__file__).resolve().parents[1] / "cloud/backend/db/migrations" / RUNTIME_RETIREMENT
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(digest, RUNTIME_SHA256)
+        originals = {role: {"Config": {"Labels": {"goodhr.source_commit": RUNTIME_ROLLBACK}}}
+                     for role in ("backend", "frontend")}
+        baseline = {name.replace(".", "\t", 1): {"rows": 2, "sha256": "a" * 64} for name in RUNTIME_TABLES}
+        args = [(RUNTIME_RETIREMENT,), {RUNTIME_RETIREMENT: digest}, originals, baseline, "b" * 64]
+        receipts = runtime_retirement_receipts(*args)
+        self.assertEqual({r["table"] for r in receipts}, {"public.position_logs", "public.browser_events"})
+        for index, wrong in enumerate([(RUNTIME_RETIREMENT, "0137_something.sql"), {RUNTIME_RETIREMENT: "c" * 64},
+                                       {"backend": originals["backend"]}, {}, ""]):
+            changed = args.copy()
+            changed[index] = wrong
+            with self.assertRaises(CutoverError):
+                runtime_retirement_receipts(*changed)
 
     def rehearsal(self, root, changed=False, applied=False):
         """构造有旧账号表和一份未登记新SQL的副本，记录执行语句及旧数据变化。"""

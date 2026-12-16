@@ -24,6 +24,11 @@ APPROVED = POLICY["bootstrap_migrations"]
 LIBRARY = "system.auto_reply_library"
 FACT_RETIREMENT = "0126_retire_system_stat_facts.sql"
 FACT_TABLE = "public.system_stat_facts"
+RUNTIME_RETIREMENT = "0136_retire_runtime_logs.sql"
+RUNTIME_SHA256 = "eb283111e6e0d6c9a77c10a8a471f21215e27e54ddba9db860e80c8f36e8252a"
+RUNTIME_ROLLBACK = "26a2d5b028796e68efd45bbffeb2bde90881209a"
+RUNTIME_TABLES = ("public.position_logs", "public.browser_events")
+RUNTIME_SCOPE = "all_business_data_except_explicitly_retired_runtime_logs"
 AI_URL_MIGRATION = "0127_builtin_ai_transit_url.sql"
 AI_URL_MIGRATION_SHA256 = "89484d91af193f0da282c60c59ec0ca4935e50547a723e8bd0d1cd5390db26d8"
 AI_URL = "https://goodhr.transit.ai.58it.cn/api/ai-compatible/v1/chat/completions"
@@ -201,6 +206,23 @@ def verify_fact_retirement(before, after, snapshot, backup_sha256, migration_sha
             "user_authorized_projection_retirement": True}
 
 
+def runtime_retirement_receipts(migrations, approved, originals, baseline, backup_sha):
+    """退役前核对独立 SQL、已上线的 Redis 版本、完整备份及两张临时表的行摘要，拒绝捎带其他迁移。"""
+    require(tuple(migrations) == (RUNTIME_RETIREMENT,) and approved.get(RUNTIME_RETIREMENT) == RUNTIME_SHA256,
+            "运行日志退役只允许独立执行已核对的固定迁移")
+    require(all(originals.get(role, {}).get("Config", {}).get("Labels", {}).get("goodhr.source_commit") == RUNTIME_ROLLBACK
+                for role in ("backend", "frontend")), "线上回退组合尚未确认使用 Redis 日志")
+    records = []
+    for name in RUNTIME_TABLES:
+        old = baseline.get(name.replace(".", "\t", 1), {})
+        require(isinstance(old.get("rows"), int) and old["rows"] >= 0 and all(
+            re.fullmatch("[0-9a-f]{64}", value or "") for value in (old.get("sha256"), backup_sha)),
+            "缺少日志退役前的完整备份或数据摘要")
+        records.append({"table": name, "before": old, "backup_sha256": backup_sha, "migration_sha256": RUNTIME_SHA256,
+                        "replacement": "redis_per_user_1000_sliding_72h", "rollback_commit": RUNTIME_ROLLBACK})
+    return records
+
+
 def check_archives(candidate, rollback, ledger, source):
     """check_archives 从干净源码和候选镜像自动冻结新增SQL，旧SQL逐字节不变，不依赖人工名单。"""
     require(ledger and rollback and set(rollback) <= set(ledger) <= set(candidate),
@@ -350,6 +372,13 @@ class AutomaticUpgradeRehearsal(ScreeningRehearsal):
             columns.pop(FACT_TABLE.replace(".", "\t", 1))
             if hasattr(self, "backed_up_retired_facts"):
                 require(self.baseline[FACT_TABLE.replace(".", "\t", 1)]["rows"] == 0, "已取消统计数据被重新恢复到副本")
+        retired_logs = []
+        if RUNTIME_RETIREMENT in self.migrations:
+            retired_logs = runtime_retirement_receipts(self.migrations, self.approved, self.originals, self.baseline,
+                                                       digest_file(self.directory / "database.dump"))
+            for name in RUNTIME_TABLES:
+                columns.pop(name.replace(".", "\t", 1))
+            require("public\tposition_log_shares" in columns, "诊断分享快照必须参与逐行比对")
         baseline = self.database_snapshot(columns, preserve_default_library=library_upgrade)
         before_library = self.library_rows() if library_upgrade else None
         statements = ["BEGIN;"]
@@ -377,6 +406,13 @@ class AutomaticUpgradeRehearsal(ScreeningRehearsal):
                 self.before_schema, schema, getattr(self, "backed_up_retired_facts", self.baseline[FACT_TABLE.replace(".", "\t", 1)]),
                 digest_file(self.directory / "database.dump"), self.approved[FACT_RETIREMENT]))
             save_json(self.directory / "retired-statistics-projection.json", retired_projections[0], exclusive=True)
+        if retired_logs:
+            require(set(self.before_schema["tables"]) - set(schema["tables"]) == set(RUNTIME_TABLES)
+                    and set(schema["tables"]) <= set(self.before_schema["tables"])
+                    and schema["views"].get(FACT_TABLE, {}).get("kind") == "v",
+                    "日志迁移影响了其他表或统计视图")
+            save_json(self.directory / "retired-runtime-logs.json", {"tables": retired_logs}, exclusive=True)
+            retired_projections.extend(retired_logs)
         self.retired_projections = retired_projections
         self.psql("GRANT SELECT ON ALL TABLES IN SCHEMA public TO rehearsal_app; "
                   "REVOKE CREATE ON SCHEMA public FROM rehearsal_app;")
@@ -384,6 +420,8 @@ class AutomaticUpgradeRehearsal(ScreeningRehearsal):
         self.fingerprint = migration_fingerprint(self.filenames)
         self.migrated_schema, self.migrated_ledger = schema, ledger
         legacy_scope = "all_business_data_except_explicitly_retired_statistics_projection" if retired_projections else "all_original_data"
+        if retired_logs:
+            legacy_scope = RUNTIME_SCOPE
         if self.builtin_ai_url_change:
             legacy_scope = self.builtin_ai_url_change["legacy_data_scope"] + ("_and_explicitly_retired_statistics_projection" if retired_projections else "")
         if self.time_package_config_change:
@@ -420,7 +458,8 @@ class AutomaticUpgradeRehearsal(ScreeningRehearsal):
             evidence = json.loads(path.read_text())
             if self.retired_projections:
                 evidence["retired_non_business_projections"] = self.retired_projections
-                evidence["legacy_data_scope"] = "all_business_data_except_explicitly_retired_statistics_projection"
+                evidence["legacy_data_scope"] = (RUNTIME_SCOPE if RUNTIME_RETIREMENT in self.migrations
+                                                 else "all_business_data_except_explicitly_retired_statistics_projection")
             if self.builtin_ai_url_change:
                 evidence["builtin_ai_url_change"] = self.builtin_ai_url_change
                 evidence["legacy_data_scope"] = self.builtin_ai_url_change["legacy_data_scope"] + ("_and_explicitly_retired_statistics_projection" if self.retired_projections else "")

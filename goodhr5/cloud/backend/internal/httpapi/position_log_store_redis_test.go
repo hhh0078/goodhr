@@ -135,3 +135,33 @@ func TestRuntimeLogsAdmin(t *testing.T) {
 		t.Fatalf("统计错误 %v %v", r.Metrics, err)
 	}
 }
+
+// TestRuntimeLogTableRetirement 用退役前的真实结构写入旧日志，确认仅移除两表，历史分享、余额与统计入口均保留。
+func TestRuntimeLogTableRetirement(t *testing.T) {
+	const migration = "0136_retire_runtime_logs.sql"
+	db := statisticsPostgresFixtureBefore(t, migration)
+	var user, position string
+	if err := db.QueryRow(`INSERT INTO users(email,ai_balance_units,last_login_at) VALUES ('archive@example.test',123,now()) RETURNING id`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`INSERT INTO positions(user_id,name,platform_id) VALUES ($1,'历史岗位','boss') RETURNING id`, user).Scan(&position); err != nil {
+		t.Fatal(err)
+	}
+	statisticsTestExec(t, db, `INSERT INTO position_logs(user_id,position_id,level,message) VALUES ($1,$2,'info','旧日志')`, user, position)
+	statisticsTestExec(t, db, `INSERT INTO browser_events(event_id,user_id,payload,created_at) VALUES('aaa',$1,'{"action":"agent.start"}',now())`, user)
+	store := postgresPositionShareStore{db: db}
+	if err := store.SavePositionLogShare("share-before-retire", position, "archive@example.test", []PositionLog{{Message: "固定分享"}}, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	aiRechargeApplyMigration(t, db, migration)
+	var ok bool
+	if err := db.QueryRow(`SELECT to_regclass('position_logs') IS NULL AND to_regclass('browser_events') IS NULL
+ AND (SELECT count(*) FROM system_stat_facts WHERE kind='login' AND actor_id=$1)=1
+ AND (SELECT ai_balance_units FROM users WHERE id=$1)=123`, user).Scan(&ok); err != nil || !ok {
+		t.Fatalf("迁移范围不符 %v", err)
+	}
+	logs, _, err := store.LoadPositionLogShare("share-before-retire")
+	if err != nil || len(logs) != 1 || logs[0].Message != "固定分享" {
+		t.Fatal("退役影响原分享")
+	}
+}
