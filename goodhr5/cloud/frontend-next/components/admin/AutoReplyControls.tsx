@@ -235,7 +235,6 @@ export function AutoReplyGlobalControl() {
       style={{ overflowWrap: "anywhere" }} />}
     </Flex>
     <AdminDialog open={inboxOpen} title="自动回复" cancelText="关闭" maxWidth="lg" loading={busy} onClose={() => setInboxOpen(false)}>
-      <AutoReplyTestNotice />
       <div className={styles.runBar}>
         <div className={styles.runInfo}><AutoReplyTestNotice compact /></div>
         <div className={styles.runActions}>
