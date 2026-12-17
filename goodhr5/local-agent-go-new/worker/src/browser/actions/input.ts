@@ -3,6 +3,7 @@
 import type { ElementInputRequest } from "../../contracts/actions.js";
 import type { ActionContext, JsonObject } from "../../contracts/common.js";
 import { normalizeWorkerError } from "../../errors/worker-error.js";
+import { markRequestProgress } from "../../logging/request-progress.js";
 import { WorkerLogger } from "../../logging/logger.js";
 import { KeyboardPrimitive } from "../primitives/keyboard.js";
 import { MousePrimitive } from "../primitives/mouse.js";
@@ -52,12 +53,26 @@ export class InputAction {
       target_description: request.selector.description,
       text_length: request.text.length,
     });
+    let phase = "input_find";
+    let started = Date.now();
+    const durations: JsonObject = {};
+    /** advance 只记录步骤和耗时，绝不写入草稿正文。 */
+    const advance = (next: string): void => {
+      const now = Date.now();
+      durations[phase] = now - started;
+      started = now;
+      phase = next;
+      markRequestProgress(actionContext, phase);
+      actionContext.signal?.throwIfAborted();
+    };
+    markRequestProgress(actionContext, phase);
     try {
       const found = await this.find.one(
         request.selector,
         actionContext,
         true,
       );
+      advance("input_visible");
       const visibleArea = await this.scroll.ensureVisible(
         found,
         {
@@ -67,8 +82,10 @@ export class InputAction {
         },
         actionContext,
       );
+      advance("input_move");
       await moveToStablePosition(found, this.locator, actionContext,
         () => this.move.toElement(found.resolved, actionContext, { visibleArea }));
+      advance("input_focus");
       try {
         await this.mouse.down(found.resolved.page, "left");
         await delay(randomInteger(FOCUS_HOLD_MIN_MS, FOCUS_HOLD_MAX_MS));
@@ -78,6 +95,7 @@ export class InputAction {
       if (!(await this.read.focused(found.resolved.locator))) {
         throw new Error("输入框没有获得焦点，已停止全选和输入，请先关闭遮挡弹框");
       }
+      advance("input_write");
       if (request.clear ?? true) {
         const selectAll =
           process.platform === "darwin" ? "Meta+A" : "Control+A";
@@ -87,6 +105,7 @@ export class InputAction {
       if (request.insert_text) {
         // 原生提交整段草稿，不会模拟回车。只有单独的发送动作可以发出消息。
         if (!(await this.read.focused(found.resolved.locator))) throw new Error("输入框焦点已变化，暂不输入草稿");
+        actionContext.signal?.throwIfAborted();
         await this.keyboard.insertText(found.resolved.page, request.text);
       } else {
         await this.typeHumanized(
@@ -96,6 +115,7 @@ export class InputAction {
           request.max_delay_ms ?? DEFAULT_CHARACTER_DELAY_MAX_MS,
         );
       }
+      advance("input_verify");
       let verified = true;
       if (request.insert_text || (request.verify ?? true)) {
         const actual = await this.read.editableValue(found.resolved.locator);
@@ -131,6 +151,13 @@ export class InputAction {
       });
       this.logger.failure(actionContext, normalized);
       throw normalized;
+    } finally {
+      if (request.insert_text) {
+        durations[phase] = Date.now() - started;
+        this.logger.info(actionContext, "input_timing", "finished", {
+          diagnostic: true, output: { last_phase: phase, duration_ms_by_step: durations },
+        });
+      }
     }
   }
 

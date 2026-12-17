@@ -122,7 +122,6 @@ func TestSlowAIStopsAtCandidateDeadline(t *testing.T) {
 	defer cancel()
 	startedAt := time.Now()
 	err = flow.processCandidate(ctx, prepared, runtime, model.Candidate{Name: "合成候选人"}, &stats)
-	err = flow.finishCandidateProcessing(ctx, prepared.Request.TaskID, startedAt, err)
 	if !errors.Is(err, ErrCandidateProcessingTimeout) || logger.count != 1 ||
 		runtime.greetings != 0 || runtime.closes != 1 || stats.Failed != 1 || time.Since(startedAt) > 1500*time.Millisecond {
 		t.Fatalf("慢 AI 没有及时停止或记录总超时：err=%v logger=%+v runtime=%+v stats=%+v", err, logger, runtime, stats)

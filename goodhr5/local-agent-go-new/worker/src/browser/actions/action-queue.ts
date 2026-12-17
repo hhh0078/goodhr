@@ -22,7 +22,10 @@ export class ActionQueue {
 
   /** status 区分 Worker 存活、输入隔离及旧操作是否已结束。 */
   status(): JsonObject {
-    return { blocked: Boolean(this.fault), recoverable: Boolean(this.fault) && !this.active && this.pending === 0, pending: this.pending,
+    // 只标识已经开始、因本请求截止而隔离的输入。断连、点击和原生鼠标故障都不允许自动恢复。
+    const draft = this.fault?.action === "element.input" && this.fault.step === "queue" &&
+      this.fault.details.reason === "deadline_exceeded" ? this.fault.details.request_id : undefined;
+    return { ...(typeof draft === "string" ? { timed_out_draft: draft } : {}), blocked: Boolean(this.fault), recoverable: Boolean(this.fault) && !this.active && this.pending === 0, pending: this.pending,
       active_action: this.active?.action ?? "", active_request_id: this.active?.request_id ?? "",
       active_ms: this.active ? Date.now() - this.active.started_at : 0 };
   }

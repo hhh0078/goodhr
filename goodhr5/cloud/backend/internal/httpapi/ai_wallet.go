@@ -380,7 +380,8 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 	var retryCost int64
 	retryUnknown := false
 	resp, err := doServerAIRequest(s.httpClient, req, serverAIRequestOptions{
-		ProfileTrace: profileTrace, Fallback: cfg.Fallback, PrimaryCooldown: &s.primaryCooldown, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
+		CandidateDetail: usableAIFallback(cfg.Fallback) && isDetailScoringRequest(r.Header, body),
+		ProfileTrace:    profileTrace, Fallback: cfg.Fallback, PrimaryCooldown: &s.primaryCooldown, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
 		Before: func(attempt int) error {
 			// 仍在实际发出请求前复核原账期，防止读取请求体期间发生退款、扣款或到期。
 			balance, balanceErr := balanceForFunding(s.wallet, email, funding)

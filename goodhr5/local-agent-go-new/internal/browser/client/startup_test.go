@@ -179,3 +179,17 @@ func TestResumeBrowserActions(t *testing.T) {
 		}
 	}
 }
+
+// TestResumeTimedOutDraftRejectsAnotherRequest 确认其他请求即使已退出也不能解除当前隔离。
+func TestResumeTimedOutDraftRejectsAnotherRequest(t *testing.T) {
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			t.Errorf("不应恢复浏览器 %v", r.URL.Path)
+		}
+		w.Write([]byte(`{"ok":true,"data":{"queue":{"blocked":true,"recoverable":true,"timed_out_draft":"BBBBBBBBBBBBBBBBBBBBBBBBBB"}}}`))
+	}))
+	defer worker.Close()
+	if New(worker.URL).ResumeTimedOutDraft(context.Background(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == nil {
+		t.Fatal("错误恢复了其他请求")
+	}
+}

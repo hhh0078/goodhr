@@ -165,6 +165,11 @@ func startRequestLog(ctx context.Context, req *http.Request, payload []byte, ope
 	record.credential = strings.TrimSpace(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
 	record.event = RequestAttempt{Layer: "client", Phase: "start", ClientRequestID: newAIRequestID("airq_"), AnalysisGroupID: group.id, ClientAttempt: max(1, attempt), MaxAttempts: group.maxAttempts, Operation: operation, Model: safeModelLabel(model.Model), Provider: provider, StartedAt: record.started.UTC().Format(time.RFC3339Nano), Result: "started", Reason: "request_started"}
 	if builtin {
+		if operation == "候选人详情评分" || operation == "候选人图片评分" {
+			req.Header.Set("X-GoodHR-Scoring", "detail")
+		} else if operation == "候选人基础预分析" {
+			req.Header.Set("X-GoodHR-Scoring", "preview")
+		}
 		if operation == "AI 在线简历识别" {
 			req.Header.Set("X-GoodHR-Online-Profile", "1")
 		}

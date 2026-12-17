@@ -33,11 +33,6 @@ func (r *Runtime) RequestCandidateInfo(ctx context.Context, browser model.Browse
 	return errors.Join(requestErr, cleanupErr)
 }
 
-// SendCandidateMessage 向已确认身份的猎聘猎头端候选人发送消息。
-func (r *Runtime) SendCandidateMessage(ctx context.Context, browser model.Browser, cfg model.Config, candidate model.Candidate, message string) error {
-	return common.SendCandidateMessage(ctx, browser, cfg, candidate, message)
-}
-
 // CloseCandidateConversation 关闭猎聘猎头端候选人聊天框和可能打开的侧边栏。
 func (r *Runtime) CloseCandidateConversation(ctx context.Context, browser model.Browser, cfg model.Config, _ model.Candidate) error {
 	return closeGreetingPanels(ctx, browser, cfg, false)

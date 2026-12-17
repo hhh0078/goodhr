@@ -47,6 +47,7 @@ func (e *serverAIRequestError) Unwrap() error { return e.Cause }
 
 // serverAIRequestOptions 只为服务器原计费与预算能力提供单次尝试回调，不包含业务动作。
 type serverAIRequestOptions struct {
+	CandidateDetail bool
 	Before          func(int) error
 	Failed          func(int, *http.Response, []byte) error
 	Fallback        *BuiltinAIFallbackConfig
@@ -365,6 +366,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			}
 			observeServerAIAttempt(option, event)
 		}
+		// 只有配置了可用备用的详情评分才提前切换。子时限覆盖读完整个响应，不修改共享客户端或下一次请求。
+		if chat && hasFallback && usePrimary && option.CandidateDetail {
+			primaryCtx, cancel := context.WithTimeoutCause(cloned.Context(), 90*time.Second, errDetailPrimaryDeadline)
+			defer cancel() // 仅第一次请求可能走到这里。
+			cloned = cloned.WithContext(primaryCtx)
+		}
 		response, callErr := client.Do(timing.trace(cloned))
 		status := 0
 		reason := "transport_error"
@@ -435,7 +442,9 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 		completed = time.Now()
 		if hasFallback && usePrimary {
 			if option.PrimaryCooldown != nil {
-				option.PrimaryCooldown.finish(primaryRevision, completed, callErr == nil)
+				// 单次详情评分提前转备用，不让其他类型的请求跟着进入全局冷却。
+				limited := errors.Is(context.Cause(cloned.Context()), errDetailPrimaryDeadline)
+				option.PrimaryCooldown.finish(primaryRevision, completed, callErr == nil || limited)
 			}
 			// 主 AI 的 Retry-After 只适用于主 AI，当前请求立即切换备用。
 			delay = 0

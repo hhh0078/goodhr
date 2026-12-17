@@ -184,7 +184,7 @@ func (o *requestObservation) mergeProgress(p contract.RequestDiagnostic) {
 	}
 	d.ReadStats = validatedListReadStats(p.ReadStats, d.RequestID)
 	switch p.WorkerPhase {
-	case "received", "queued", "executing", "locate_read_target", "read_value", "require_page", "resolve_list", "list_resolved", "read_card", "locate_field", "read_field", "scroll_target", "scroll_anchor", "scroll_move", "scroll_wheel", "scroll_verify", "screenshot_prepare", "screenshot_capture", "screenshot_top", "screenshot_save", "screenshot_advance":
+	case "received", "queued", "executing", "locate_read_target", "read_value", "input_find", "input_visible", "input_move", "input_focus", "input_write", "input_verify", "require_page", "resolve_list", "list_resolved", "read_card", "locate_field", "read_field", "scroll_target", "scroll_anchor", "scroll_move", "scroll_wheel", "scroll_verify", "screenshot_prepare", "screenshot_capture", "screenshot_top", "screenshot_save", "screenshot_advance":
 		d.WorkerPhase = p.WorkerPhase
 	}
 	d.FieldKey = safeReadField(p.FieldKey)
@@ -235,7 +235,7 @@ func listDiagnosticPath(path string) bool {
 	switch path {
 	case "/api/v1/page/screenshot", "/api/v1/element/screenshot", "/api/v1/element/screenshot-long":
 		return true
-	case "/api/v1/element/read", "/api/v1/element/find-all", "/api/v1/element/find", "/api/v1/element/scroll", "/api/v1/page/scroll", "/api/v1/element/click":
+	case "/api/v1/element/read", "/api/v1/element/find-all", "/api/v1/element/find", "/api/v1/element/scroll", "/api/v1/page/scroll", "/api/v1/element/click", "/api/v1/element/input":
 		return true
 	default:
 		return false

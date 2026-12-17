@@ -29,6 +29,9 @@ var (
 	ErrAutoReplyResumeRequestUnavailable = errors.New("当前平台简历索要入口不可用，尚未触发发送")
 )
 
+// ErrGreetingDraftSkipped 表示开聊已完成、追加输入超时，已核对现场且禁止补发，须关好会话才能继续。
+var ErrGreetingDraftSkipped = errors.New("招呼语输入超时，已核对聊天并跳过本次追加，不会重复发送")
+
 // Browser 定义平台适配层可以调用的 Worker 封装能力。
 type Browser interface {
 	// Find 只读查找单个元素及其真实视口位置，不滚动或点击。

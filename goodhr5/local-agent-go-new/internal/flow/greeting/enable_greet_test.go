@@ -256,3 +256,35 @@ func TestDisabledGreetingKeepsDetailAndAIFailures(t *testing.T) {
 		})
 	}
 }
+
+type budgetRuntime struct {
+	greetingSettingRuntime
+	remaining time.Duration
+}
+
+// SendCandidateMessage 读取已成功开聊时实际分到的追加消息预算，模拟已排空的超时输入。
+func (r *budgetRuntime) SendCandidateMessage(ctx context.Context, _ model.Browser, _ model.Config, _ model.Candidate, _ string) error {
+	deadline, _ := ctx.Deadline()
+	r.remaining = time.Until(deadline)
+	return model.ErrGreetingDraftSkipped
+}
+
+// TestGreetingBudget 验证追加消息使用独立短时限，同时遵守岗位自身截止并跳过不安全的二次动作。
+func TestGreetingBudget(t *testing.T) {
+	for _, limit := range []time.Duration{time.Hour, 5 * time.Second} {
+		flow, prepared := newFavoriteTestFlow(t, 99)
+		prepared.Platform.ID = "51job"
+		prepared.Position.AIOptions.FavoriteScoreThreshold = 0
+		prepared.Position.RequestResume = true
+		prepared.Position.GreetMessage = "合成招呼语"
+		runtime := &budgetRuntime{}
+		stats := shared.Stats{}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		err := flow.processCandidate(ctx, prepared, runtime, model.Candidate{Fingerprint: "budget"}, &stats)
+		cancel()
+		want := min(limit, time.Minute)
+		if err != nil || runtime.remaining < want-time.Second || runtime.remaining > want || stats.Succeeded != 1 || runtime.greetings != 1 || !reflect.DeepEqual(runtime.followupOrder, []string{"conversation"}) {
+			t.Fatalf("任务时限 %s 追加时限 %s 动作 %v 成功 %d 错误 %v", limit, runtime.remaining, runtime.followupOrder, stats.Succeeded, err)
+		}
+	}
+}

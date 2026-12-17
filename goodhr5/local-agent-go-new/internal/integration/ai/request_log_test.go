@@ -352,3 +352,20 @@ func TestAIRequestLogJSONFailureIsNotStreamFailure(t *testing.T) {
 		t.Fatal("完整JSON内容错误被误分为网络中断或被重试")
 	}
 }
+
+// TestScoringRequestHeader 只有内置服务的详情评分可从请求头启用主模型短时限。
+func TestScoringRequestHeader(t *testing.T) {
+	for _, tc := range []struct {
+		operation string
+		builtin   bool
+		want      string
+	}{
+		{"候选人详情评分", true, "detail"}, {"候选人图片评分", true, "detail"}, {"候选人基础预分析", true, "preview"}, {"候选人详情评分", false, ""}, {"AI 在线简历识别", true, ""}, {"自动回复", true, ""},
+	} {
+		req := httptest.NewRequest("POST", "/", nil)
+		startRequestLog(context.Background(), req, nil, tc.operation, 1, tc.builtin)
+		if got := req.Header.Get("X-GoodHR-Scoring"); got != tc.want {
+			t.Fatalf("%s 标记错误 %q", tc.operation, got)
+		}
+	}
+}

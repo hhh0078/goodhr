@@ -206,3 +206,18 @@ test('鼠标松开迟到结束后恢复，不补发第二次松开', async () =>
   await queue.runAfterRecovery(() => mouse.move(page, 50, 50), context('browser.start', 1000));
   assert.deepEqual(events, ['down', 'up', 'move']);
 });
+
+test('输入截止后只标识原请求，旧动作未结束不能恢复，恢复后清空标识', async () => {
+  const queue = new ActionQueue();
+  const gate = deferred();
+  const ctx = { ...context('element.input'), request_id: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' };
+  const pending = queue.run(() => gate.promise, ctx);
+  await assert.rejects(pending, { code: 'WORKER_UNRESPONSIVE' });
+  assert.equal(queue.status().timed_out_draft, ctx.request_id);
+  assert.equal(queue.status().recoverable, false);
+  gate.resolve();
+  await nextTurn();
+  assert.equal(queue.status().recoverable, true);
+  await queue.runAfterRecovery(async () => {}, context('browser.start'));
+  assert.equal(queue.status().timed_out_draft, undefined);
+});

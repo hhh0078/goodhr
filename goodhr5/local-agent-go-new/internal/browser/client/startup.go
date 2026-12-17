@@ -36,17 +36,34 @@ func (c *Client) lockStart(ctx context.Context) (func(), error) {
 
 // ResumeBrowserActions 在用户明确重新开始任务后，等上次输入结束，再复用当前窗口解锁。只恢复队列，不重放被取消的动作。
 func (c *Client) ResumeBrowserActions(ctx context.Context) error {
+	return c.resumeBrowserActions(ctx, "")
+}
+
+// ResumeTimedOutDraft 只恢复同一条已超时且完整退出的草稿请求，不重试输入或发送。
+func (c *Client) ResumeTimedOutDraft(ctx context.Context, id string) error {
+	if !requestIDPattern.MatchString(id) {
+		return fmt.Errorf("无法确认超时的输入请求")
+	}
+	return c.resumeBrowserActions(ctx, id)
+}
+
+// resumeBrowserActions 等待旧操作退出，核对被隔离的请求以及原浏览器窗口，避免恢复其他操作。
+func (c *Client) resumeBrowserActions(ctx context.Context, expectedID string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var health struct {
 		Queue struct {
-			Blocked     bool `json:"blocked"`
-			Recoverable bool `json:"recoverable"`
+			Blocked       bool   `json:"blocked"`
+			Recoverable   bool   `json:"recoverable"`
+			TimedOutDraft string `json:"timed_out_draft"`
 		} `json:"queue"`
 	}
 	for {
 		if err := call(ctx, c, http.MethodGet, "/health", nil, &health); err != nil {
 			return fmt.Errorf("检查上次浏览器操作失败：%w", err)
+		}
+		if expectedID != "" && (!health.Queue.Blocked || health.Queue.TimedOutDraft != expectedID) {
+			return fmt.Errorf("输入状态已变化，请先核对聊天记录")
 		}
 		if !health.Queue.Blocked {
 			return nil

@@ -262,8 +262,6 @@ func (f *Flow) processBatches(ctx context.Context, prepared shared.PreparedTask,
 				reportAIError(f.Logger, prepared.Request.TaskID, candidate, item.Err)
 			}
 			shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateName, "正在查看候选人列表", "running", nil)
-			candidateStartedAt := time.Now()
-			candidateCtx, cancelCandidate := context.WithTimeoutCause(ctx, candidateTimeout, ErrCandidateProcessingTimeout)
 			candidateErr := item.Err
 			if candidateErr == nil && item.Decision != nil && !item.Decision.Accepted {
 				stats.Processed++
@@ -281,7 +279,7 @@ func (f *Flow) processBatches(ctx context.Context, prepared shared.PreparedTask,
 					),
 				)
 				f.saveCandidate(
-					context.WithValue(candidateCtx, screeningContextKey{}, item.AttemptID),
+					context.WithValue(ctx, screeningContextKey{}, item.AttemptID),
 					prepared,
 					candidate,
 					"detail_precheck",
@@ -299,10 +297,8 @@ func (f *Flow) processBatches(ctx context.Context, prepared shared.PreparedTask,
 						nil,
 					)
 				}
-				candidateErr = f.processCandidateAttempt(candidateCtx, prepared, runtime, candidate, stats, item.AttemptID)
+				candidateErr = f.processCandidateAttempt(ctx, prepared, runtime, candidate, stats, item.AttemptID)
 			}
-			candidateErr = f.finishCandidateProcessing(candidateCtx, prepared.Request.TaskID, candidateStartedAt, candidateErr)
-			cancelCandidate()
 			if err := resume.complete(ctx, candidate, candidateErr); err != nil {
 				cancelPreviews()
 				return err
@@ -394,7 +390,13 @@ func (f *Flow) processCandidate(ctx context.Context, prepared shared.PreparedTas
 }
 
 // processCandidateAttempt 复用预筛时已持久化的编号执行后续步骤，所有提前退出都保留明确的未进行二轮原因。
-func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.PreparedTask, runtime model.Runtime, candidate model.Candidate, stats *shared.Stats, attemptID string) (candidateErr error) {
+func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.PreparedTask, runtime model.Runtime, candidate model.Candidate, stats *shared.Stats, attemptID string) (candidateErr error) {
+	candidateStartedAt := time.Now()
+	ctx, cancelCandidate := context.WithTimeoutCause(taskCtx, candidateTimeout, ErrCandidateProcessingTimeout)
+	defer cancelCandidate()
+	defer func(screeningCtx context.Context) {
+		candidateErr = f.finishCandidateProcessing(screeningCtx, prepared.Request.TaskID, candidateStartedAt, candidateErr)
+	}(ctx)
 	if attemptID == "" {
 		attemptID, candidateErr = f.beginScreeningAttempt(ctx, prepared, candidate)
 		if candidateErr != nil {
@@ -765,7 +767,11 @@ func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.Prep
 	evaluationStatus = "greeted"
 	stats.Succeeded++
 	f.saveCandidate(ctx, prepared, candidate, "greet", "success", reason)
-	shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), "已成功打招呼", "success", nil)
+	greetingStatus := "已成功打招呼"
+	if greetMessage != "" {
+		greetingStatus = "已开聊，准备发送招呼语"
+	}
+	shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), greetingStatus, "success", nil)
 	if prepared.Position.EnableSound && f.Notifier != nil {
 		soundCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if err := f.Notifier.PlaySuccess(soundCtx); err != nil {
@@ -773,64 +779,14 @@ func (f *Flow) processCandidateAttempt(ctx context.Context, prepared shared.Prep
 		}
 		cancel()
 	}
-	if requestInfo || greetMessage != "" {
-		conversationReady := true
-		startedAt := time.Now()
-		if err := runtime.EnsureCandidateConversation(ctx, f.Browser, prepared.Platform, candidate); err != nil {
-			if shared.ShouldStopTaskImmediately(err) {
-				return err
-			}
-			conversationReady = false
-			f.log(prepared.Request.TaskID, "ensure_candidate_conversation", "warning", startedAt, err)
-			f.reportPageDiagnostics(ctx, prepared.Request.TaskID, "确认候选人聊天框失败")
-		} else {
-			f.log(prepared.Request.TaskID, "ensure_candidate_conversation", "success", startedAt, nil)
-		}
-		// 先发招呼语，再索要资料；邀投递失败或弹出确认层不能吞掉已配置的首次消息。
-		if conversationReady && greetMessage != "" {
-			shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), "正在发送打招呼消息", "running", nil)
-			startedAt = time.Now()
-			if err := runtime.SendCandidateMessage(ctx, f.Browser, prepared.Platform, candidate, greetMessage); err != nil {
-				if shared.ShouldStopTaskImmediately(err) {
-					return err
-				}
-				conversationReady = false
-				f.log(prepared.Request.TaskID, "send_candidate_message", "failed", startedAt, err)
-				shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), "打招呼消息没发成功，请检查当前聊天", "failed", err)
-				f.reportPageDiagnostics(ctx, prepared.Request.TaskID, "发送候选人消息失败")
-			} else {
-				f.log(prepared.Request.TaskID, "send_candidate_message", "success", startedAt, nil)
-				shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), "打招呼消息已发送", "success", nil)
-			}
-		}
-		if conversationReady && requestInfo {
-			startedAt = time.Now()
-			if err := runtime.RequestCandidateInfo(ctx, f.Browser, prepared.Platform, candidate, infoRequest); err != nil {
-				if shared.ShouldStopTaskImmediately(err) {
-					return err
-				}
-				f.log(prepared.Request.TaskID, "request_candidate_info", "warning", startedAt, err)
-				f.reportPageDiagnostics(ctx, prepared.Request.TaskID, "索要候选人资料失败")
-			} else {
-				f.log(prepared.Request.TaskID, "request_candidate_info", "success", startedAt, nil)
-			}
-		}
+	if greetMessage != "" {
+		// 已经确认开聊，结束筛选计时。追加消息仍受岗位停止、父级取消和自身时限约束。
+		cancelCandidate()
+		var cancelFollowup context.CancelFunc
+		ctx, cancelFollowup = context.WithTimeout(taskCtx, followupTimeout)
+		defer cancelFollowup()
 	}
-	// 每次成功发送都清理弹层，即使没有索要资料或追加消息；多层关闭共用完整预算。
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
-	startedAt := time.Now()
-	if err := runtime.CloseCandidateConversation(cleanupCtx, f.Browser, prepared.Platform, candidate); err != nil {
-		if shared.ShouldStopTaskImmediately(err) {
-			cleanupCancel()
-			return err
-		}
-		f.log(prepared.Request.TaskID, "close_candidate_conversation", "warning", startedAt, err)
-		f.reportPageDiagnostics(cleanupCtx, prepared.Request.TaskID, "关闭候选人聊天框失败")
-	} else {
-		f.log(prepared.Request.TaskID, "close_candidate_conversation", "success", startedAt, nil)
-	}
-	cleanupCancel()
-	return nil
+	return f.finishGreeting(ctx, prepared, runtime, candidate, greetMessage, requestInfo, infoRequest)
 }
 
 // saveCandidate 保存不含候选人详情的动作摘要。
