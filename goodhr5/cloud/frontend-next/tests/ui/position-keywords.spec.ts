@@ -15,7 +15,10 @@ for (const width of [1440, 390]) {
       keywords: ["光刻", "刻蚀", "Spring Boot"], exclude_keywords: ["Big Data", "销售"], is_and_mode: true, ai_config: { position_requirement: "必须包含光刻、刻蚀，排除销售" },
     };
     const saves: Record<string, any>[] = [];
-    await page.route(/\/api\/platforms\/config\//, route => route.fulfill({ headers, json: { configs: [{ config_key: "platform.boss", config_value: { id: "boss", open: true } }] } }));
+    await page.route(/\/api\/platforms\/config\//, route => route.fulfill({ headers, json: { configs: [
+      { config_key: "platform.boss", config_value: { id: "boss", open: true } },
+      { config_key: "platform.hliepin", config_value: { id: "hliepin", open: true } },
+    ] } }));
     await page.route(/\/api\/positions(?:\?|$)/, async route => {
       if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
       if (route.request().method() === "POST") {
@@ -49,11 +52,14 @@ for (const width of [1440, 390]) {
     await expect(modes.getByRole("radio", { name: /关键词模式/ })).toBeChecked();
     await expect(requirement).toHaveCount(0);
     await expect(optimize).toHaveCount(0);
+    const boss = dialog.locator('[data-onboarding="position-platform"]').getByRole("radio", { name: /Boss直聘/ });
+    await expect(boss).toHaveAccessibleName(/只用本地 OCR，不调用 AI/);
     await expect(dialog.getByText("岗位要求与筛选")).toHaveCount(0);
     await expect(dialog.getByText(/多个关键词请用中文逗号隔开/)).toHaveCount(2);
     await modes.getByText("AI 模式", { exact: true }).click();
     await expect(requirement).toHaveValue("保留这份岗位要求");
     await expect(optimize).toBeVisible();
+    await expect(boss).toHaveAccessibleName(/仅 AI 模式可用 AI 识图/);
     await expect(include).toHaveCount(0);
     await modes.getByText("自动选择", { exact: true }).click();
     await expect(requirement).toHaveValue("保留这份岗位要求");
@@ -89,6 +95,11 @@ for (const width of [1440, 390]) {
     await create.getByLabel("岗位名称", { exact: true }).fill("仅排除实习岗位");
     await create.getByText("关键词模式", { exact: true }).click();
     await expect(create.locator('[data-onboarding="position-requirement"]')).toHaveCount(0);
+    await create.getByText("猎聘猎头端", { exact: true }).click();
+    await expect(create.locator('[data-onboarding="position-requirement"]')).toHaveCount(0);
+    await expect(create.getByText("BOSS 简历用本地 OCR 识别，读不全就跳过。")).toHaveCount(0);
+    await expect(create.getByRole("checkbox", { name: "隐藏已查看" })).toBeChecked();
+    await create.getByLabel("猎聘快捷搜索名", { exact: true }).fill("工艺研发");
     const saveNew = create.getByRole("button", { name: "创建岗位", exact: true });
     await saveNew.click();
     await expect(page.getByText("请至少填一个匹配词或排除词。")).toBeVisible();
@@ -97,6 +108,7 @@ for (const width of [1440, 390]) {
     await saveNew.click();
     await expect(create).toBeHidden();
     expect(saves[1]).toMatchObject({
+      platform_id: "hliepin", common_config: { hliepin_shortcut_search_name: "工艺研发", hliepin_hide_viewed: true },
       keywords: [], exclude_keywords: ["实习"], keyword_config: { selection: "keyword" }, ai_config: { position_requirement: "" },
     });
     expect(state.errors).toEqual([]);

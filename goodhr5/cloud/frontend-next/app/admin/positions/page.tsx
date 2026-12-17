@@ -2182,7 +2182,9 @@ export default function PositionsPage() {
                 disabled:
                   !isPlatformOpen(platformConfigs, "boss"),
                 description: isPlatformOpen(platformConfigs, "boss")
-                  ? "优先本地 OCR，读不清时用 AI 识图。"
+                  ? form.mode_default === "keyword"
+                    ? "只用本地 OCR，不调用 AI。"
+                    : "优先本地 OCR，仅 AI 模式可用 AI 识图。"
                   : "暂未开放",
                 iconSrc: platformIconSrc("boss"),
               },
