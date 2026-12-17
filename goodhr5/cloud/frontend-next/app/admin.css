@@ -148,6 +148,15 @@ a.goodhr-admin-banner-text:hover {
   padding: 6px 8px;
   min-height: 0;
 }
+/* 筛选方式的说明需完整显示，窄屏每行一张。 */
+.goodhr-choice-grid.goodhr-choice-compact.goodhr-choice-screening {
+  grid-template-columns: repeat(var(--choice-columns), minmax(0, 1fr));
+  gap: 8px;
+}
+.goodhr-choice-screening .goodhr-choice.ant-radio-wrapper { padding: 10px 12px; }
+@media (max-width: 599px) {
+  .goodhr-choice-grid.goodhr-choice-compact.goodhr-choice-screening { grid-template-columns: 1fr; }
+}
 /* 岗位表单的平台卡片统一180px，说明最多两行，窄容器允许收缩并自然换行。 */
 .goodhr-choice-grid.goodhr-choice-platforms.ant-radio-group { display: flex; flex-wrap: wrap; gap: 8px; }
 .goodhr-choice-platforms .goodhr-choice.ant-radio-wrapper { box-sizing: border-box; flex: 0 1 180px; width: 180px; min-width: min(180px, 100%); max-width: 180px; min-height: 76px; padding: 8px 10px; }

@@ -61,9 +61,9 @@ export type OnboardingExperienceProps = {
 type StepCopy = { title: string; description: string; hint: string; estimate: string };
 // 教程与普通岗位表单共用费用和适用场景，避免两处说明不一致。
 export const ONBOARDING_FILTER_MODE_OPTIONS = [
-  { value: "auto", label: "自动选择", description: "保存岗位时根据要求选择筛选方式。" },
-  { value: "keyword", label: "关键词", description: "按词匹配，不消耗 AI 余额。BOSS 简历用本地 OCR，读不全就跳过。" },
-  { value: "ai", label: "AI 筛选", description: "适合多项、复杂要求，结合经历和岗位要求判断。无需额外购买会员，内置 AI 按实际用量扣余额。" },
+  { value: "auto", label: "自动选择", description: "保存时根据岗位要求选用关键词或 AI。" },
+  { value: "keyword", label: "关键词模式", description: "按词匹配或排除，不消耗 AI 余额。" },
+  { value: "ai", label: "AI 模式", description: "综合评估简历，按用量扣 AI 余额。" },
 ];
 const stepCopy: Record<OnboardingStep, StepCopy> = {
   "agent-menu": { title: "先把本地小助手请到岗", description: "点击左侧“组件信息”。GoodHR 的浏览器操作在你的电脑上完成，需要先安装并启动本地程序。", hint: "装过也没关系，连接成功后我会自动跳过。", estimate: "首次安装约 3–8 分钟" },

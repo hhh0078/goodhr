@@ -233,6 +233,8 @@ export default function PositionsPage() {
   } | null>(null);
   const shownTaskFailureIDs = useRef<Set<string>>(new Set());
   const [form, setForm] = useState<PositionForm>(createEmptyForm());
+  // 自动选择即使上次命中关键词，也要保留岗位要求供下次保存时重新判断。
+  const showRequirement = form.filter_selection !== "keyword";
   const [platformConfigs, setPlatformConfigs] = useState<PlatformConfigLike[]>(
     [],
   );
@@ -1530,36 +1532,51 @@ export default function PositionsPage() {
   function screeningFields() {
     const automatic = form.filter_selection === "auto";
     const keywordMode = form.mode_default === "keyword";
-    /** editRules 保留含空格的完整词组，保存时统一转换成数组。 */
+    /** editRules 只对新输入分词，已保存的短语（如 Spring Boot）仍按一个标签回显。 */
     function editRules(changes: Partial<PositionForm>) {
       setForm((current) => ({ ...current, ...changes, mode_default: "keyword", filter_selection: "keyword" }));
       if (automatic) reportOnboardingModeSelection("filter-mode", "keyword");
     }
     return (
       <Flex vertical gap={8} style={{ minWidth: 0 }}>
-        <Form.Item layout="vertical" label="筛选方式" style={{ marginBottom: 0 }}>
-          <Radio.Group data-onboarding="position-filter-mode" value={form.filter_selection}
-            onChange={(event) => void selectMode(event.target.value)}
-            options={ONBOARDING_FILTER_MODE_OPTIONS.map(({label, value}) => ({label, value}))} />
-        </Form.Item>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {automatic ? keywordMode
-            ? "上次选用了关键词。改词或匹配方式后转为手动。只改岗位要求，保存时会重新判断。"
-            : "保存时判断一次。明确要求出现或排除某些词，就按词匹配。需要综合判断时用 AI。"
-            : keywordMode ? "只按关键词筛选，不消耗 AI 余额。BOSS 简历用本地 OCR 识别，读不全就跳过。"
-            : "由 AI 根据岗位要求综合判断，不使用关键词规则。"}
-        </Typography.Text>
+        <div data-onboarding="position-filter-mode">
+          <ChoiceCards
+            label="筛选方式"
+            className="goodhr-choice-screening"
+            compact
+            columns={3}
+            value={form.filter_selection}
+            onChange={(value) => void selectMode(String(value))}
+            options={ONBOARDING_FILTER_MODE_OPTIONS}
+          />
+        </div>
+        {automatic && keywordMode ? (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            上次选用了关键词。改词或匹配方式会切到手动模式，改岗位要求后保存会重新判断。
+          </Typography.Text>
+        ) : null}
         {keywordMode ? <>
+          {form.platform_id === "boss" ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              BOSS 简历用本地 OCR 识别，读不全就跳过。
+            </Typography.Text>
+          ) : null}
           <Radio.Group aria-label="匹配方式" value={form.is_and_mode} onChange={(event) => editRules({ is_and_mode: event.target.value })}
             options={[{ label: "全部匹配", value: true }, { label: "任意匹配", value: false }]} />
           {(["keywords", "exclude_keywords"] as const).map((field) => {
             const label = field === "keywords" ? "匹配关键词" : "排除关键词";
             return (
-              <Form.Item layout="vertical" label={label} key={field} style={{ marginBottom: 0 }}>
+              <Form.Item
+                layout="vertical"
+                label={label}
+                key={field}
+                style={{ marginBottom: 0 }}
+                extra="多个关键词请用中文逗号隔开，也支持英文逗号、空格、顿号、分号和换行。"
+              >
                 <Select mode="tags" aria-label={label} data-onboarding={field === "keywords" ? "position-keywords" : undefined}
                   value={splitKeywords(form[field])} open={false} suffixIcon={null}
-                  placeholder={field === "keywords" ? "例如 光刻、刻蚀、SPC" : "命中任意一个就跳过，可以留空"}
-                  tokenSeparators={[",", "，", "、", ";", "；", "\n"]}
+                  placeholder={field === "keywords" ? "例如 光刻，刻蚀，SPC" : "命中任意一个就跳过，可以留空"}
+                  tokenSeparators={["，", ",", " ", "　", "、", ";", "；", "\t", "\r", "\n", "\u00a0"]}
                   onChange={(values: string[]) => editRules({ [field]: values.join("\n") })}
                   onBlur={() => reportOnboardingField("keywords", form.keywords || form.exclude_keywords)}
                 />
@@ -2040,6 +2057,8 @@ export default function PositionsPage() {
               />
             </Form.Item>
             {screeningFields()}
+            {showRequirement ? (
+              <>
                 <Form.Item layout="vertical" label="岗位要求" extra="粘贴岗位要求，写清必须具备的经验和技能，福利可以先不贴。" style={{ marginBottom: 0 }}>
                   <Input.TextArea
                     data-onboarding="position-requirement"
@@ -2054,6 +2073,8 @@ export default function PositionsPage() {
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   AI 按实际用量扣余额，无需额外购买会员。启动至少需要 0.10 元，并使用内置 AI。
                 </Typography.Text>
+              </>
+            ) : null}
           </Flex>
         ) : (
         <Flex className={styles.s24} data-onboarding="position-form">
@@ -2259,7 +2280,9 @@ export default function PositionsPage() {
             </div>
           </Card>
           {screeningFields()}
-          <div>
+          {showRequirement || form.platform_id === "hliepin" ? (
+            <div>
+              {showRequirement ? (
                 <Flex className={styles.s46}>
                   <div>
                     <Typography.Title
@@ -2271,7 +2294,7 @@ export default function PositionsPage() {
                     <Typography.Paragraph
                       className={`${styles.text} ${styles.s48}`}
                     >
-                      {form.filter_selection === "keyword" ? "手动模式下，岗位要求仅供参考，不会覆盖上面的规则。" : "写清要找的技能和经验。只想匹配字词时，可以写“必须包含光刻和刻蚀，排除销售”。"}
+                      写清要找的技能和经验。只想匹配字词时，可以写“必须包含光刻和刻蚀，排除销售”。
                     </Typography.Paragraph>
                   </div>
                   <Button
@@ -2293,7 +2316,9 @@ export default function PositionsPage() {
                     {optimizing ? "分析中..." : "AI 优化岗位要求"}
                   </Button>
                 </Flex>
-                <Flex className={styles.s51}>
+              ) : null}
+              <Flex className={styles.s51}>
+                {showRequirement ? (
                   <Form.Item
                     layout="vertical"
                     htmlFor="positions-field-6"
@@ -2324,6 +2349,7 @@ export default function PositionsPage() {
                       className={styles.s53}
                     />
                   </Form.Item>
+                ) : null}
                   {form.platform_id === "hliepin" ? (
                     <Flex className={styles.s54}>
                       <HLiepinHiddenCandidateFilters
@@ -2525,8 +2551,9 @@ export default function PositionsPage() {
                     ]}
                   />
                   </> : null}
-                </Flex>
-          </div>
+              </Flex>
+            </div>
+          ) : null}
           <Divider />
           <div>
             <Typography.Title
