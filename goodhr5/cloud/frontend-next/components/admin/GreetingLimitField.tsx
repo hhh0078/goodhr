@@ -14,7 +14,7 @@ export default function GreetingLimitField({ value, onChange, disabled }: {
   return (
     <Flex vertical gap={4} style={{ marginBottom: 12 }}>
       <Flex align="center" wrap gap={8}>
-        <label htmlFor="free-daily-greet-limit">未订阅用户每日打招呼上限</label>
+        <label htmlFor="free-daily-greet-limit">免费招呼每日启动门槛</label>
         <InputNumber id="free-daily-greet-limit" min={1} max={2147483647} step={1} suffix="个"
           style={{ width: 124 }} disabled={!config || disabled}
           value={current === undefined ? DEFAULT_GREETING_LIMIT : typeof current === "number" ? current : null}
@@ -23,7 +23,7 @@ export default function GreetingLimitField({ value, onChange, disabled }: {
           }} />
       </Flex>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        同一账号的所有岗位和平台共用，每天北京时间零点重置。充值不解除上限，任意会员有效即可解除。
+        同一账号各岗位和平台共用，每天北京时间零点重置。达到次数后暂停启动新任务，已开始的任务可跑完。会员有效或 AI 余额超过 5 元时不限次。
       </Typography.Text>
     </Flex>
   );

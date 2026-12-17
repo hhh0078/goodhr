@@ -28,7 +28,7 @@ import {
 export const metadata: Metadata = createPageMetadata({
   title: "GoodHR招聘自动化工具 - AI筛选与自动打招呼，免费试用",
   description:
-    "GoodHR帮HR和猎头自动筛选候选人、打招呼并管理简历与招聘进度。免费使用关键词筛选，每天可自动打招呼，订阅任意套餐即可解除每日上限。",
+    "GoodHR帮HR和猎头自动筛选候选人、打招呼并管理简历与招聘进度。免费使用关键词筛选，订阅有效或启动时 AI 余额超过 5 元，打招呼不限次数。",
   path: "/",
   keywords: [
     "招聘软件免费试用",
@@ -137,10 +137,10 @@ const commonQuestions = [
 /** HomePage 输出新版官网首页。 */
 export default async function HomePage() {
   const { greetingLimit, signupBonus } = await getPublicPricing();
-  const freeMessage = greetingLimit ? `免费版每天最多打 ${greetingLimit} 个招呼` : "免费体验关键词筛选和自动打招呼";
+  const freeMessage = greetingLimit ? `免费版每天可打 ${greetingLimit} 个招呼` : "免费体验关键词筛选和自动打招呼";
   const bonus = signupBonus ? `注册即送 ${signupBonus} 元 AI 余额` : "注册免费试用";
   const faqs = commonQuestions.map(item => item.question === "GoodHR 可以免费试用吗？"
-    ? { ...item, answer: `${item.answer}${freeMessage}，所有岗位和平台共用，每天北京时间零点重置。订阅任意套餐即可解除每日上限。按量余额可用于 AI 筛选，不增加招呼次数。` }
+    ? { ...item, answer: `${item.answer}${freeMessage}，所有岗位和平台共用，每天北京时间零点重置。只在启动时检查，已开始的任务可以跑完。会员有效或 AI 余额超过 5 元，打招呼不限次数。` }
     : item);
   return (
     <div className="public-marketing public-home-1">
@@ -326,7 +326,7 @@ export default async function HomePage() {
                   从今天开始，少做一点重复工作
                 </h2>
                 <p className="public-text public-home-61">
-                  {freeMessage}，订阅任意套餐即可解除每日上限。
+                  {freeMessage}。只在启动时检查，已开始的任务可以跑完。订阅有效或 AI 余额超过 5 元，打招呼不限次数。
                 </p>
               </div>
               <PublicIllustration className="public-home-closing-art" />

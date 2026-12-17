@@ -6,25 +6,25 @@ test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, local
 const headers = { "access-control-allow-origin":"*", "access-control-allow-methods":"*", "access-control-allow-headers":"*" };
 
 for (const width of [1440, 390]) {
-  test(`${width}px 未订阅关键词岗位按账号提醒，最后一个招呼用完给出订阅入口`, async ({ page }, info) => {
+  test(`${width}px 未订阅关键词岗位按账号提醒，再次启动时给出订阅和充值入口`, async ({ page }, info) => {
     await page.setViewportSize({width,height:930});
     const state = await mockUniformAdmin(page);
     let remaining = 13;
     const position = { id: "daily-test", name: "芯片工艺工程师", platform_id: "boss", is_open: true, status: "stopped", creator_email: "uniform@example.invalid", common_config:{mode_default:"keyword",detail_mode:"ai"}, keyword_config:{rules_version:"v1",selection:"keyword"},keywords:["光刻"] };
     await page.route(/\/api\/positions(?:\?|$)/, route => route.fulfill({ headers, json: { positions: [position], total:1 } }));
     await page.route(/\/api\/ai-wallet$/, route => route.fulfill({headers,json:{balance_units:0,balance:"0.00"}}));
-    await page.route(/\/api\/positions\/greeting-quota$/, route => route.fulfill({headers,json:{ok:true, unlimited:false, remaining, message:remaining ? "您当前没有订阅套餐，每天最多打 68 个招呼，今天还剩 13 个。订阅任意套餐即可解除每日上限。" : "今天的 68 个免费招呼用完啦，明天零点恢复。想继续打招呼，可以订阅任意套餐。"}}));
+    await page.route(/\/api\/positions\/greeting-quota$/, route => route.fulfill({headers,json:{ok:true, unlimited:false, remaining, message:remaining ? "今天已打 55 个招呼，满 68 个后暂停启动新任务。这一轮可以跑完。订阅任意套餐或 AI 余额超过 5 元，启动不限次。" : "今天的 68 个免费招呼用完啦，明天零点恢复。想现在开新任务，可以订阅任意套餐，或把 AI 余额充到超过 5 元。"}}));
     await page.route("**/api/v1/local/positions/daily-test/logs**", route => route.fulfill({ headers, json:{ok:true,data:{logs:[]}} }));
     await page.route("**/api/payment/time-plans", route => route.fulfill({headers,json:{plans:[{id:"test",name:"合成月套餐",price_cents:6900,duration_days:30,enabled:true}]}}));
     await page.goto("/admin/positions");
     const start = page.locator('[data-onboarding="position-start"]').first();
     await start.click();
-    await expect(page.getByText(/今天还剩 13 个/)).toBeVisible();
+    await expect(page.getByText(/这一轮可以跑完/)).toBeVisible();
     await page.getByRole("dialog").first().waitFor({state:"visible"});
     await page.getByRole("button",{name:/取\s*消/}).first().click({trial:true});
     await page.screenshot({ path: info.outputPath("remaining.png"), animations:"disabled" });
     await page.getByRole("button",{name:/取\s*消/}).first().click();
-    await expect(page.getByText(/今天还剩 13 个/)).toBeHidden();
+    await expect(page.getByText(/这一轮可以跑完/)).toBeHidden();
     remaining=0;
     await start.click();
     const exhausted=page.getByRole("dialog",{name:"今天的免费招呼已用完"});
@@ -34,7 +34,7 @@ for (const width of [1440, 390]) {
     await exhausted.getByRole("button",{name:"明天再来"}).click();
     await expect(exhausted).toBeHidden();
     await start.click();
-    await exhausted.getByRole("button",{name:"查看订阅套餐"}).click();
+    await exhausted.getByRole("button",{name:"订阅或充值"}).click();
     await expect(exhausted).toBeHidden();
     await expect(page.getByText("购买套餐 / 充值",{exact:true})).toBeVisible();
     expect(state.writes).toEqual([]);

@@ -106,7 +106,7 @@ func TestGreetingSubscriptionAndBalance(t *testing.T) {
 	for _, action := range []string{"reserve", "sent", "sent"} {
 		reply := postPositionExecutionForTest(t, routes, token, path, fmt.Sprintf(`{"action":"%s","position_id":"%s","attempt_id":"effe56c5-5958-45a3-9b36-455431a20720"}`, action, pos.ID))
 		var q greetingQuota
-		if reply.Code != 200 || json.Unmarshal(reply.Body.Bytes(), &q) != nil || q.Remaining != 0 || q.Unlimited || !strings.Contains(q.Message, "明天零点") {
+		if reply.Code != 200 || json.Unmarshal(reply.Body.Bytes(), &q) != nil || !q.Allowed || !q.Unlimited || q.Message != "" {
 			t.Fatalf("回执不正确 %s", reply.Body.String())
 		}
 	}
@@ -171,36 +171,82 @@ func TestDailyLimitRules(t *testing.T) {
 	checkGreetingLedger(t, mem, "local", pos.ID)
 }
 
-// TestFiftyGreetingsAcrossPositions 连续两轮合计 50 个，按量余额不能解锁第 51 个招呼。
+// countedGreetingWallet 验证招呼启动仅核对一次余额，运行中的回执不再读取金额。
+type countedGreetingWallet struct {
+	AIWalletStore
+	units int64
+	reads int
+}
+
+// BalanceUnits 按真实最小金额单位返回本次测试余额。
+func (w *countedGreetingWallet) BalanceUnits(email string) (int64, error) {
+	w.reads++
+	return w.units, nil
+}
+
+// TestFiftyGreetingsAcrossPositions 验证49个可以继续整轮，余额严格超过5元可以开新一轮。
 func TestFiftyGreetingsAcrossPositions(t *testing.T) {
-	s := NewMemoryPositionStore()
-	ctx := context.Background()
-	const email = "fifty@example.invalid"
-	for round, count := range []int{19, 31, 1} {
-		pos, err := s.SavePosition(Position{UserEmail: email, IsOpen: true, Name: fmt.Sprintf("岗位%d", round)})
-		if err != nil {
-			t.Fatal(err)
+	server := mustNewServer(t)
+	routes := server.Routes()
+	email := "fifty@example.com"
+	token := loginForTest(t, routes, email)
+	svc := server.positionExecution
+	cfg, err := server.systemConfigs.Get("system.app_config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConfigValue = `{"free_daily_greet_limit":50}`
+	if err = server.systemConfigs.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.subscriptions.AdjustSubscriptionDays(email, memberTypeMax, -100); err != nil {
+		t.Fatal(err)
+	}
+	w := &countedGreetingWallet{AIWalletStore: svc.aiWallet, units: 12000}
+	svc.aiWallet = w
+	pos := createPositionWithConfigForTest(t, routes, token, "第一轮", `{"mode_default":"ai"}`)
+	next := createPositionWithConfigForTest(t, routes, token, "第二轮", `{"mode_default":"ai"}`)
+	// start 验证当前岗位是否能启动，并核对一次余额读取。
+	start := func(id string, want int) {
+		t.Helper()
+		w.reads = 0
+		r := postPositionExecutionForTest(t, routes, token, "/api/positions/"+id+"/start", `{"task_type":"greeting","quota_version":1}`)
+		if r.Code != want || w.reads != 1 {
+			t.Fatalf("状态 %d 读余额 %d %s", r.Code, w.reads, r.Body.String())
 		}
-		if err = s.ClaimPositionStart(email, pos.ID); err != nil {
-			t.Fatal(err)
+		if want == 403 && (!strings.Contains(r.Body.String(), "超过 5 元") || positionStartErrorCodeForTest(t, r) != "GREETING_LIMIT_REACHED") {
+			t.Fatal(r.Body.String())
 		}
-		for i := 0; i < count; i++ {
-			c := quotaCommand{"reserve", fmt.Sprintf("%d-%d", round, i), pos.ID}
-			used, ok, err := s.GreetingUsage(ctx, email, "2026-12-17", 50, c)
-			if err != nil || ok != (round != 2) || used > 50 {
-				t.Fatalf("轮%d 第%d个，已用%d，%v %v", round, i+1, used, ok, err)
-			}
-			if !ok {
-				return
-			}
-			c.Action = "sent"
-			if _, _, err = s.GreetingUsage(ctx, email, "2026-12-17", 50, c); err != nil {
-				t.Fatal(err)
+	}
+	// run 按实际发送回执记数，跨越免费额度也允许同轮继续。
+	run := func(id string, from, count int) {
+		t.Helper()
+		for i := from; i < from+count; i++ {
+			for _, action := range []string{"reserve", "sent", "sent"} {
+				q, err := svc.dailyGreetingQuota(context.Background(), email, quotaCommand{action, fmt.Sprintf("%036d", i), id})
+				if err != nil || !q.Allowed || !q.Unlimited || q.Message != "" || w.reads != 1 {
+					t.Fatal(i, action, err, q, w.reads)
+				}
 			}
 		}
-		if err = s.FinishPositionRun(pos.ID, "completed", count); err != nil {
+		if err := svc.store.FinishPositionRun(id, "completed", count); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Fatal("超出当日上限")
+	start(pos, 200)
+	run(pos, 0, 49)
+	w.units = 50000
+	start(next, 200)
+	w.units = 49999
+	run(next, 49, 3)
+	start(pos, 403)
+	w.units = 50000
+	start(pos, 403)
+	w.units = 50001
+	start(pos, 200)
+	w.units = 12000
+	run(pos, 52, 4)
+	start(next, 403)
+	w.units = 0
+	start(next, 402)
 }

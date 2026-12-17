@@ -208,7 +208,6 @@ export default function PositionsPage() {
   const [legacyPositionWarning, setLegacyPositionWarning] = useState(false);
   const [quotaHint, setQuotaHint] = useState("");
   const [quotaNotice, setQuotaNotice] = useState("");
-  const lastQuotaTask = useRef("");
   const [runningPositionNotice, setRunningPositionNotice] = useState("");
   const [startPositionItem, setStartPositionItem] = useState<any | null>(null);
   const [startLoading, setStartLoading] = useState(false);
@@ -458,7 +457,6 @@ export default function PositionsPage() {
         );
         if (disposed) return;
         const status = normalizeFloatingTaskStatus(task?.status);
-        if (task?.status === "completed") void showFinishedQuota(String(task.task_id || ""));
         setFloatingPositionTask((current) =>
           current && current.id === positionID
             ? {
@@ -1309,14 +1307,6 @@ export default function PositionsPage() {
     setExpandedLogPositionID(item.id);
     await loadPositionLogs(item);
   }
-  /** showFinishedQuota 同一任务只提示一次，兼容收起日志后由置顶小窗率先发现任务完成。 */
-  async function showFinishedQuota(taskID: string) {
-    if (!taskID || lastQuotaTask.current === taskID) return;
-    lastQuotaTask.current = taskID;
-    const token = getToken();
-    const quota = await cloudRequest("/api/positions/greeting-quota").then(greetingNotice).catch(() => null);
-    if (pageMountedRef.current && token === getToken() && quota?.exhausted) setQuotaNotice(quota.message);
-  }
   /** loadPositionLogs 读取指定岗位最近的本地日志并更新卡片。 */
   async function loadPositionLogs(
     item: any,
@@ -1354,7 +1344,6 @@ export default function PositionsPage() {
         });
         if (item.status === "running" && taskStatus !== "running") {
           void load();
-          if (taskStatus === "completed") void showFinishedQuota(String(task?.task_id || ""));
         }
       }
       const taskID = String(task?.task_id || "").trim();
@@ -1844,7 +1833,7 @@ export default function PositionsPage() {
       )}
       {businessPositionID?<PositionBusinessDialog id={businessPositionID} onClose={()=>setBusinessPositionID("")} onSaved={()=>void load()}/>:null}
       <AdminDialog open={Boolean(quotaNotice)} title="今天的免费招呼已用完" cancelText="明天再来"
-        confirmText="查看订阅套餐" onClose={() => setQuotaNotice("")}
+        confirmText="订阅或充值" onClose={() => setQuotaNotice("")}
         onConfirm={() => { setQuotaNotice(""); openPlans(); }}>
         <Typography.Paragraph>{quotaNotice}</Typography.Paragraph>
       </AdminDialog>

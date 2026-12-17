@@ -21,17 +21,23 @@ type positionStartError struct {
 
 // validateStartAIBalance 在创建岗位或自动回复任务前核对最新钱包余额，0.1元为共同门槛，不预扣或锁定资金。
 func validateStartAIBalance(wallet AIWalletStore, email string) *positionStartError {
+	_, failure := startAIBalance(wallet, email)
+	return failure
+}
+
+// startAIBalance 同一启动请求只读取一次 AI 余额，复用到启动门槛及招呼次数判断。
+func startAIBalance(wallet AIWalletStore, email string) (int64, *positionStartError) {
 	if wallet == nil {
-		return &positionStartError{status: http.StatusServiceUnavailable, code: "AI_BALANCE_UNAVAILABLE", message: "余额暂时没查出来，请稍后再试。"}
+		return 0, &positionStartError{status: http.StatusServiceUnavailable, code: "AI_BALANCE_UNAVAILABLE", message: "余额暂时没查出来，请稍后再试。"}
 	}
 	balance, err := wallet.BalanceUnits(email)
 	if err != nil {
-		return &positionStartError{status: http.StatusServiceUnavailable, code: "AI_BALANCE_UNAVAILABLE", message: "余额暂时没查出来，请稍后再试。"}
+		return 0, &positionStartError{status: http.StatusServiceUnavailable, code: "AI_BALANCE_UNAVAILABLE", message: "余额暂时没查出来，请稍后再试。"}
 	}
 	if balance < minimumPositionAIBalanceUnits {
-		return &positionStartError{status: http.StatusPaymentRequired, code: "AI_BALANCE_INSUFFICIENT", message: timeAwareBalanceMessage(wallet, email, "余额不足0.1元，请充值后再试。")}
+		return 0, &positionStartError{status: http.StatusPaymentRequired, code: "AI_BALANCE_INSUFFICIENT", message: timeAwareBalanceMessage(wallet, email, "余额不足0.1元，请充值后再试。")}
 	}
-	return nil
+	return balance, nil
 }
 
 // PositionExecutionService 处理岗位运行状态、候选人同步和结束通知。
@@ -262,6 +268,7 @@ func (s *PositionExecutionService) claimPositionStart(ctx context.Context, email
 	position.CommonConfig = cloneMap(position.CommonConfig)
 	applyPositionPlatformRules(&position)
 	usesAI := positionUsesAI(position) || autoReply
+	var checkedBalance *int64
 	if usesAI {
 		/* 2026-11-10：会员限制暂停，原检查保留，恢复时解除此注释。
 		subscription, err := s.subscriptions.UserSubscription(email)
@@ -289,12 +296,14 @@ func (s *PositionExecutionService) claimPositionStart(ctx context.Context, email
 		if !isOfficialAIURL(config.BaseURL) {
 			return &positionStartError{status: http.StatusForbidden, code: "BUILTIN_AI_REQUIRED", message: builtinAIRequiredMessage}
 		}
-		if failure := validateStartAIBalance(s.aiWallet, email); failure != nil {
+		balance, failure := startAIBalance(s.aiWallet, email)
+		if failure != nil {
 			return failure
 		}
+		checkedBalance = &balance
 	}
 	if !autoReply {
-		quota, err := s.dailyGreetingQuota(ctx, email, quotaCommand{})
+		quota, err := s.startGreetingQuota(ctx, email, checkedBalance)
 		if err != nil {
 			return &positionStartError{http.StatusServiceUnavailable, "GREETING_CHECK_FAILED", "今天的招呼额度暂时没查清楚，请稍后再试"}
 		}

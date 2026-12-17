@@ -1,4 +1,4 @@
-// 本文件统一核对新旧会员权益与每日主动招呼额度，充值和注册赠送只影响 AI 消费。
+// 本文件统一核对新旧会员权益与每日主动招呼额度，只在启动时检查当前余额和次数。
 package httpapi
 
 import (
@@ -12,6 +12,9 @@ import (
 )
 
 const defaultGreetingLimit = 50
+
+// greetingBalanceThreshold 以万分之一元为单位，余额必须严格大于五元。
+const greetingBalanceThreshold int64 = 50000
 
 type quotaCommand struct {
 	Action   string `json:"action"`
@@ -50,7 +53,7 @@ func parseGreetingLimit(raw string) (int, error) {
 }
 
 // greetingEntitlement 按请求时刻分别核对历史会员、时间套餐，套餐余额用完不影响有效期。
-func (s *PositionExecutionService) greetingEntitlement(email string, now time.Time) (greetingQuota, error) {
+func (s *PositionExecutionService) greetingEntitlement(email string, now time.Time, checkedBalance *int64) (greetingQuota, error) {
 	var q greetingQuota
 	legacy, err := s.subscriptions.UserSubscription(email)
 	if err != nil {
@@ -67,6 +70,19 @@ func (s *PositionExecutionService) greetingEntitlement(email string, now time.Ti
 		}
 	}
 	if !q.Unlimited {
+		if checkedBalance == nil {
+			if s.aiWallet == nil {
+				return q, errors.New("AI 余额暂时没查到")
+			}
+			balance, err := s.aiWallet.BalanceUnits(email)
+			if err != nil {
+				return q, err
+			}
+			checkedBalance = &balance
+		}
+		q.Unlimited = *checkedBalance > greetingBalanceThreshold
+	}
+	if !q.Unlimited {
 		cfg, err := s.systemConfigs.Get("system.app_config")
 		if err != nil {
 			return q, err
@@ -79,28 +95,42 @@ func (s *PositionExecutionService) greetingEntitlement(email string, now time.Ti
 	return q, nil
 }
 
-// dailyGreetingQuota 由云端确定账号、日期和上限，收据只改变同一筛选编号的状态。
-func (s *PositionExecutionService) dailyGreetingQuota(ctx context.Context, email string, c quotaCommand) (greetingQuota, error) {
+// startGreetingQuota 仅用于启动前提示和云端实际启动校验，AI 岗位复用已验证余额。
+func (s *PositionExecutionService) startGreetingQuota(ctx context.Context, email string, checkedBalance *int64) (greetingQuota, error) {
 	now := time.Now()
-	q, err := s.greetingEntitlement(email, now)
-	if err != nil {
-		return q, err
-	}
-	used, allowed, err := s.store.GreetingUsage(ctx, email, positionBusinessDate(now), q.Limit, c)
+	q, err := s.greetingEntitlement(email, now, checkedBalance)
 	if err != nil {
 		return q, err
 	}
 	q.OK = true
+	if q.Unlimited {
+		q.Allowed = true
+		return q, nil
+	}
+	used, allowed, err := s.store.GreetingUsage(ctx, email, positionBusinessDate(now), q.Limit, quotaCommand{})
+	if err != nil {
+		return greetingQuota{}, err
+	}
 	q.Allowed = allowed
-	if !q.Unlimited {
-		q.Remaining = max(0, q.Limit-used)
-		if q.Remaining == 0 {
-			q.Message = fmt.Sprintf("今天的 %d 个免费招呼用完啦，明天零点恢复。想继续打招呼，可以订阅任意套餐。", q.Limit)
-		} else {
-			q.Message = fmt.Sprintf("您当前没有订阅套餐，每天最多打 %d 个招呼，今天还剩 %d 个。订阅任意套餐即可解除每日上限。", q.Limit, q.Remaining)
-		}
+	q.Remaining = max(0, q.Limit-used)
+	if q.Remaining == 0 {
+		q.Message = fmt.Sprintf("今天的 %d 个免费招呼用完啦，明天零点恢复。想现在开新任务，可以订阅任意套餐，或把 AI 余额充到超过 5 元。", q.Limit)
+	} else {
+		q.Message = fmt.Sprintf("今天已打 %d 个招呼，满 %d 个后暂停启动新任务。这一轮可以跑完。订阅任意套餐或 AI 余额超过 5 元，启动不限次。", used, q.Limit)
 	}
 	return q, nil
+}
+
+// dailyGreetingQuota 已启动的任务只核验岗位和回执，不再查余额、会员或日次数；下次启动再判断。
+func (s *PositionExecutionService) dailyGreetingQuota(ctx context.Context, email string, c quotaCommand) (greetingQuota, error) {
+	if c.Action == "" {
+		return s.startGreetingQuota(ctx, email, nil)
+	}
+	_, allowed, err := s.store.GreetingUsage(ctx, email, positionBusinessDate(time.Now()), 0, c)
+	if err != nil {
+		return greetingQuota{}, err
+	}
+	return greetingQuota{OK: true, Allowed: allowed, Unlimited: true}, nil
 }
 
 // GreetingQuota 查询剩余数量，或在平台操作前后申请、确认、释放一个名额。

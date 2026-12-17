@@ -33,9 +33,11 @@ func (s *MemoryPositionStore) GreetingUsage(_ context.Context, email, day string
 		entries[c.Attempt] = entry
 	}
 	used := 0
-	for _, e := range entries {
-		if e.day == day && e.state != "cancel" {
-			used++
+	if limit > 0 {
+		for _, e := range entries {
+			if e.day == day && e.state != "cancel" {
+				used++
+			}
 		}
 	}
 	allowed := limit == 0 || used < limit
@@ -79,8 +81,10 @@ func (s *PostgresPositionStore) GreetingUsage(parent context.Context, email, day
 		}
 	}
 	var used int
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(units),0) FROM greeting_quota_entries WHERE user_id=$1 AND business_day=$2 AND state<>'cancel'`, uid, day).Scan(&used); err != nil {
-		return 0, false, err
+	if limit > 0 {
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(units),0) FROM greeting_quota_entries WHERE user_id=$1 AND business_day=$2 AND state<>'cancel'`, uid, day).Scan(&used); err != nil {
+			return 0, false, err
+		}
 	}
 	allowed := limit == 0 || used < limit
 	if c.Action == "reserve" && allowed {

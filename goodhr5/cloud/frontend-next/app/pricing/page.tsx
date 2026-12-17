@@ -24,7 +24,7 @@ export const metadata: Metadata = createPageMetadata({
 export default async function PricingPage() {
   const { plans, signupBonus, greetingLimit } = await getPublicPricing();
   const title = signupBonus ? `注册即送 ${signupBonus} 元` : "注册免费试用";
-  const freeMessage = greetingLimit ? `每天最多打 ${greetingLimit} 个招呼` : "每天可免费打招呼";
+  const freeMessage = greetingLimit ? `每天可打 ${greetingLimit} 个招呼` : "每天可免费打招呼";
   const description = signupBonus
     ? "用赠送的 AI 余额试试简历筛选。用得顺手，再按招聘周期选套餐。"
     : "先试试 AI 简历筛选，用得顺手再按招聘周期选套餐。";
@@ -95,7 +95,7 @@ export default async function PricingPage() {
             : <>套餐价格暂时没读到，<a href="/pricing">刷新再试</a>。</>}</p>
         )}
         <div className="public-pricing-details">
-          <p>免费版的招呼次数由同一账号所有岗位和平台共用。AI 余额可用于筛选，订阅任意套餐即可解除每日上限。</p>
+          <p>同一账号的所有岗位和平台共用次数。只在启动时检查，已开始的任务可以跑完。会员有效或 AI 余额超过 5 元，打招呼不限次数。</p>
           <p>套餐可按剩余整天申请退款，已使用不足一天按一天计算。</p>
           <Link href="/download">下载试用 <ArrowRightOutlined aria-hidden="true" /></Link>
         </div>
