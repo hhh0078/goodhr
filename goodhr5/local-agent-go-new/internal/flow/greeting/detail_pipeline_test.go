@@ -204,7 +204,7 @@ func TestVisionKeywordReadsDetailBeforeMatching(t *testing.T) {
 				}
 				call := aiCalls.Add(1)
 				content := `{"text":"本科毕业，具有销售运营经验"}`
-				if call > 1 {
+				if call >= 1 {
 					content = `{"score":0,"reason":"回归测试不发送"}`
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": content}}}})
@@ -223,15 +223,15 @@ func TestVisionKeywordReadsDetailBeforeMatching(t *testing.T) {
 			}
 			prepared := shared.PreparedTask{Position: position, Platform: model.Config{ID: "boss", Selectors: map[string]contract.SelectorSpec{"candidate.detail": {}}}}
 			logger := &screeningTestLogger{}
-			flow := Flow{Browser: client.New(server.URL), AI: ai.New(), Cloud: cloud.New(server.URL), Logger: logger, Store: store, ScreenshotsDir: dir}
+			flow := Flow{OCR: fixtureOCR{content: "本科毕业，具有销售运营经验"}, Browser: client.New(server.URL), AI: ai.New(), Cloud: cloud.New(server.URL), Logger: logger, Store: store, ScreenshotsDir: dir}
 			runtime := &imageDetailRuntime{}
 			stats := shared.Stats{}
 			if err := flow.processCandidate(context.Background(), prepared, runtime, model.Candidate{}, &stats); err != nil {
 				t.Fatal(err)
 			}
-			expectedCalls := 2
+			expectedCalls := 1
 			if excluded {
-				expectedCalls = 1
+				expectedCalls = 0
 			}
 			if captures.Load() != 1 || aiCalls.Load() != int32(expectedCalls) || runtime.domReads != 0 || runtime.greetings != 0 {
 				t.Fatalf("截图=%d AI=%d DOM=%d 发送=%d", captures.Load(), aiCalls.Load(), runtime.domReads, runtime.greetings)

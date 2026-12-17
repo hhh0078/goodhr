@@ -208,6 +208,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // handleHealth 返回本地程序健康状态。
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeSuccess(w, http.StatusOK, struct {
+		QuotaVersion   int                         `json:"quota_version"`
 		KeywordRules   string                      `json:"keyword_rules"`
 		LogUpload      diagnostics.LogUploadStatus `json:"log_upload"`
 		Status         string                      `json:"status"`
@@ -225,7 +226,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		DatabasePath   string                      `json:"dbPath"`
 	}{
 		LogUpload:    s.incidents.Status(),
-		KeywordRules: "v1", Status: "ok", Version: version.Value, AgentVersion: version.Value,
+		QuotaVersion: 1, KeywordRules: "v1", Status: "ok", Version: version.Value, AgentVersion: version.Value,
 		Port: s.cfg.Port, DataDir: s.cfg.DataDir, DataDirAlias: s.cfg.DataDir,
 		LogsDir: s.cfg.LogsDir, ProfilesDir: s.cfg.ProfilesDir,
 		ExtensionsDir: s.cfg.ExtensionsDir, ExtensionPaths: s.cfg.ExtensionPaths(),

@@ -40,7 +40,7 @@ func (o fixtureOCR) Recognize(_ context.Context, path string) (ocr.Result, error
 	return ocr.Result{Text: o.content}, o.err
 }
 
-// TestBossKeywordOCR 验证 OCR 成功不传图片、关键词不评分、识别失败仅转录一次且不使用残缺文本。
+// TestBossKeywordOCR 验证 OCR 成功不传图片、关键词不评分、识别失败不调用模型且不使用残缺文本。
 func TestBossKeywordOCR(t *testing.T) {
 	local := fixtureOCR{content: "半导体工艺工程师 熟悉光刻和刻蚀 SPC"}
 	for _, tc := range []struct {
@@ -53,9 +53,9 @@ func TestBossKeywordOCR(t *testing.T) {
 		{name: "排除词优先", reader: local, excluded: true},
 		{name: "本地识别后只用文字评分", reader: local, aiMode: true, calls: 1},
 		{name: "无组件走原图片评分", aiMode: true, calls: 1},
-		{name: "OCR启动错误", reader: fixtureOCR{err: errors.New("fixture")}, calls: 1, greets: 1},
-		{name: "后半段空白要整份回退", reader: local, secondBlank: true, calls: 1, excluded: true},
-		{name: "两次都没有正文", reader: fixtureOCR{content: " -- 2!! "}, emptyVision: true, calls: 1},
+		{name: "OCR启动错误", reader: fixtureOCR{err: errors.New("fixture")}},
+		{name: "后半段空白要整份跳过", reader: local, secondBlank: true, excluded: true},
+		{name: "没有正文不转 AI", reader: fixtureOCR{content: " -- 2!! "}},
 		{name: "未命中不调用图片AI", reader: fixtureOCR{content: "只做仓库管理"}},
 		{name: "Mac真实Vision", greets: 1},
 	} {

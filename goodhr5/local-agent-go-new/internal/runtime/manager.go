@@ -30,6 +30,7 @@ type Manager struct {
 	startupEnabled bool
 	startupPending bool
 	startupTarget  Asset
+	startupOCR     Asset // 只持有已认证的首次启动清单中属于本机架构的 OCR 资源。
 	// versionsMu 避免 Windows 状态轮询读取版本文件时阻挡该文件的原子替换。
 	versionsMu        sync.RWMutex
 	progressMu        sync.Mutex

@@ -216,3 +216,22 @@ func TestLoadLegacyPositionRejectsBeforePreparingTask(t *testing.T) {
 		t.Fatalf("未在准备任务前拒绝旧岗位：%+v %v", prepared.Position, err)
 	}
 }
+
+// TestKeywordImageNeedsLocalOCR 验证图片详情缺少组件时明确提示修复，文字平台和 AI 岗位仍按原流程启动。
+func TestKeywordImageNeedsLocalOCR(t *testing.T) {
+	checker := &Checker{}
+	p := &shared.PreparedTask{Position: cloud.PositionSnapshot{Keywords: []string{"运营"}, CommonConfig: cloud.PositionCommonConfig{ModeDefault: "keyword", DetailMode: "ai"}}}
+	p.Position.KeywordConfig.RulesVersion = "v1"
+	if err := checker.checkOCR(context.Background(), p); err == nil || !strings.Contains(err.Error(), "OCR") {
+		t.Fatalf("缺少识别组件却允许启动：%v", err)
+	}
+	p.Position.CommonConfig.DetailMode = "dom"
+	if err := checker.checkOCR(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	p.Position.CommonConfig.DetailMode = "ai"
+	p.Position.CommonConfig.ModeDefault = "ai"
+	if err := checker.checkOCR(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+}

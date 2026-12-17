@@ -151,8 +151,7 @@ func (c *Checker) steps() []checkStep {
 		{name: "check_camoufox", label: "隐身浏览器", run: c.checkCamoufox},
 		{name: "check_local_storage", label: "本地数据", run: c.checkStorage},
 		{name: "check_required_ai", label: "AI 配置", run: c.checkAI},
-		// OCR旧检查方法保留，岗位固定AI/DOM策略后不再检查或安装该组件。
-		// {name: "check_required_ocr", label: "文字识别组件", run: c.checkOCR},
+		{name: "check_required_ocr", label: "文字识别组件", run: c.checkOCR},
 		{name: "check_power_guard", label: "防休眠能力", optional: true, run: c.checkPower},
 	}
 }
@@ -352,9 +351,12 @@ func (c *Checker) checkAI(ctx context.Context, prepared *shared.PreparedTask) er
 	return c.AI.Ready(prepared.Position.AI)
 }
 
-// checkOCR 保留旧调用合同，当前固定AI/DOM策略不再检查OCR文件或进程。
+// checkOCR 仅图片详情的关键词岗位必须有可用的本地识别组件。
 func (c *Checker) checkOCR(_ context.Context, prepared *shared.PreparedTask) error {
-	prepared.Position.RequiresOCR = false
+	prepared.Position.RequiresOCR = prepared.Request.TaskType != "auto_reply" && prepared.Position.UsesKeywordRules() && prepared.Position.CommonConfig.DetailMode == "ai"
+	if prepared.Position.RequiresOCR && (c.OCR == nil || c.OCR.Ready() != nil) {
+		return fmt.Errorf("关键词筛选需要本地文字识别，请在组件信息里更新组件，装好 OCR 后再启动")
+	}
 	return nil
 }
 

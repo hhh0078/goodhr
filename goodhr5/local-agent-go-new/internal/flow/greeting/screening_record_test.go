@@ -228,6 +228,10 @@ func TestScreeningGreetingLimitKeepsInFlightResults(t *testing.T) {
 	defer readyOnce.Do(func() { close(ready) })
 	var aiCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/positions/greeting-quota" {
+			_, _ = w.Write([]byte(`{"ok":true,"allowed":true,"remaining":12}`))
+			return
+		}
 		if r.URL.Path == "/api/auth/me" {
 			_, _ = w.Write([]byte(`{"user":{"id":"owner"}}`))
 			return
@@ -310,4 +314,46 @@ func TestScreeningCancelledPreviewKeepsActualStart(t *testing.T) {
 		t.Fatalf("取消状态错误: %+v", round)
 	}
 	once.Do(func() { close(release) })
+}
+
+// TestGreetingQuotaStopsBeforeClick 验证无名额和断网时不会误点，最后一个名额的回执丢失时仅重试回执。
+func TestGreetingQuotaStopsBeforeClick(t *testing.T) {
+	for _, mode := range []string{"full", "offline", "last"} {
+		t.Run(mode, func(t *testing.T) {
+			var reports, requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/positions/greeting-quota" {
+					requests.Add(1)
+					var c struct {
+						Action  string `json:"action"`
+						Attempt string `json:"attempt_id"`
+					}
+					if json.NewDecoder(r.Body).Decode(&c) != nil || len(c.Attempt) != 36 {
+						t.Error("筛选编号不正确")
+					}
+					if mode == "offline" || (c.Action == "sent" && reports.Add(1) == 1) {
+						http.Error(w, "offline", 503)
+						return
+					}
+					fmt.Fprintf(w, `{"ok":true,"allowed":%t,"remaining":0,"message":"明天零点恢复"}`, mode == "last")
+					return
+				}
+				if strings.Contains(r.URL.Path, "chat/completions") {
+					screeningJSONReply(w, 99, "条件通过")
+					return
+				}
+				_, _ = w.Write([]byte(`{"ok":true,"user":{"id":"owner"}}`))
+			}))
+			defer server.Close()
+			flow, p := screeningFlowFixture(t, server.URL)
+			flow.Cloud = cloud.New(server.URL)
+			p.Request.EnableGreet = nil
+			rt := &screeningBatchRuntime{}
+			stats := shared.Stats{}
+			err := flow.processCandidate(context.Background(), p, rt, model.Candidate{Fingerprint: "quota-candidate", Name: "合成候选人"}, &stats)
+			if (err != nil) != (mode == "offline") || requests.Load() == 0 || (mode == "last" && (stats.Succeeded != 1 || reports.Load() != 2)) || (mode != "last" && stats.Succeeded != 0) || (mode != "offline" && stats.GreetingLimitMessage == "") {
+				t.Fatalf("额度执行结果不符：%v %+v 请求%d 回执%d", err, stats, requests.Load(), reports.Load())
+			}
+		})
+	}
 }

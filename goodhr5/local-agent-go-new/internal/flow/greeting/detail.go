@@ -82,6 +82,10 @@ func (f *Flow) readBossDetail(ctx context.Context, prepared shared.PreparedTask,
 		shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), fmt.Sprintf("本地 OCR 已读完 %d 段，共 %d 字，用时 %d 毫秒", len(parts), len([]rune(text)), time.Since(started).Milliseconds()), "success", nil)
 		return text, nil, nil
 	}
+	if isKeywordMode(prepared.Position) {
+		shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), reason+"，本次已跳过，未使用 AI", "skipped", nil)
+		return "", nil, nil
+	}
 	shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), reason+"，改用 AI 图片识别", "running", nil)
 	if prepared.Platform.Behavior.StitchDetailScreenshots && len(parts) > 1 {
 		path := filepath.Join(f.currentTaskScreenshotsDir(), f.nextCandidateScreenshotFilename()+".stitched.png")
@@ -91,32 +95,6 @@ func (f *Flow) readBossDetail(ctx context.Context, prepared shared.PreparedTask,
 	}
 	images, err := readDetailImages(parts)
 	return "", images, err
-}
-
-// transcribeKeywordDetail 仅在关键词模式的 OCR 失败后读取图片文字，按当前会话取配置，不调用评分。
-func (f *Flow) transcribeKeywordDetail(ctx context.Context, prepared shared.PreparedTask, candidate model.Candidate, images [][]byte, clean func(string) string) (string, error) {
-	cfg := prepared.Position.AI
-	if f.AI == nil {
-		return "", fmt.Errorf("图片识别还没准备好，本次先跳过")
-	}
-	if cfg.BaseURL == "" && f.Cloud != nil {
-		var err error
-		cfg, err = f.Cloud.EffectiveAI(ctx, prepared.Request.Token)
-		if err != nil {
-			return "", fmt.Errorf("读取图片识别配置失败：%w", err)
-		}
-	}
-	ctx = shared.WithAIBilling(ctx, f.Logger, prepared.Request.TaskID, prepared.Position.ID, candidateDisplayName(candidate), "AI 简历图片转录")
-	text, err := f.AI.ReadDetailTextVision(ctx, cfg, images)
-	if err != nil {
-		return "", fmt.Errorf("读取 AI 详情关键词文字失败：%w", err)
-	}
-	text = strings.TrimSpace(clean(text))
-	if !readableDetail(text) {
-		return "", fmt.Errorf("AI 图片识别也没读到有效正文，本次不打招呼")
-	}
-	shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), fmt.Sprintf("AI 图片识别已读到 %d 字，开始核对关键词", len([]rune(text))), "success", nil)
-	return text, nil
 }
 
 // readDetailImages 读取已确认完整的截图供本次图片识别使用，任何空文件都不能静默忽略。

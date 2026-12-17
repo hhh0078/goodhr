@@ -189,9 +189,10 @@ func (c *Client) RequestPositionStart(ctx context.Context, token string, positio
 		return fmt.Errorf("岗位编号不能为空")
 	}
 	request := struct {
-		TaskType  string `json:"task_type"`
-		MachineID string `json:"machine_id"`
-	}{TaskType: strings.TrimSpace(taskType), MachineID: strings.TrimSpace(machineID)}
+		QuotaVersion int    `json:"quota_version"`
+		TaskType     string `json:"task_type"`
+		MachineID    string `json:"machine_id"`
+	}{QuotaVersion: 1, TaskType: strings.TrimSpace(taskType), MachineID: strings.TrimSpace(machineID)}
 	path := "/api/positions/" + url.PathEscape(positionID) + "/start"
 	return c.do(ctx, http.MethodPost, path, token, request, nil)
 }

@@ -88,6 +88,13 @@ func (m *Manager) install(ctx context.Context, manifest Manifest) error {
 			return err
 		}
 	}
+	// 手动修复也仅使用启动阶段由云端下发的识别器，不信任页面传入的 OCR 地址。
+	m.startupMu.Lock()
+	ocrTarget := m.startupOCR
+	m.startupMu.Unlock()
+	if ocrTarget.URL != "" && !m.OCRInstalled() {
+		return m.installAsset(ctx, "ocr", "本地文字识别", "ocr", ocrTarget)
+	}
 	return nil
 }
 

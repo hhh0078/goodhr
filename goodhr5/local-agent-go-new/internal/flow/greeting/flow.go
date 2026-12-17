@@ -48,6 +48,9 @@ type CandidateCheckpoint func(context.Context) error
 
 // Run 按平铺步骤启动浏览器、准备平台、处理候选人并同步摘要。
 func (f *Flow) Run(ctx context.Context, prepared shared.PreparedTask, runtime model.Runtime, checkpoints ...CandidateCheckpoint) (stats shared.Stats, runErr error) {
+	if f.Cloud == nil || strings.TrimSpace(prepared.Request.Token) == "" {
+		return stats, errQuotaCheck
+	}
 	defer func() { f.finalizeScreeningTask(ctx, prepared, stats, runErr) }()
 	var checkpoint CandidateCheckpoint
 	if len(checkpoints) > 0 {
@@ -303,6 +306,15 @@ func (f *Flow) processBatches(ctx context.Context, prepared shared.PreparedTask,
 				cancelPreviews()
 				return err
 			}
+			if errors.Is(candidateErr, errQuotaCheck) {
+				cancelPreviews()
+				return candidateErr
+			}
+			if stats.GreetingLimitMessage != "" && candidateErr == nil {
+				cancelPreviews()
+				shared.ReportProgress(f.Logger, prepared.Request.TaskID, stats.GreetingLimitMessage)
+				return nil
+			}
 			if candidateErr != nil {
 				if errors.Is(candidateErr, model.ErrCandidateDetailUnavailable) {
 					f.log(prepared.Request.TaskID, "candidate_detail_unavailable", "skipped", time.Now(), candidateErr)
@@ -329,6 +341,11 @@ func (f *Flow) processBatches(ctx context.Context, prepared shared.PreparedTask,
 			}
 			if shared.GracefulStopRequested(ctx) {
 				cancelPreviews()
+				return nil
+			}
+			if stats.GreetingLimitMessage != "" {
+				cancelPreviews()
+				shared.ReportProgress(f.Logger, prepared.Request.TaskID, stats.GreetingLimitMessage)
 				return nil
 			}
 			if candidateErr != nil {
@@ -533,16 +550,13 @@ func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.
 				f.saveCandidate(ctx, prepared, candidate, "detail", "failed", err.Error())
 				return err
 			}
+			if deferKeywordDecision && detail.Text == "" {
+				stats.Skipped++
+				f.saveCandidate(ctx, prepared, candidate, "detail", "skipped", "本地未识别到完整简历，已跳过，未使用 AI")
+				return nil
+			}
 			if len(detailImages) == 0 {
-				// 本地 OCR 已取得完整正文，AI 模式只提交文字。
 				detailMode = "text"
-			} else if deferKeywordDecision {
-				detail.Text, err = f.transcribeKeywordDetail(ctx, prepared, candidate, detailImages, runtime.CleanCandidateDetailText)
-				if err != nil {
-					stats.Failed++
-					f.saveCandidate(ctx, prepared, candidate, "vision_keyword_text", "failed", err.Error())
-					return err
-				}
 			}
 		}
 		if err := waitRandomSeconds(
@@ -744,10 +758,28 @@ func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.
 			requestInfo = candidateInfoAllowed(hasScore, score, threshold)
 		}
 	}
+	// 仅无云端、无会话的离线样本不申请名额。正式任务由登录检查与云端启动许可保证两者齐全。
+	online := f.Cloud != nil || prepared.Request.Token != ""
+	if online {
+		if err := f.reserveGreeting(ctx, prepared, attemptID, stats); err != nil {
+			return err
+		}
+		if stats.GreetingLimitMessage != "" {
+			stats.Skipped++
+			f.saveCandidate(ctx, prepared, candidate, "greet", "skipped", stats.GreetingLimitMessage)
+			return nil
+		}
+	}
 	shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), "正在点击打招呼按钮", "running", nil)
 	greetErr := runtime.GreetCandidate(ctx, f.Browser, prepared.Platform, candidate, model.GreetRequest{
 		KeepConversationOpen: requestInfo || greetMessage != "",
 	})
+	if online {
+		// 成功后即使回执丢失，仍保存本次实际结果并执行原有收尾。
+		if receiptErr := f.settleGreeting(ctx, prepared, attemptID, greetErr, stats); receiptErr != nil {
+			defer func() { candidateErr = errors.Join(candidateErr, receiptErr) }()
+		}
+	}
 	if greetErr != nil {
 		if errors.Is(greetErr, model.ErrCandidateAlreadyContacted) {
 			evaluationStatus = "skipped"

@@ -2,13 +2,19 @@
 
 # 本地程序流程
 
+## 2026-12-17 每日招呼和关键词识别
+
+三个目标使用同一套客户端。岗位启动携带 quota_version=1，点击打招呼前用筛选编号预占当日名额，确认开聊后结算，明确未发送时释放。网络失败不盲点，回执丢失只重试回执。发送结果无法确认则保留占用至北京时间零点。账号的两种会员和限额均由云端核对，AI 余额不解除每日限额。自动回复不占主动招呼名额。
+
+图片简历的关键词岗位启动时由 internal/flow/preflight 检查 OCR，本地识别缺字或失败会跳过并记录原因。internal/runtime/startup_camoufox.go 选择首次连接取得的可信资源，installer.go 手动重试时复用该资源。Windows x64 校验 RapidOCR 中文模型，Mac 两种架构使用 Vision。三端均通过编译，Go 与 Worker 测试通过，Apple Silicon 上用 TestMacVisionInstallation 和 TestBossKeywordOCR 实测了组件安装与合成简历识别。Intel Mac 和 Windows 仍需分别验证真机安装及识别。
+
 ## 2026-12-15 岗位筛选与 BOSS 本机识别
 
 保存岗位时，云端只用岗位要求判断能否直接按字词筛选。要求不变时复用已成功的分析，手动指定模式或编辑词条后优先按人工选择执行。`keyword_config.rules_version=v1` 表示新版规则，`keywords` 与 `exclude_keywords` 为两个数组。未标记的历史关键词配置或旧 `detail_mode=ocr` 仍拦截。新程序在 `/health` 返回 `keyword_rules=v1`，旧程序需要更新才能运行新版关键词岗位。
 
-首次连接账号后，`internal/runtime/startup_camoufox.go` 在同一安装锁内核对浏览器、自动补齐缺少的 Node 及可选 OCR，无需手动确认。已有可用 OCR 直接复用，安装失败不会阻塞岗位，下次启动再试。Windows x64 取 `win-x64` 或 `win`，检查 RapidOCR 可执行文件和中文 ONNX 模型。Apple 芯片取 `darwin-arm64` 或 `mac`，Intel 只取 `darwin-x64`。Mac 由系统 Vision 识别，检查可执行权限，不依赖 Windows 模型。系统级 VC++ 修复仍由 Windows 安装程序处理。
+首次连接账号后，`internal/runtime/startup_camoufox.go` 在同一安装锁内核对浏览器、自动补齐缺少的 Node 及可选 OCR，无需手动确认。已有可用 OCR 直接复用，安装失败只阻止需要本机 OCR 的关键词岗位，可在组件信息里重试或下次启动再试。Windows x64 取 `win-x64` 或 `win`，检查 RapidOCR 可执行文件和中文 ONNX 模型。Apple 芯片取 `darwin-arm64` 或 `mac`，Intel 只取 `darwin-x64`。Mac 由系统 Vision 识别，检查可执行权限，不依赖 Windows 模型。系统级 VC++ 修复仍由 Windows 安装程序处理。
 
-BOSS 的 `detail_mode=ai` 仍表示截图通道。`internal/flow/greeting/detail.go` 对当前候选人完整截图后按原分段做 OCR，每段最多 15 秒。组件不可用、超时、报错或任一段有效文字不足时，复用同次截图走图片 AI。关键词模式只需转录，不做 AI 评分。转录也失败时不打招呼。未命中本身不会触发图片回退。AI 模式正常评分，本机识别成功时仅提交文字。其它平台仍读取页面文字。自动回复的服务器附件识别和手动导入保持原流程。
+BOSS 的 `detail_mode=ai` 仍表示截图通道。`internal/flow/greeting/detail.go` 对当前候选人完整截图后按原分段做 OCR，每段最多 15 秒。组件不可用、超时、报错或任一段有效文字不足时，关键词模式跳过该候选人，不上传截图，不转图片 AI。AI 模式才复用同次截图走图片 AI。未命中本身不会触发图片回退。AI 模式正常评分，本机识别成功时仅提交文字。其它平台仍读取页面文字。自动回复的服务器附件识别和手动导入保持原流程。
 
 `internal/flow/greeting/analysis.go` 在当前详情正文中匹配，不向工具传整份简历。排除词优先，匹配词按全部或任意判断。运行日志记录识别来源、回退原因、命中和未命中词。关键词模式无 AI 分数，因此不执行按分数索要或收藏。
 

@@ -107,6 +107,7 @@ func (m *Manager) SyncStartupCamoufox(ctx context.Context, manifest Manifest, be
 	}
 	m.startupMu.Lock()
 	m.startupTarget = asset
+	m.startupOCR, _ = startupAsset(manifest.OCR, platformKey())
 	m.startupMu.Unlock()
 	m.setInstallProgress(InstallProgress{Running: true, Component: "camoufox", Stage: "check", Message: "正在核对浏览器修补包版本和摘要", Percent: 1})
 	if !m.startupCamoufoxMatches(asset) {
@@ -323,6 +324,6 @@ func (m *Manager) installOptionalOCR(ctx context.Context, manifest Manifest) {
 	installCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	if err := m.installAsset(installCtx, "ocr", "本地文字识别", "ocr", asset); err != nil {
-		log.Printf("[运行组件] 本地 OCR 未装好，图片识别将使用 AI：%v", err)
+		log.Printf("[运行组件] 本地 OCR 未装好，图片简历的关键词筛选需修复组件：%v", err)
 	}
 }

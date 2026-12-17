@@ -37,11 +37,12 @@ type PreparedTask struct {
 
 // Stats 表示主流程不含敏感内容的运行统计。
 type Stats struct {
-	Processed           int                       `json:"processed"`
-	Succeeded           int                       `json:"succeeded"`
-	Failed              int                       `json:"failed"`
-	Skipped             int                       `json:"skipped"`
-	ScreeningResultSync *ScreeningResultSyncState `json:"-"` // 仅保存本任务教程事实同步状态，不参与招聘统计。
+	GreetingLimitMessage string                    `json:"-"` // 云端确认今日额度已用完后，在当前候选人收尾后停止。
+	Processed            int                       `json:"processed"`
+	Succeeded            int                       `json:"succeeded"`
+	Failed               int                       `json:"failed"`
+	Skipped              int                       `json:"skipped"`
+	ScreeningResultSync  *ScreeningResultSyncState `json:"-"` // 仅保存本任务教程事实同步状态，不参与招聘统计。
 }
 
 // AnalysisEvent 表示悬浮窗中一条不会被下一步立即覆盖的 AI 处理记录。
