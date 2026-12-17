@@ -12,9 +12,9 @@ export function cloudAPIBase() {
   return (process.env.NEXT_PUBLIC_CLOUD_API_BASE || fallback).replace(/\/$/, "");
 }
 
-/** legacyAdminURL 返回登录成功后暂时进入旧后台的地址。 */
+/** legacyAdminURL 默认进入岗位管理，保留指定后台地址的配置。 */
 export function legacyAdminURL() {
-  return process.env.NEXT_PUBLIC_LEGACY_ADMIN_URL || "/admin/";
+  return process.env.NEXT_PUBLIC_LEGACY_ADMIN_URL || "/admin/positions";
 }
 
 /** apiRequest 请求云端 JSON 接口并将错误转换成中文。 */

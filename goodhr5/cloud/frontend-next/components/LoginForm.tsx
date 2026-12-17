@@ -350,7 +350,7 @@ export default function LoginForm({ intent, onAuthenticated, onBusyChange, onSes
       await onAuthenticated(data);
       return;
     }
-    setMessage("登录成功，正在进入控制台");
+    setMessage("登录成功，正在进入后台");
     window.location.assign(resolveNextPath());
   }
 
@@ -628,8 +628,8 @@ export default function LoginForm({ intent, onAuthenticated, onBusyChange, onSes
               : loginMode === "password"
               ? "密码登录"
               : isNewAccount
-                ? "注册并进入控制台"
-                : "登录并进入控制台"}
+                ? "注册并进入后台"
+                : "登录并进入后台"}
         </Button>
         </>}
       </Form>

@@ -434,7 +434,7 @@ for (const stage of ["connection", "consent"]) {
 for (const cached of [false, true]) {
   test(`普通登录页${cached ? "已有会话直接进入控制台" : "邮箱密码登录仍进入控制台"}，不走WorkBuddy绑定`, async ({ page }) => {
     const fixture = await mockFlow(page, { cached, newAccount: false });
-    await page.route("**/admin/", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<main>合成控制台</main>" }));
+    await page.route("**/admin/positions", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<main>合成控制台</main>" }));
     await page.goto("/login");
     if (!cached) {
       await page.getByRole("button", { name: "邮箱密码", exact: true }).click();

@@ -644,7 +644,10 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
       return;
     }
     if (step === "position-edit" || step === "position-create") {
-      update((value) => ({ ...value, step: "position-menu" })); router.push("/admin"); return;
+      // 岗位管理已是首页，退回教程邀请，避免在首页和旧入口间循环跳转。
+      update((value) => ({ ...value, step: "position-menu" }));
+      changePhase("invite");
+      return;
     }
     if (step === "position-menu") { changePhase("invite"); return; }
     if (step === "agent-connect" && agentReconnectAfterDownload) { setAgentReconnectAfterDownload(false); return; }

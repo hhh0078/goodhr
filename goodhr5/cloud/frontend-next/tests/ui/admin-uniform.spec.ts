@@ -49,7 +49,7 @@ async function checkControls(root: Locator, report: Measurement) {
 }
 
 /** checkToolbar 检查工具栏与内容间距、输入组间距以及新增入口在最右端。 */
-async function checkToolbar(page: Page, route: string) {
+async function checkToolbar(page: Page, route: string, empty = false) {
   const toolbar = route === "resumes" ? page.getByTestId("resume-filters") : page.getByTestId(`${route}-toolbar`);
   if (!await toolbar.count()) return;
   const box = await visibleBox(toolbar);
@@ -63,6 +63,12 @@ async function checkToolbar(page: Page, route: string) {
   if (await content.count() && await content.isVisible()) {
     const contentBox = await visibleBox(content);
     expect(contentBox.y - box.y - box.height, "工具栏下方应有至少10px留白").toBeGreaterThanOrEqual(9.5);
+  }
+  if (route === "positions" && empty) {
+    const guide = page.getByRole("button", { name: "新增岗位", exact: true });
+    expect((await visibleBox(guide)).height, "空列表显示独立的大按钮").toBeGreaterThanOrEqual(44);
+    await expect(toolbar.getByRole("button", { name: "新建岗位", exact: true })).toHaveCount(0);
+    return;
   }
   if (route === "positions") {
     const create = toolbar.getByRole("button", { name: "新建岗位", exact: true });
@@ -138,7 +144,7 @@ for (const width of [1366, 1920, 390]) {
         await openUniform(page, route, state);
         const report: Measurement = { route, viewport: width, state: empty ? "empty" : "populated", controls: [] };
         await checkControls(page.locator(".goodhr-admin-content"), report);
-        await checkToolbar(page, route);
+        await checkToolbar(page, route, empty);
         if (route === "resumes") {
           const chip = page.getByTestId("resume-folder-bar").getByRole("button", { name: "全部", exact: true });
           expect((await visibleBox(chip)).height, "收藏夹小按钮保留25px").toBe(25);

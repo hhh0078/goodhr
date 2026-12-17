@@ -1,4 +1,4 @@
-/* 本文件负责岗位、会员、个人配置及控制台原生 Ant Design 组件的响应式布局。 */
+/* 本文件负责岗位、会员及个人配置原生 Ant Design 组件的响应式布局。 */
 .text.text {
   margin: 0;
   color: inherit;
@@ -6,6 +6,70 @@
 .title.title {
   margin: 0;
   color: inherit;
+}
+/* 空列表时沿用后台内容区的实际高度，横屏或窗口较矮时允许自然滚动。 */
+:global(.goodhr-admin-content) > :global(.ant-card-body):has(> .createGuide) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.createGuide {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 32px 8px clamp(48px, 9vh, 104px);
+}
+.createIllustration {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 88px;
+  margin-bottom: 16px;
+  color: var(--goodhr-primary);
+  font-size: 44px;
+}
+.createIllustration::before,
+.createIllustration::after {
+  content: "";
+  position: absolute;
+  width: 76px;
+  height: 56px;
+  border-radius: 10px;
+  background: var(--goodhr-primary-soft);
+  transform: rotate(-12deg) translate(-6px, -6px);
+}
+.createIllustration::after {
+  transform: rotate(7deg) translate(6px, 3px);
+  background: var(--goodhr-bg);
+  border: 1px solid var(--goodhr-border);
+}
+.createIllustration > span {
+  z-index: 1;
+  transform: rotate(7deg) translate(6px, 3px);
+}
+.createGuide h2 {
+  margin: 0;
+  color: var(--goodhr-text);
+  font-size: clamp(20px, 2vw, 24px);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.createGuide p {
+  max-width: 100%;
+  margin: 8px 0 24px;
+  font-size: 14px;
+  color: var(--goodhr-text-secondary);
+  text-wrap: balance;
+}
+.createGuide .createAction.createAction {
+  width: min(208px, 100%);
+  height: 48px;
+  font-size: 16px;
+  font-weight: 600;
 }
 .s1.s1 {
   flex-direction: column;
@@ -1939,312 +2003,6 @@
 }
 .s268.s268 {
   width: 100%;
-}
-.s269.s269 {
-  margin-top: var(--heavy-53);
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-@media (min-width: 600px) {
-  .s269.s269 {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-@media (min-width: 900px) {
-  .s269.s269 {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-@media (min-width: 1200px) {
-  .s269.s269 {
-    grid-template-columns: repeat(4, 1fr);
-  }
-}
-@media (min-width: 1536px) {
-  .s269.s269 {
-    grid-template-columns: repeat(4, 1fr);
-  }
-}
-.s270.s270 {
-  padding: 16px;
-  background-color: var(--goodhr-hover);
-  border-radius: 8px;
-  border: 1px solid;
-  border-color: var(--goodhr-border);
-}
-.s271.s271 {
-  justify-content: space-between;
-  align-items: center;
-  flex-direction: row;
-}
-.s272.s272 {
-  color: var(--goodhr-text-secondary);
-  font-size: 13px;
-}
-.s273.s273 {
-  color: var(--goodhr-primary);
-}
-.s274.s274 {
-  margin-top: 12px;
-  font-size: 31px;
-  font-weight: 800;
-}
-.s275.s275 {
-  font-size: 22px;
-}
-.s276.s276 {
-  margin-top: 16px;
-}
-.s277.s277 {
-  justify-content: space-between;
-  flex-direction: column;
-  gap: 10px;
-}
-@media (min-width: 600px) {
-  .s277.s277 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 900px) {
-  .s277.s277 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 1200px) {
-  .s277.s277 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 1536px) {
-  .s277.s277 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-.s278.s278 {
-  align-items: center;
-  flex-wrap: wrap;
-  flex-direction: row;
-  gap: 8px;
-}
-.s279.s279 {
-  font-size: 18px;
-  font-weight: 780;
-}
-.s280.s280 {
-  margin-top: 3.2px;
-  color: var(--goodhr-text-secondary);
-  font-size: 12px;
-}
-.s281.s281 {
-  flex-wrap: wrap;
-  flex-direction: row;
-  gap: 8px;
-}
-.s282.s282 {
-  margin-top: 12px;
-  padding: 10px;
-  border-radius: 8px;
-  background-color: #fff8ed;
-  border: 1px solid #f0d8ac;
-}
-.s283.s283 {
-  color: #7a4d00;
-  font-size: 13px;
-  line-height: 1.65;
-}
-.s284.s284 {
-  margin-top: 4px;
-  color: #5f3b00;
-  font-size: 12px;
-  font-family: monospace;
-  overflow-wrap: anywhere;
-}
-.s285.s285 {
-  margin-top: 8px;
-}
-.s286.s286 {
-  width: 100%;
-}
-.s287.s287 {
-  font-weight: 800;
-}
-.s288.s288 {
-  color: var(--goodhr-text-secondary);
-  font-size: 12px;
-}
-.s289.s289 {
-  margin-top: 8px;
-}
-.s290.s290 {
-  width: 100%;
-}
-.s291.s291 {
-  margin-top: 10px;
-  color: var(--goodhr-text-secondary);
-  font-size: 13px;
-}
-.s292.s292 {
-  flex-direction: column;
-  gap: 14px;
-}
-.s293.s293 {
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-direction: column;
-  gap: 8px;
-}
-@media (min-width: 600px) {
-  .s293.s293 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 900px) {
-  .s293.s293 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 1200px) {
-  .s293.s293 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 1536px) {
-  .s293.s293 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-.s294.s294 {
-  align-items: center;
-  flex-direction: row;
-  gap: 8px;
-}
-.s295.s295 {
-  color: var(--goodhr-primary);
-}
-.s296.s296 {
-  font-size: 20px;
-  font-weight: 820;
-}
-.s297.s297 {
-  background-color: var(--goodhr-primary-soft);
-  color: var(--goodhr-primary-dark);
-  font-size: 13px;
-  font-weight: 700;
-  max-width: 100%;
-}
-.s298.s298 {
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-direction: column;
-  gap: 12px;
-}
-@media (min-width: 600px) {
-  .s298.s298 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 900px) {
-  .s298.s298 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 1200px) {
-  .s298.s298 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-@media (min-width: 1536px) {
-  .s298.s298 {
-    align-items: center;
-    flex-direction: row;
-  }
-}
-.s299.s299 {
-  font-size: 40px;
-  line-height: 1;
-  font-weight: 850;
-  letter-spacing: 0px;
-}
-@media (min-width: 600px) {
-  .s299.s299 {
-    font-size: 40px;
-  }
-}
-@media (min-width: 900px) {
-  .s299.s299 {
-    font-size: 46px;
-  }
-}
-@media (min-width: 1200px) {
-  .s299.s299 {
-    font-size: 46px;
-  }
-}
-@media (min-width: 1536px) {
-  .s299.s299 {
-    font-size: 46px;
-  }
-}
-.s300.s300 {
-  flex-wrap: wrap;
-  row-gap: 8px;
-  flex-direction: row;
-  gap: 8px;
-}
-.s301.s301 {
-  padding-left: 20px;
-  padding-right: 20px;
-  font-weight: 800;
-}
-.s302.s302 {
-  padding-left: 20px;
-  padding-right: 20px;
-  font-weight: 800;
-}
-.s303.s303 {
-  color: var(--goodhr-text-secondary);
-  font-size: 13px;
-  line-height: 1.7;
-}
-.s304.s304 {
-  padding: 16px;
-  border: 1px solid;
-  border-color: var(--goodhr-primary-soft);
-  border-radius: 8px;
-  background-color: var(--goodhr-primary-soft);
-  box-shadow: 0 12px 28px rgba(17, 17, 17, 0.08);
-}
-@media (min-width: 600px) {
-  .s304.s304 {
-    padding: 16px;
-  }
-}
-@media (min-width: 900px) {
-  .s304.s304 {
-    padding: 20px;
-  }
-}
-@media (min-width: 1200px) {
-  .s304.s304 {
-    padding: 20px;
-  }
-}
-@media (min-width: 1536px) {
-  .s304.s304 {
-    padding: 20px;
-  }
 }
 .s305.s305 {
   justify-content: space-between;
