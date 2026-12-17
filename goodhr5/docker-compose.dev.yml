@@ -22,7 +22,7 @@ services:
       args:
         NEXT_PUBLIC_CLOUD_API_BASE: ${NEXT_PUBLIC_CLOUD_API_BASE:?必须指定 API 域名}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:?必须指定网站域名}
-        NEXT_PUBLIC_LEGACY_ADMIN_URL: "/admin/"
+        NEXT_PUBLIC_LEGACY_ADMIN_URL: "/admin/positions"
         CLOUD_API_BASE: ${CLOUD_API_BASE:?必须指定 API 域名}
     environment:
       HOSTNAME: 0.0.0.0
