@@ -17,12 +17,13 @@ func TestUsageRetentionPreservesFunds(t *testing.T) {
 	now := time.Date(2026, 10, 22, 12, 0, 0, 0, chinaLocation())
 	f := newWalletLedgerFixture()
 	f.credit(t, "retention-order", 10000, 2000)
-	f.consume(t, 1000)
-	f.wallet.records[len(f.wallet.records)-1].CreatedAt = now.Add(-8 * 24 * time.Hour)
-	f.consume(t, 2000)
-	f.wallet.records[len(f.wallet.records)-1].CreatedAt = now.Add(-aiUsageRetention)
-	f.consume(t, 3000)
-	f.wallet.records[len(f.wallet.records)-1].CreatedAt = now.Add(-24 * time.Hour)
+	// 用升级前的真实余额变化与旧格式明细模拟历史，不能通过新入口生成明细。
+	for i, at := range []time.Time{now.Add(-8 * 24 * time.Hour), now.Add(-aiUsageRetention), now.Add(-24 * time.Hour)} {
+		units := int64(i+1) * 1000
+		f.consume(t, units)
+		f.wallet.records = append(f.wallet.records, AIWalletRecord{UserEmail: f.email, Category: "ai_usage", ChangeUnits: -units, CreatedAt: at})
+	}
+	f.wallet.usageDaily = nil
 	refund, err := f.wallet.ReserveRefund(f.refund("retention-refund", "retention-order", 1000), f.orders)
 	if err != nil {
 		t.Fatal(err)

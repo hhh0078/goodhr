@@ -41,7 +41,7 @@ func loadPGWalletLedger(ctx context.Context, tx *sql.Tx, email string) (string, 
 	return userID, ledger, nil
 }
 
-// savePGWalletLedger 保存实际变化的分笔余额及缓存，流水与资金变更使用同一事务。
+// savePGWalletLedger 保存实际变化的分笔余额及缓存，0138 触发器在同一事务中将 AI 消费转为日汇总，非消费保留流水。
 func savePGWalletLedger(ctx context.Context, tx *sql.Tx, userID string, before, after aiWalletLedger, record *AIWalletRecord) error {
 	if err := after.validate(); err != nil {
 		return err

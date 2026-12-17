@@ -16,11 +16,38 @@ import (
 const aiUsageRetention = 7 * 24 * time.Hour
 const aiUsageCleanupBatch = 5000
 
-// aiUsageDaily 保存已经清理的日金额，不再保存调用模型、用户或Token明细。
+// aiUsageDaily 保留内存日汇总，历史清理只包含金额及次数，新扣费按模型累计用量。
 type aiUsageDaily struct {
-	Day   time.Time
-	Units int64
-	Count int64
+	Day                       time.Time
+	Units                     int64
+	Count                     int64
+	Bonus, Prompt, Completion int64
+}
+
+// summarizeUsageLocked 只在钱包锁内按日及模型累计，不保存每次请求；溢出时不改变任何金额。
+func (s *MemoryAIWalletStore) summarizeUsageLocked(record AIWalletRecord) error {
+	if record.ChangeUnits >= 0 {
+		return nil
+	}
+	if record.ChangeUnits == math.MinInt64 || record.BonusChangeUnits == math.MinInt64 {
+		return errors.New("消费金额超出可汇总范围")
+	}
+	day := aiUsageDay(record.CreatedAt)
+	key := day.Format(time.DateOnly) + "/" + record.ModelID
+	b := s.usageDaily[key]
+	b.Day = day
+	for target, delta := range map[*int64]int64{&b.Count: 1, &b.Units: -record.ChangeUnits, &b.Bonus: -record.BonusChangeUnits, &b.Prompt: int64(record.PromptTokens), &b.Completion: int64(record.CompletionTokens)} {
+		next, err := checkedAIWalletAdd(*target, delta)
+		if err != nil {
+			return err
+		}
+		*target = next
+	}
+	if s.usageDaily == nil {
+		s.usageDaily = make(map[string]aiUsageDaily)
+	}
+	s.usageDaily[key] = b
+	return nil
 }
 
 // AIUsageCleanupResult 返回单批实际清理数量及金额，HasMore表示调用方应继续调用，金额单位为0.0001元。

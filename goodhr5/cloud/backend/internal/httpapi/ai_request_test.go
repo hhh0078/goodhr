@@ -50,15 +50,8 @@ func TestServerRetriesModelJSONBeforeReturning(t *testing.T) {
 			if response.Code != 200 || calls.Load() != serverAIMaxAttempts || strings.Contains(response.Body.String(), "broken-model-json") || !strings.Contains(response.Body.String(), "score") || response.Header().Get("X-GoodHR-AI-Attempts") != "4" {
 				t.Fatalf("calls=%d status=%d body=%s", calls.Load(), response.Code, response.Body.String())
 			}
-			records, _, _ := wallet.ListRecords("embedding@example.com", 20, 0, AIWalletRecordFilter{})
-			usages := 0
-			var charged int64
-			for _, record := range records {
-				if record.Category == "ai_usage" {
-					usages++
-					charged -= record.ChangeUnits
-				}
-			}
+			usage := testUsageTotals(t, wallet, "")
+			usages, charged := usage.Count, usage.Units
 			if usages != serverAIMaxAttempts || !strings.Contains(response.Body.String(), fmt.Sprintf(`"cost_units":%d`, charged)) {
 				t.Fatalf("usages=%d charged=%d body=%s", usages, charged, response.Body.String())
 			}
@@ -187,15 +180,8 @@ func TestServerRetryUnknownFeeRemainsUnknown(t *testing.T) {
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &payload) != nil || payload.Billing.Status != "unavailable" || payload.Billing.CostUnits != nil || calls != 2 {
 		t.Fatalf("calls=%d payload=%+v body=%s", calls, payload, response.Body.String())
 	}
-	records, _, _ := wallet.ListRecords("embedding@example.com", 10, 0, AIWalletRecordFilter{})
-	usages := 0
-	for _, record := range records {
-		if record.Category == "ai_usage" {
-			usages++
-		}
-	}
-	if usages != 1 {
-		t.Fatalf("未知费用被伪造成已扣费：%+v", records)
+	if usage := testUsageTotals(t, wallet, ""); usage.Count != 1 {
+		t.Fatal("未知费用被伪造成已扣费", usage)
 	}
 }
 

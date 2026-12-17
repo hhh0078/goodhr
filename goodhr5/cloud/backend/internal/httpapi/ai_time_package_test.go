@@ -128,7 +128,7 @@ func runTimeFundingSuite(t *testing.T, f aiTimeFixture) {
 	if got, _ := balanceForFunding(f.wallet, f.email, aiUsageFunding{}); got != 1520000 {
 		t.Fatal("到期回收扣了按量本金")
 	}
-	usage, err := f.wallet.UsageUnitsBetween(now.Add(-time.Minute), future.Add(time.Hour))
+	usage, err := f.wallet.UsageUnitsBetween(aiUsageDay(now), aiUsageDay(future).AddDate(0, 0, 1))
 	if err != nil || usage != 1100000 {
 		t.Fatalf("消费统计需包含实际AI用量而非套餐发放: %d %v", usage, err)
 	}
@@ -260,7 +260,7 @@ func TestAITimeNoCashRefund(t *testing.T) {
 	}
 }
 
-// TestAITimeChatExpiresDuringUpstream 验证真实聊天入口在等待期间到期，仍保留原始扣费流水且不转扣按量余额。
+// TestAITimeChatExpiresDuringUpstream 验证真实聊天入口在等待期间到期，仍统计套餐扣费且不转扣按量余额。
 func TestAITimeChatExpiresDuringUpstream(t *testing.T) {
 	var store *MemoryAITimeStore
 	service, wallet := embeddingFixture(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -301,15 +301,9 @@ func TestAITimeChatExpiresDuringUpstream(t *testing.T) {
 	if a.BalanceUnits != 0 {
 		t.Fatal("过期额度未归零")
 	}
-	records, _, _ := wallet.ListRecords(f.email, 100, 0, AIWalletRecordFilter{})
-	found := false
-	for _, r := range records {
-		if r.Category == "ai_usage" && r.RelatedOrderNo == "chat-expiry" && r.ChangeUnits == -*result.Billing.CostUnits && r.BonusChangeUnits == r.ChangeUnits {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("未保留原始消费、token用量及资金归属")
+	usage := testUsageTotals(t, wallet, "")
+	if usage.Count != 1 || usage.Units != *result.Billing.CostUnits || usage.Bonus != usage.Units {
+		t.Fatal("套餐消费统计或资金归属不正确", usage)
 	}
 }
 

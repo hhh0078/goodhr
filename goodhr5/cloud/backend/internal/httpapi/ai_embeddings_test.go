@@ -77,9 +77,8 @@ func TestEmbeddingsUsesUserWallet(t *testing.T) {
 	if balance != 100000-1250 {
 		t.Fatalf("费用=%d", 100000-balance)
 	}
-	records, _, _ := wallet.ListRecords("embedding@example.com", 10, 0, AIWalletRecordFilter{})
-	if records[0].Category != "ai_usage" || records[0].ModelID != builtinEmbeddingModel || records[0].CompletionTokens != 0 {
-		t.Fatalf("用量流水不正确: %+v", records[0])
+	if usage := testUsageTotals(t, wallet, builtinEmbeddingModel); usage.Count != 1 || usage.Units != 1250 || usage.Completion != 0 {
+		t.Fatal("向量日汇总不正确", usage)
 	}
 	config, err := service.loadBuiltinAIConfig()
 	if err != nil || config.DefaultModel != "first-model" || len(config.Models) != 2 {

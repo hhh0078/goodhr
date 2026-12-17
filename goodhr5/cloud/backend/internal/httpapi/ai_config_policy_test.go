@@ -442,9 +442,8 @@ func TestBuiltinAICompatibleChatFallsBackAndChargesSameModel(t *testing.T) {
 			if !called || resp.Code != http.StatusOK {
 				t.Fatalf("called = %v, status = %d, body = %s", called, resp.Code, resp.Body.String())
 			}
-			records, _, err := wallet.ListRecords(email, 10, 0, AIWalletRecordFilter{})
-			if err != nil || len(records) != 2 || records[0].ModelID != test.wantModel || records[0].ChangeUnits != -test.wantCost {
-				t.Fatalf("usage records = %+v, err = %v", records, err)
+			if usage := testUsageTotals(t, wallet, test.wantModel); usage.Count != 1 || usage.Units != test.wantCost {
+				t.Fatal("模型和消费不一致", usage)
 			}
 			if balance, _ := wallet.BalanceUnits(email); balance != initialBalance-test.wantCost {
 				t.Fatalf("balance = %d, want %d", balance, initialBalance-test.wantCost)

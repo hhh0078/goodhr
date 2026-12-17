@@ -64,9 +64,9 @@ func TestAIKeyLookupPostgresRecovery(t *testing.T) {
 			release := time.AfterFunc(3500*time.Millisecond, func() { _ = tx.Rollback() })
 			defer release.Stop()
 			service.CompatibleChat(resp, req)
-			_, debits, err := memory.ListRecords("embedding@example.com", 10, 0, AIWalletRecordFilter{Category: "ai_usage"})
-			if resp.Code != http.StatusOK || wallet.lookups != 2 || calls != 1 || debits != 1 || err != nil {
-				t.Fatalf("HTTP=%d 查询=%d 上游=%d 扣费=%d err=%v", resp.Code, wallet.lookups, calls, debits, err)
+			usage := testUsageTotals(t, memory, "")
+			if resp.Code != http.StatusOK || wallet.lookups != 2 || calls != 1 || usage.Count != 1 {
+				t.Fatalf("HTTP=%d 查询=%d 上游=%d 扣费=%d", resp.Code, wallet.lookups, calls, usage.Count)
 			}
 		})
 	}

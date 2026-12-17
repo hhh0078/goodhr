@@ -876,6 +876,11 @@ func (s *MemoryAIWalletStore) ListRecords(email string, limit int, offset int, f
 // UsageUnitsBetween 汇总内存流水中指定时间区间的 AI 调用扣费，不包含充值、赠送和退款。
 // start 为包含的起始时间，end 为不包含的结束时间；统计不受用户筛选或流水分页影响。
 func (s *MemoryAIWalletStore) UsageUnitsBetween(start time.Time, end time.Time) (int64, error) {
+	return s.usageWithDailyEnd(start, end, end)
+}
+
+// usageWithDailyEnd 旧明细按实际截止时刻筛选，月累计读取当天截至当前已提交的日汇总。
+func (s *MemoryAIWalletStore) usageWithDailyEnd(start, end, dailyEnd time.Time) (int64, error) {
 	if !start.Before(end) {
 		return 0, nil
 	}
@@ -883,10 +888,10 @@ func (s *MemoryAIWalletStore) UsageUnitsBetween(start time.Time, end time.Time) 
 	defer s.mu.Unlock()
 	var units int64
 	for _, daily := range s.usageDaily {
-		if !daily.Day.Before(end) || !daily.Day.AddDate(0, 0, 1).After(start) {
+		if !daily.Day.Before(dailyEnd) || !daily.Day.AddDate(0, 0, 1).After(start) {
 			continue
 		}
-		if daily.Day.Before(start) || daily.Day.AddDate(0, 0, 1).After(end) {
+		if daily.Day.Before(start) || daily.Day.AddDate(0, 0, 1).After(dailyEnd) {
 			return 0, errors.New("历史消费按日汇总，请使用完整北京时间日期查询")
 		}
 		var err error
@@ -1017,6 +1022,11 @@ func (s *PostgresAIWalletStore) ListRecords(email string, limit int, offset int,
 // UsageUnitsBetween 在 PostgreSQL 中汇总全部用户的实际 AI 扣费，使用整数单位保留账本精度。
 // start 为包含的起始时间，end 为不包含的结束时间；没有扣费记录时返回零，读取失败时返回错误。
 func (s *PostgresAIWalletStore) UsageUnitsBetween(start time.Time, end time.Time) (int64, error) {
+	return s.usageWithDailyEnd(start, end, end)
+}
+
+// usageWithDailyEnd 旧明细按实际截止时刻筛选，月累计读取当天截至当前已提交的日汇总。
+func (s *PostgresAIWalletStore) usageWithDailyEnd(start, end, dailyEnd time.Time) (int64, error) {
 	if !start.Before(end) {
 		return 0, nil
 	}
@@ -1030,11 +1040,11 @@ func (s *PostgresAIWalletStore) UsageUnitsBetween(start time.Time, end time.Time
 		 WHERE category='ai_usage' AND change_units<0 AND created_at >= $1 AND created_at < $2
 		 UNION ALL
 		 SELECT usage_units::numeric,
-		   (usage_day::timestamp AT TIME ZONE 'Asia/Shanghai') < $1 OR ((usage_day+1)::timestamp AT TIME ZONE 'Asia/Shanghai') > $2
+		   (usage_day::timestamp AT TIME ZONE 'Asia/Shanghai') < $1 OR ((usage_day+1)::timestamp AT TIME ZONE 'Asia/Shanghai') > $3
 		 FROM ai_usage_daily
-		 WHERE (usage_day::timestamp AT TIME ZONE 'Asia/Shanghai') < $2 AND ((usage_day+1)::timestamp AT TIME ZONE 'Asia/Shanghai') > $1
+		 WHERE (usage_day::timestamp AT TIME ZONE 'Asia/Shanghai') < $3 AND ((usage_day+1)::timestamp AT TIME ZONE 'Asia/Shanghai') > $1
 		) combined
-	`, start, end).Scan(&units, &partial)
+	`, start, end, dailyEnd).Scan(&units, &partial)
 	if err == nil && partial {
 		return 0, errors.New("历史消费按日汇总，请使用完整北京时间日期查询")
 	}

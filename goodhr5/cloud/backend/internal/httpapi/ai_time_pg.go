@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// PostgresAITimeStore 使用独立账期表保护按量充值本金，并把消费写入共用流水。
+// PostgresAITimeStore 使用独立账期表保护按量充值本金，消费由数据库在入账前转为日汇总。
 type PostgresAITimeStore struct{ db *sql.DB }
 
 // NewPostgresAITimeStore 创建数据库套餐账本。
@@ -51,7 +51,7 @@ func (s *PostgresAITimeStore) transaction(email string, apply func(context.Conte
 	return result, tx.Commit()
 }
 
-// savePGTimeRecord 同事务保存非本金额度和原始用量，不更新用户按量钱包。
+// savePGTimeRecord 同事务更新套餐余额，0138 触发器只累计 AI 消费，其他变动保留凭据。
 func savePGTimeRecord(ctx context.Context, tx *sql.Tx, a AITimeAccount, r AIWalletRecord, now time.Time) error {
 	if r.Category == "ai_usage" {
 		r.BonusChangeUnits = r.ChangeUnits
@@ -66,7 +66,7 @@ func savePGTimeRecord(ctx context.Context, tx *sql.Tx, a AITimeAccount, r AIWall
 	return err
 }
 
-// expirePGTimeAccount 回收旧账期剩余额度，保留所有消费明细。
+// expirePGTimeAccount 回收旧账期剩余额度，保留到期回收凭据。
 func expirePGTimeAccount(ctx context.Context, tx *sql.Tx, a AITimeAccount, now time.Time) (AITimeAccount, error) {
 	if a.active(now) || a.BalanceUnits == 0 {
 		return a, nil

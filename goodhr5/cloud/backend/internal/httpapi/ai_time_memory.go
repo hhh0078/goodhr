@@ -23,11 +23,8 @@ func NewMemoryAITimeStore(wallet *MemoryAIWalletStore) *MemoryAITimeStore {
 	return &MemoryAITimeStore{wallet: wallet, accounts: map[string]AITimeAccount{}, terms: map[string]aiTimeTerms{}, grants: map[string]string{}}
 }
 
-// appendRecordLocked 将套餐流水写入共用消费记录，不修改按量余额和可退本金。
+// appendRecordLocked 只记录非消费的套餐变动，不修改按量余额和可退本金。
 func (s *MemoryAITimeStore) appendRecordLocked(account AITimeAccount, record AIWalletRecord, now time.Time) {
-	if record.Category == "ai_usage" {
-		record.BonusChangeUnits = record.ChangeUnits
-	}
 	if record.Category == "admin_adjust" {
 		record.Category = "time_package_adjust"
 	}
@@ -45,7 +42,7 @@ func (s *MemoryAITimeStore) appendRecordLocked(account AITimeAccount, record AIW
 	s.wallet.records = append(s.wallet.records, record)
 }
 
-// expireLocked 回收指定旧账期额度，原始 AI 消费流水保持不变。
+// expireLocked 回收指定旧账期额度，消费日汇总保持不变。
 func (s *MemoryAITimeStore) expireLocked(account AITimeAccount, now time.Time) AITimeAccount {
 	if !account.active(now) && account.BalanceUnits != 0 {
 		change := -account.BalanceUnits
@@ -152,8 +149,19 @@ func (s *MemoryAITimeStore) Adjust(record AIWalletRecord, id string, now time.Ti
 		return 0, errors.New("套餐额度超出可记账范围")
 	}
 	account.BalanceUnits = next
+	if record.Category == "ai_usage" {
+		record.BonusChangeUnits = record.ChangeUnits
+		record.CreatedAt = now
+		s.wallet.mu.Lock()
+		err = s.wallet.summarizeUsageLocked(record)
+		s.wallet.mu.Unlock()
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		s.appendRecordLocked(account, record, now)
+	}
 	s.accounts[id] = account
-	s.appendRecordLocked(account, record, now)
 	account = s.expireLocked(account, now)
 	return account.BalanceUnits, nil
 }

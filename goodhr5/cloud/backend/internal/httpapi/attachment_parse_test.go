@@ -526,21 +526,9 @@ func TestAttachmentBuiltinBillingOnce(t *testing.T) {
 	if code, _, _ := attachmentRequestForTest(t, server.attachmentParses, "POST", attachmentParsePath, "attachment-billing", input); code != http.StatusOK {
 		t.Fatalf("回执恢复状态=%d", code)
 	}
-	records, _, err := server.aiWallet.wallet.ListRecords(owner, 100, 0, AIWalletRecordFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	usageCount := 0
-	for _, record := range records {
-		if record.Category == "ai_usage" {
-			usageCount++
-			if record.ChangeUnits != -aiUsageCostUnits(config.Models[0], 12, 8) || record.PromptTokens != 12 || record.CompletionTokens != 8 {
-				t.Fatalf("扣费与 usage 不符: %+v", record)
-			}
-		}
-	}
-	if calls.Load() != 1 || usageCount != 1 {
-		t.Fatalf("同一任务重复付费: upstream=%d usage=%d", calls.Load(), usageCount)
+	usage := testUsageTotals(t, server.aiWallet.wallet.(*MemoryAIWalletStore), "")
+	if calls.Load() != 1 || usage.Count != 1 || usage.Units != aiUsageCostUnits(config.Models[0], 12, 8) || usage.Prompt != 12 || usage.Completion != 8 {
+		t.Fatalf("扣费与用量不符 upstream=%d usage=%+v", calls.Load(), usage)
 	}
 }
 

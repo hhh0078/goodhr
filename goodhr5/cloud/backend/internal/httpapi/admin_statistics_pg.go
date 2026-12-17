@@ -93,7 +93,7 @@ func statisticsFinance(ctx context.Context, tx *sql.Tx, r *SystemStatistics, sta
 	if err != nil {
 		return err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM((metrics->>'units')::numeric),0),COUNT(metrics->>'bonus'),COALESCE(SUM((metrics->>'bonus')::numeric),0),COALESCE(SUM((metrics->>'prompt')::numeric),0),COALESCE(SUM((metrics->>'completion')::numeric),0),COUNT(DISTINCT actor_id) FROM system_stat_facts WHERE kind='ai_usage' AND occurred_at >= $1 AND occurred_at < $2`, start, end).Scan(&knownCalls, &knownUnits, &bonusKnown, &bonus, &prompt, &completion, &consumers)
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE((metrics->>'calls')::bigint,1)),0),COALESCE(SUM((metrics->>'units')::numeric),0),COALESCE(SUM(COALESCE((metrics->>'calls')::bigint,1)) FILTER(WHERE metrics->>'bonus' IS NOT NULL),0),COALESCE(SUM((metrics->>'bonus')::numeric),0),COALESCE(SUM((metrics->>'prompt')::numeric),0),COALESCE(SUM((metrics->>'completion')::numeric),0),COUNT(DISTINCT actor_id) FROM system_stat_facts WHERE kind='ai_usage' AND occurred_at >= $1 AND occurred_at < $2`, start, end).Scan(&knownCalls, &knownUnits, &bonusKnown, &bonus, &prompt, &completion, &consumers)
 	if err != nil {
 		return err
 	}
@@ -284,7 +284,7 @@ func statisticsGroups(ctx context.Context, tx *sql.Tx, r *SystemStatistics, star
 		query  string
 	}{
 		{&r.Platforms, `SELECT dimension,COUNT(*),0::numeric FROM system_stat_facts WHERE kind='screening' AND occurred_at >= $1 AND occurred_at < $2 GROUP BY dimension ORDER BY COUNT(*) DESC,dimension`},
-		{&r.Models, `SELECT dimension,COUNT(*),COALESCE(SUM((metrics->>'units')::numeric),0) FROM system_stat_facts WHERE kind='ai_usage' AND occurred_at >= $1 AND occurred_at < $2 GROUP BY dimension ORDER BY SUM((metrics->>'units')::numeric) DESC,dimension`},
+		{&r.Models, `SELECT dimension,SUM(COALESCE((metrics->>'calls')::bigint,1)),COALESCE(SUM((metrics->>'units')::numeric),0) FROM system_stat_facts WHERE kind='ai_usage' AND occurred_at >= $1 AND occurred_at < $2 GROUP BY dimension ORDER BY SUM((metrics->>'units')::numeric) DESC,dimension`},
 		{&r.Sources, `SELECT COALESCE(NULLIF(LOWER(BTRIM(library_fields->>'source_type')),''),'automatic'),COUNT(*),0::numeric FROM candidate_profiles WHERE created_at >= $1 AND created_at < $2 AND id<>'00000000-0000-4000-8000-000000000001'::uuid GROUP BY 1 ORDER BY COUNT(*) DESC,1`},
 		{&r.Errors, `SELECT dimension,COUNT(*),0::numeric FROM system_stat_facts WHERE kind='runtime' AND metrics->>'is_error'='1' AND occurred_at >= $1 AND occurred_at < $2 GROUP BY dimension ORDER BY COUNT(*) DESC,dimension LIMIT 10`},
 		{&r.Blocked, `SELECT COALESCE(flow_state->>'stage','unknown'),COUNT(*),0::numeric FROM users WHERE created_at >= $1 AND created_at < $2 AND flow_state->>'state'='blocked' GROUP BY 1 ORDER BY COUNT(*) DESC,1`},

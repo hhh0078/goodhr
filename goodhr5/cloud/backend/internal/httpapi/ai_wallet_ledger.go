@@ -348,7 +348,14 @@ func (s *MemoryAIWalletStore) adjustLedgerBalance(record AIWalletRecord) (int64,
 	if err := l.applyRecord(&record); err != nil {
 		return 0, err
 	}
-	s.saveMemoryLedgerLocked(record.UserEmail, l, &record)
+	if record.Category == "ai_usage" {
+		if err := s.summarizeUsageLocked(record); err != nil {
+			return 0, err
+		}
+		s.saveMemoryLedgerLocked(record.UserEmail, l, nil)
+	} else {
+		s.saveMemoryLedgerLocked(record.UserEmail, l, &record)
+	}
 	return l.BalanceUnits, nil
 }
 

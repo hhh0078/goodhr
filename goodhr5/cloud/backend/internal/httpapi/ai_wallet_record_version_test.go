@@ -37,7 +37,7 @@ func TestAIWalletRecordLedgerVersionAPI(t *testing.T) {
 	}
 }
 
-// TestMemoryAIWalletRecordsUseNewLedgerVersion 验证全部新内存入账、消费、退款及返还流水都由保存入口固定为版本1。
+// TestMemoryAIWalletRecordsUseNewLedgerVersion 验证全部新内存入账、退款及返还流水都由保存入口固定为版本1。
 func TestMemoryAIWalletRecordsUseNewLedgerVersion(t *testing.T) {
 	f := newWalletLedgerFixture()
 	for _, category := range []string{"signup_bonus", "admin_adjust"} {
@@ -55,7 +55,7 @@ func TestMemoryAIWalletRecordsUseNewLedgerVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	records, total, err := f.wallet.ListRecords(f.email, 100, 0, AIWalletRecordFilter{})
-	if err != nil || total != 6 || len(records) != 6 {
+	if err != nil || total != 5 || len(records) != 5 || testUsageTotals(t, f.wallet, "").Count != 1 {
 		t.Fatalf("new memory records=%d total=%d err=%v", len(records), total, err)
 	}
 	for _, record := range records {

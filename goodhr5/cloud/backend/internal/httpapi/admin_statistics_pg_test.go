@@ -147,7 +147,7 @@ func TestSystemStatisticsPostgres(t *testing.T) {
 		t.Fatal("legacy bonus split became a falsely complete total")
 	}
 	// 权威账本多出一笔已清理历史时，金额仍完整，缺少的Token和本金拆分不能当零。
-	statisticsTestExec(t, db, `INSERT INTO ai_usage_daily(usage_day,usage_units,record_count) VALUES($1,1,1)`, start.Format(time.DateOnly))
+	statisticsTestExec(t, db, `INSERT INTO ai_usage_daily(usage_day,usage_units,record_count) VALUES($1,1,1) ON CONFLICT(usage_day) DO UPDATE SET usage_units=ai_usage_daily.usage_units+1,record_count=ai_usage_daily.record_count+1`, start.Format(time.DateOnly))
 	r, err = store.Summary(context.Background(), start, end, now)
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +248,7 @@ func TestSystemStatisticsPostgresFacts(t *testing.T) {
 
 // TestSystemStatisticsPostgresAICleanup 验证明细清理后金额和笔数仍完整，缺失Token及模型不冒充完整历史。
 func TestSystemStatisticsPostgresAICleanup(t *testing.T) {
-	db := statisticsPostgresFixture(t)
+	db := statisticsPostgresFixtureBefore(t, "0138_ai_usage_rollup.sql")
 	at := aiUsageDay(time.Now()).AddDate(0, 0, -9)
 	var user string
 	if err := db.QueryRow(`INSERT INTO users(email,ai_wallet_ledger_version) VALUES('cleanup-stats@example.test',1) RETURNING id::text`).Scan(&user); err != nil {
