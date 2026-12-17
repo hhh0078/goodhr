@@ -38,7 +38,7 @@ const componentNames: Record<string, string> = {
   node_runtime: "Node 运行环境",
   node_worker: "浏览器控制 Worker",
   camoufox: "Camoufox 浏览器",
-  // OCR旧组件不再展示、检查或下载安装。
+  ocr: "本地文字识别（OCR）",
 };
 /** AgentDownloadPage 展示组件状态、扩展安装方法并触发运行组件更新。 */
 export default function AgentDownloadPage() {
@@ -100,7 +100,11 @@ export default function AgentDownloadPage() {
         () => localRequest(agentBase, "/api/v1/runtime/status"),
         (status) => setRuntime(status),
       );
-      notify("组件更新完成，可以继续搬砖了", "success");
+      const status = asRecord(await localRequest(agentBase, "/api/v1/runtime/status"));
+      setRuntime(status);
+      if (status.ocr_installed === false) {
+        notify("本地文字识别还没装好，请重启本地程序再试。其他组件可以正常使用。", "warning");
+      } else notify("组件更新完成，可以继续搬砖了", "success");
     } catch (error) {
       notify(error instanceof Error ? error.message : "组件更新失败", "error");
     } finally {
@@ -382,7 +386,7 @@ function buildComponents(
   return Object.keys(componentNames).map((key) => {
     const componentConfig = asRecord(configured[key]);
     const asset = asRecord(
-      componentConfig[platformKey] ||
+      componentConfig[textValue(runtime.platform)] || componentConfig[platformKey] ||
         (isIntelMac ? null : componentConfig[isWindows ? "windows" : "macos"]),
     );
     const local = asRecord(installed[key]);
@@ -397,9 +401,9 @@ function buildComponents(
     return {
       key,
       name: componentNames[key],
-      required: true,
+      required: key !== "ocr",
       bundled: key === "node_worker",
-      installed: Boolean(
+      installed: key === "ocr" ? Boolean(runtime.ocr_installed ?? nestedRuntime.ocr_installed) : Boolean(
         textValue(local.version) ||
           path ||
           runtime[`${key}_installed`] ||

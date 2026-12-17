@@ -102,6 +102,7 @@ type AdminContextValue = {
   refreshSession: () => Promise<void>;
   ensureStartBalance: () => Promise<boolean>;
   showInsufficientBalance: () => void;
+  openPlans: () => void;
   wechatOfficialStatus: WechatOfficialStatus | null;
   refreshWechatOfficialStatus: () => Promise<void>;
   openWechatOfficial: () => void;
@@ -396,6 +397,8 @@ export default function AdminApp({ children }: { children: ReactNode }) {
     [],
   );
 
+  /** openPlans 从免费额度提示打开现有订阅弹框，不显示余额不足。 */
+  const openPlans = useCallback(() => { setPricingPlan(""); setRechargeEntry("balance"); }, []);
   /** showInsufficientBalance 直接打开购买弹框，并标记这次打开是因为启动余额不足。 */
   const showInsufficientBalance = useCallback(() => setRechargeEntry("insufficient"), []);
 
@@ -708,6 +711,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
       refreshSession,
       ensureStartBalance,
       showInsufficientBalance,
+      openPlans,
       wechatOfficialStatus,
       refreshWechatOfficialStatus,
       openWechatOfficial,
@@ -724,6 +728,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
       refreshSession,
       ensureStartBalance,
       showInsufficientBalance,
+      openPlans,
       wechatOfficialStatus,
       refreshWechatOfficialStatus,
       openWechatOfficial,

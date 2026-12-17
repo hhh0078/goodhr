@@ -63,7 +63,7 @@ func TestPositionStartBuiltinAndBalanceBoundary(t *testing.T) {
 			if _, err = server.positionExecution.subscriptions.AdjustSubscriptionDays(email, memberTypeMax, -100); err != nil {
 				t.Fatal(err)
 			}
-			response := postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", `{"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
+			response := postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", `{"quota_version":1,"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
 			if response.Code != tc.want {
 				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 			}

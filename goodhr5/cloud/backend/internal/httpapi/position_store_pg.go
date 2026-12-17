@@ -420,8 +420,17 @@ func (s *PostgresPositionStore) FinishPositionRun(positionID, status string, gre
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	today := positionBusinessDate(time.Now())
+	// 升级前已经启动的客户端没有逐次回执，只在首次结束时补记该轮，不重复计算新版任务。
 	result, err := s.db.ExecContext(ctx, `
-		UPDATE positions
+        WITH previous_client AS (
+          INSERT INTO greeting_quota_entries(user_id,attempt_id,position_id,business_day,state,units)
+          SELECT p.user_id, 'legacy:'||p.id::text||':'||extract(epoch from p.started_at)::text,
+                 p.id::text, $4::date, 'sent', $3::int
+          FROM positions p JOIN schema_migrations m ON m.filename='0137_daily_greeting_quota.sql'
+          WHERE p.id=$1 AND p.status='running' AND p.started_at<m.applied_at AND $3::int>0
+          ON CONFLICT DO NOTHING
+        )
+        UPDATE positions
 		SET daily_greeted_count=CASE
 		        WHEN status=$2 THEN daily_greeted_count
 		        WHEN daily_greeted_date=$4::date THEN daily_greeted_count+GREATEST(0,$3)

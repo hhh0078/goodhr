@@ -1,5 +1,6 @@
 /** 本文件负责展示 GoodHR 新版官网首页。 */
 import "@/components/public-site.css";
+import { getPublicPricing } from "@/lib/public-data";
 import ArrowForwardRoundedIcon from "@ant-design/icons/lib/icons/ArrowRightOutlined";
 import CheckCircleRoundedIcon from "@ant-design/icons/lib/icons/CheckCircleOutlined";
 import DownloadRoundedIcon from "@ant-design/icons/lib/icons/DownloadOutlined";
@@ -27,7 +28,7 @@ import {
 export const metadata: Metadata = createPageMetadata({
   title: "GoodHR招聘自动化工具 - AI筛选与自动打招呼，免费试用",
   description:
-    "GoodHR帮HR和猎头自动筛选候选人、打招呼并管理简历与招聘进度。注册即送体验金额，先免费试用，满意再充值，最低1元起充。",
+    "GoodHR帮HR和猎头自动筛选候选人、打招呼并管理简历与招聘进度。免费使用关键词筛选，每天可自动打招呼，订阅任意套餐即可解除每日上限。",
   path: "/",
   keywords: [
     "招聘软件免费试用",
@@ -93,7 +94,7 @@ const automationScenes = [
   },
 ];
 
-const faqs = [
+const commonQuestions = [
   {
     question: "GoodHR 是什么？",
     answer:
@@ -102,7 +103,7 @@ const faqs = [
   {
     question: "GoodHR 可以免费试用吗？",
     answer:
-      "可以。注册即送体验金额，先免费试用，满意再充值，无需购买会员。最低1元起充，不同模型价格不同；部分模型1元可筛选上千份简历，实际消耗以所选模型和简历内容为准。",
+      "可以。关键词筛选不消耗 AI 余额。",
   },
   {
     question: "GoodHR 面向哪些招聘平台？",
@@ -134,7 +135,13 @@ const faqs = [
 ];
 
 /** HomePage 输出新版官网首页。 */
-export default function HomePage() {
+export default async function HomePage() {
+  const { greetingLimit, signupBonus } = await getPublicPricing();
+  const freeMessage = greetingLimit ? `免费版每天最多打 ${greetingLimit} 个招呼` : "免费体验关键词筛选和自动打招呼";
+  const bonus = signupBonus ? `注册即送 ${signupBonus} 元 AI 余额` : "注册免费试用";
+  const faqs = commonQuestions.map(item => item.question === "GoodHR 可以免费试用吗？"
+    ? { ...item, answer: `${item.answer}${freeMessage}，所有岗位和平台共用，每天北京时间零点重置。订阅任意套餐即可解除每日上限。按量余额可用于 AI 筛选，不增加招呼次数。` }
+    : item);
   return (
     <div className="public-marketing public-home-1">
       <StructuredData
@@ -154,7 +161,7 @@ export default function HomePage() {
               name: "注册免费试用",
               price: "0",
               priceCurrency: "CNY",
-              description: "注册赠送体验金额，先免费试用；满意再充值，最低1元起充",
+              description: `${freeMessage}。${bonus}。`,
             },
             featureList: [...automationScenes, ...productFlows].map(
               (item) => item.title,
@@ -181,7 +188,7 @@ export default function HomePage() {
                   className="public-home-9"
                   aria-hidden="true"
                 />
-                <p className="public-text public-home-10">注册即送体验金额 · 免费试用</p>
+                <p className="public-text public-home-10">{freeMessage}</p>
               </div>
               <h1 className="public-text public-home-11">
                 多平台招聘自动化，
@@ -189,7 +196,7 @@ export default function HomePage() {
               </h1>
               <p className="public-text public-home-14">
                 HR
-                和猎头的自动招聘助手。先免费试用，满意再充值，最低1元起充
+                和猎头的自动招聘助手。关键词筛选免费，{bonus}。
               </p>
               <div className="public-home-15">
                 <Button
@@ -319,7 +326,7 @@ export default function HomePage() {
                   从今天开始，少做一点重复工作
                 </h2>
                 <p className="public-text public-home-61">
-                  注册即送体验金额，先免费试用，使用满意了再充值。
+                  {freeMessage}，订阅任意套餐即可解除每日上限。
                 </p>
               </div>
               <PublicIllustration className="public-home-closing-art" />

@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -54,6 +55,7 @@ type UserFlowProgress struct {
 
 // PositionStore 定义岗位配置的持久化能力。
 type PositionStore interface {
+	GreetingUsage(context.Context, string, string, int, quotaCommand) (int, bool, error)
 	ListPositions(tenantID, userEmail string, isAdmin bool) ([]Position, error)
 	SavePosition(position Position) (Position, error)
 	SetPositionOpen(userEmail, positionID string, isOpen bool) (Position, error)
@@ -70,6 +72,7 @@ type PositionStore interface {
 
 // MemoryPositionStore 提供开发期使用的内存岗位配置存储。
 type MemoryPositionStore struct {
+	greetings map[string]map[string]greetingEntry
 	mu        sync.Mutex
 	positions map[string]Position
 	now       func() time.Time

@@ -411,6 +411,7 @@ func (s *Server) Routes() http.Handler {
 	// 注册岗位配置接口，用于复用岗位关键词和问候语模板。
 	mux.HandleFunc("/api/positions", s.positions.Collection)
 	mux.HandleFunc("/api/positions/optimize-requirement", s.positions.OptimizeRequirement)
+	mux.HandleFunc("/api/positions/greeting-quota", s.positionExecution.GreetingQuota)
 	mux.HandleFunc("/api/positions/running", s.positionExecution.Running)
 	mux.HandleFunc("/api/positions/", s.positionRoute)
 	mux.HandleFunc("/api/fail-notice", s.positionExecution.FailNotice)
@@ -886,6 +887,10 @@ func (s *Server) UpdateAdminPlatformConfig(w http.ResponseWriter, r *http.Reques
 		raw = merged
 		if saveExpected == nil {
 			saveExpected = &appOriginal
+		}
+		if _, err := parseGreetingLimit(raw); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		if _, err := parseAIRechargePromotions(raw); err != nil {
 			writeError(w, http.StatusBadRequest, "充值活动配置没保存："+err.Error())

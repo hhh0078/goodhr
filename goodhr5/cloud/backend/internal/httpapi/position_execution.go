@@ -2,6 +2,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	stdlog "log"
@@ -75,8 +76,9 @@ func (s *PositionExecutionService) Start(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var payload struct {
-		TaskType  string `json:"task_type"`
-		MachineID string `json:"machine_id"`
+		QuotaVersion int    `json:"quota_version"`
+		TaskType     string `json:"task_type"`
+		MachineID    string `json:"machine_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writePositionStartError(w, http.StatusBadRequest, "INVALID_REQUEST", "启动参数没读明白，请重新试一次")
@@ -97,7 +99,7 @@ func (s *PositionExecutionService) Start(w http.ResponseWriter, r *http.Request)
 		writePositionStartError(w, http.StatusConflict, "POSITION_CLOSED", "这个岗位已经关闭，先开启岗位再开始任务")
 		return
 	}
-	if failure := s.claimPositionStart(session.Email, position, payload.TaskType); failure != nil {
+	if failure := s.claimPositionStart(r.Context(), session.Email, position, payload.TaskType, payload.QuotaVersion); failure != nil {
 		writePositionStartError(w, failure.status, failure.code, failure.message)
 		return
 	}
@@ -166,6 +168,7 @@ func (s *PositionExecutionService) SyncStatus(w http.ResponseWriter, r *http.Req
 	}
 	positionID := positionSubresourceID(r.URL.Path, "status")
 	var payload struct {
+		QuotaVersion    int    `json:"quota_version"`
 		Status          string `json:"status"`
 		TaskType        string `json:"task_type"`
 		RunGreetedCount int    `json:"run_greeted_count"`
@@ -192,7 +195,7 @@ func (s *PositionExecutionService) SyncStatus(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if status == "running" {
-		if failure := s.claimPositionStart(session.Email, position, payload.TaskType); failure != nil {
+		if failure := s.claimPositionStart(r.Context(), session.Email, position, payload.TaskType, payload.QuotaVersion); failure != nil {
 			writePositionStartError(w, failure.status, failure.code, failure.message)
 			return
 		}
@@ -242,7 +245,7 @@ func (s *PositionExecutionService) SyncStatus(w http.ResponseWriter, r *http.Req
 
 // claimPositionStart 完成所有云端启动条件检查，并原子占用当前账号的运行岗位名额。
 // email 为当前账号，position 为岗位快照，taskType 为本地主流程类型。
-func (s *PositionExecutionService) claimPositionStart(email string, position Position, taskType string) *positionStartError {
+func (s *PositionExecutionService) claimPositionStart(ctx context.Context, email string, position Position, taskType string, version int) *positionStartError {
 	if !position.IsOpen {
 		return &positionStartError{status: http.StatusConflict, code: "POSITION_CLOSED", message: "这个岗位已经关闭，先开启岗位再开始任务"}
 	}
@@ -290,6 +293,18 @@ func (s *PositionExecutionService) claimPositionStart(email string, position Pos
 			return failure
 		}
 	}
+	if !autoReply {
+		quota, err := s.dailyGreetingQuota(ctx, email, quotaCommand{})
+		if err != nil {
+			return &positionStartError{http.StatusServiceUnavailable, "GREETING_CHECK_FAILED", "今天的招呼额度暂时没查清楚，请稍后再试"}
+		}
+		if !quota.Allowed {
+			return &positionStartError{http.StatusForbidden, "GREETING_LIMIT_REACHED", quota.Message}
+		}
+		if version != 1 {
+			return &positionStartError{http.StatusUpgradeRequired, "GREETING_UPDATE_REQUIRED", "请先更新本地程序，再使用每日招呼额度和关键词筛选。"}
+		}
+	}
 	if err := s.store.ClaimPositionStart(email, position.ID); err != nil {
 		if errors.Is(err, ErrCandidatePositionClosed) {
 			return &positionStartError{status: http.StatusConflict, code: "POSITION_CLOSED", message: "这个岗位已经关闭，先开启岗位再开始任务"}
@@ -308,8 +323,11 @@ func (s *PositionExecutionService) claimPositionStart(email string, position Pos
 // positionUsesAI 判断岗位的基础筛选或详情筛选是否明确使用 AI。
 func positionUsesAI(position Position) bool {
 	mode := strings.ToLower(strings.TrimSpace(positionConfigString(position.CommonConfig, "mode_default")))
-	detailMode := positionDetailMode(position.PlatformID)
-	return mode != "keyword" || detailMode == "ai"
+	if currentKeywordRules(position) {
+		return mode != "keyword"
+	}
+	// 历史配置的展示及启动前重建提醒保持原样。
+	return mode != "keyword" || positionDetailMode(position.PlatformID) == "ai"
 }
 
 // positionConfigString 从岗位公共配置安全读取字符串字段。

@@ -4,6 +4,8 @@ import { Alert, Button, Flex, Menu, Select, Tabs, Tag, Typography } from "antd";
 import { SaveOutlined, UndoOutlined } from "@ant-design/icons";
 import styles from "./page.module.css";
 import { useEffect, useMemo, useState } from "react";
+import GreetingLimitField from "@/components/admin/GreetingLimitField";
+import { validateGreetingLimit } from "@/lib/greeting-quota";
 import JsonEditor from "@/components/admin/JsonEditor";
 import AIRechargePromotionForm from "@/components/admin/AIRechargePromotionForm";
 import DefaultPromptsForm, { validateDefaultPromptsForm } from "@/components/admin/DefaultPromptsForm";
@@ -102,6 +104,7 @@ export default function SystemConfigPage() {
   const isRechargeConfig = activeKey === AI_RECHARGE_CONFIG_KEY;
   const jsonError =
     validateJSON(draft) ||
+    (activeKey === "system.app_config" ? validateGreetingLimit(draft) : "") ||
     (isWechatConfig ? validateOfficialConfig(draft) : "") ||
     (isOnboardingConfig ? validateOnboardingReward(draft) : "") ||
     (activeKey === "ai.default_prompts" ? validateDefaultPromptsForm(draft) : "") ||
@@ -406,6 +409,7 @@ export default function SystemConfigPage() {
                   <AIRechargePromotionForm value={draft} onChange={setDraft} disabled={loading} />
                 ) : (
                   <>
+                    {activeKey === "system.app_config" ? <GreetingLimitField value={draft} onChange={setDraft} disabled={busy} /> : null}
                     {isOnboardingConfig ? (
                       <OnboardingRewardField
                         value={draft}

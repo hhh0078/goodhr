@@ -39,6 +39,21 @@ class TimePackageReleaseTests(unittest.TestCase):
             with self.assertRaises(CutoverError):
                 verify_time_config_upgrade(before, damaged, migrations, "2026-11-27T00:00:00Z", "2026-11-27T01:00:00Z")
 
+    def test_greeting_limit_keeps_bonus(self):
+        """仅迁移历史招呼默认值，拒绝更改注册赠送或人为设置的上限。"""
+        migration = ["0137_daily_greeting_quota.sql"]
+        for original, expected in [(100, 50), (25, 25), (None, 50)]:
+            config = {"builtin_ai": {"signup_bonus_cents": 120}}
+            if original is not None:
+                config["free_daily_greet_limit"] = original
+            before = [{"config_key": "system.app_config", "config_value": config, "updated_at": "keep"}]
+            after = copy.deepcopy(before)
+            after[0]["config_value"]["free_daily_greet_limit"] = expected
+            verify_time_config_upgrade(before, after, migration, "", "")
+            after[0]["config_value"]["builtin_ai"]["signup_bonus_cents"] = 0
+            with self.assertRaises(CutoverError):
+                verify_time_config_upgrade(before, after, migration, "", "")
+
     def test_only_catalog_prices_change(self):
         """新价格只改指定三档，不改天数、999额度、自定义套餐或其他配置。"""
         before = [{"id": "catalog", "config_key": "system.ai_time_plans", "updated_at": "keep", "enabled": True,

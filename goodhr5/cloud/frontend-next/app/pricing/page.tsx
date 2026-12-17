@@ -22,21 +22,22 @@ export const metadata: Metadata = createPageMetadata({
 
 /** PricingPage 使用本次读取的价格生成页面与搜索摘要，未读取到的金额不作承诺。 */
 export default async function PricingPage() {
-  const { plans, signupBonus } = await getPublicPricing();
+  const { plans, signupBonus, greetingLimit } = await getPublicPricing();
   const title = signupBonus ? `注册即送 ${signupBonus} 元` : "注册免费试用";
+  const freeMessage = greetingLimit ? `每天最多打 ${greetingLimit} 个招呼` : "每天可免费打招呼";
   const description = signupBonus
     ? "用赠送的 AI 余额试试简历筛选。用得顺手，再按招聘周期选套餐。"
     : "先试试 AI 简历筛选，用得顺手再按招聘周期选套餐。";
   return <>
     <StructuredData data={{
       "@context": "https://schema.org", "@type": "WebPage", name: "GoodHR 价格与订阅套餐",
-      url: absoluteURL("/pricing"), description: `${title}。${description}`,
+      url: absoluteURL("/pricing"), description: `免费版${freeMessage}。${title}。${description}`,
       ...(plans?.length ? { mainEntity: {
         "@type": "OfferCatalog", name: "GoodHR 订阅套餐",
-        itemListElement: plans.map(plan => ({
+        itemListElement: [{ "@type": "Offer", name: "免费版", price: "0", priceCurrency: "CNY", description: freeMessage, url: absoluteURL("/pricing") }, ...plans.map(plan => ({
           "@type": "Offer", name: `${plan.name}（${plan.duration_days} 天）`,
           price: (plan.price_cents / 100).toFixed(2), priceCurrency: "CNY", url: absoluteURL("/pricing"),
-        })),
+        }))],
       } } : {}),
     }} />
     <MarketingShell showIntro={false} eyebrow="免费试用 · 订阅套餐" title={title} description={description}>
@@ -48,9 +49,19 @@ export default async function PricingPage() {
             <Link href="/login">注册免费试用 <ArrowRightOutlined aria-hidden="true" /></Link>
           </div>
         </header>
-        {plans?.length ? (
           <ul className="public-time-plans">
-            {plans.map(plan => {
+            <li className="public-plan-free">
+              <div className="public-plan-heading"><h2>免费版</h2></div>
+              <div className="public-plan-duration">{greetingLimit ? <><strong>{greetingLimit}</strong> 个/天</> : "免费使用"}</div>
+              <div className="public-plan-price"><strong><small>￥</small>0</strong><span>无需订阅</span></div>
+              <Link className="public-plan-buy" href="/login">免费开始 <ArrowRightOutlined aria-hidden="true" /></Link>
+              <div className="public-plan-features">
+                <span><RobotOutlined aria-hidden="true" />{freeMessage}</span>
+                <span><FileSearchOutlined aria-hidden="true" />关键词筛选与本地 OCR</span>
+                <span><ClockCircleOutlined aria-hidden="true" />每天零点恢复额度</span>
+              </div>
+            </li>
+            {plans?.map(plan => {
               const { daily, discount, bestValue } = timePlanRates(plan, plans);
               const next = `/admin/positions?time_plan=${encodeURIComponent(plan.id)}`;
               return (
@@ -70,7 +81,7 @@ export default async function PricingPage() {
                   </Link>
                   <div className="public-plan-features">
                     <span><FileSearchOutlined aria-hidden="true" />AI 简历筛选与分析</span>
-                    <span><RobotOutlined aria-hidden="true" />自动打招呼</span>
+                    <span><RobotOutlined aria-hidden="true" />打招呼无每日上限</span>
                     <span><ClockCircleOutlined aria-hidden="true" />续费可延长有效期</span>
                   </div>
                   {discount ? <span className="public-plan-discount">{discount}</span> : null}
@@ -78,12 +89,13 @@ export default async function PricingPage() {
               );
             })}
           </ul>
-        ) : (
+        {!plans?.length && (
           <p className="public-text" role="status">{plans
             ? "暂时没有在售套餐，可以先注册试用。"
             : <>套餐价格暂时没读到，<a href="/pricing">刷新再试</a>。</>}</p>
         )}
         <div className="public-pricing-details">
+          <p>免费版的招呼次数由同一账号所有岗位和平台共用。AI 余额可用于筛选，订阅任意套餐即可解除每日上限。</p>
           <p>套餐可按剩余整天申请退款，已使用不足一天按一天计算。</p>
           <Link href="/download">下载试用 <ArrowRightOutlined aria-hidden="true" /></Link>
         </div>

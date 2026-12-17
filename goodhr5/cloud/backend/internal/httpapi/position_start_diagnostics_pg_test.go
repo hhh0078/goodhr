@@ -68,7 +68,7 @@ func TestPositionStartAndGreetingDiagnosticsPostgres(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			payload := fmt.Sprintf(`{"task_type":"greeting","machine_id":"goodhr-device-v1-fixture%d"}`, index)
+			payload := fmt.Sprintf(`{"quota_version":1,"task_type":"greeting","machine_id":"goodhr-device-v1-fixture%d"}`, index)
 			results[index] = postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", payload)
 		}()
 	}
@@ -88,6 +88,24 @@ func TestPositionStartAndGreetingDiagnosticsPostgres(t *testing.T) {
 			t.Fatalf("跨设备启动响应异常：%d %s", result.Code, result.Body)
 		}
 	}
+	if running != "" {
+		checkGreetingLedger(t, server.positionExecution.store, "start-diagnostics@example.com", running)
+		// 模拟发布前已经在运行的任务，重复结束回执只能补记一次。
+		statisticsTestExec(t, db, "UPDATE "+schema+".positions SET started_at=now()-interval '1 day' WHERE id=$1", running)
+		for range 2 {
+			if err := server.positionExecution.store.FinishPositionRun(running, "completed", 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var legacyCount int
+		if err := db.QueryRow("SELECT COALESCE(sum(units),0) FROM " + schema + ".greeting_quota_entries WHERE attempt_id LIKE 'legacy:%'").Scan(&legacyCount); err != nil || legacyCount != 2 {
+			t.Fatalf("升级前的任务未正确计数 %d %v", legacyCount, err)
+		}
+		if err := server.positionExecution.store.ClaimPositionStart("start-diagnostics@example.com", running); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if running == "" || conflicts != 1 {
 		t.Fatalf("同账号两个设备应只允许一个启动：%+v", results)
 	}

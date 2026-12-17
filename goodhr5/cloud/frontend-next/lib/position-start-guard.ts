@@ -1,5 +1,4 @@
 /** 本文件负责浏览器端岗位运行启动前的 AI 余额和本地程序版本强制校验。 */
-import { positionDetailMode } from "./position-detail-mode.ts";
 
 export const MINIMUM_POSITION_BALANCE_YUAN = 0.1;
 export const INSUFFICIENT_START_BALANCE_MESSAGE = "当前余额不足 0.1 元，请充值余额或订阅后再试。";
@@ -90,8 +89,7 @@ export function isInsufficientStartBalance(cause: unknown): boolean {
 export function positionUsesAI(position: any) {
   const commonConfig = position?.common_config || {};
   const baseMode = String(commonConfig.mode_default || "").trim().toLowerCase();
-  const detailMode = positionDetailMode(position?.platform_id);
-  return baseMode !== "keyword" || position?.keyword_config?.rules_version !== "v1" || detailMode === "ai";
+  return baseMode !== "keyword" || position?.keyword_config?.rules_version !== "v1";
 }
 
 /** walletBalanceYuan 将钱包接口的不同余额字段统一转换为元。 */

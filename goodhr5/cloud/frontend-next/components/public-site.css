@@ -2772,3 +2772,13 @@
     grid-template-columns: minmax(0, 1fr) repeat(3, 64px);
   }
 }
+
+/* 免费版与四个付费周期在宽屏并排，中等宽度自然分栏。 */
+@media (min-width: 1180px) {
+  .public-time-plans:has(li:nth-child(5)):not(:has(li:nth-child(6))) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .public-time-plans:has(li:nth-child(5)) li { padding: 20px 16px; }
+  .public-time-plans:has(li:nth-child(5)) .public-plan-features { font-size: 14px; }
+}

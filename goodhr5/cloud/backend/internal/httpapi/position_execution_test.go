@@ -106,7 +106,7 @@ func TestPositionStartRejectsInsufficientAIBalance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", `{"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
+	resp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", `{"quota_version":1,"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
 	if resp.Code != http.StatusPaymentRequired {
 		t.Fatalf("start status = %d, body = %s", resp.Code, resp.Body.String())
 	}
@@ -127,7 +127,7 @@ func TestPositionStartAllowsExpiredSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", `{"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
+	resp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+positionID+"/start", `{"quota_version":1,"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
 	if resp.Code != http.StatusOK {
 		t.Fatalf("过期会员应可启动：%d %s", resp.Code, resp.Body.String())
 	}
@@ -166,11 +166,11 @@ func TestPositionStartAllowsOnlyOneRunningPosition(t *testing.T) {
 	firstID := createPositionWithConfigForTest(t, routes, token, "第一个岗位", `{"mode_default":"keyword"}`)
 	secondID := createPositionWithConfigForTest(t, routes, token, "第二个岗位", `{"mode_default":"keyword"}`)
 
-	firstResp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+firstID+"/start", `{"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
+	firstResp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+firstID+"/start", `{"quota_version":1,"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
 	if firstResp.Code != http.StatusOK {
 		t.Fatalf("first start status = %d, body = %s", firstResp.Code, firstResp.Body.String())
 	}
-	secondResp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+secondID+"/start", `{"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
+	secondResp := postPositionExecutionForTest(t, routes, token, "/api/positions/"+secondID+"/start", `{"quota_version":1,"task_type":"greeting","machine_id":"`+positionTestMachineID+`"}`)
 	if secondResp.Code != http.StatusConflict {
 		t.Fatalf("second start status = %d, body = %s", secondResp.Code, secondResp.Body.String())
 	}
@@ -186,11 +186,11 @@ func TestPositionStartRejectsRunningAccountAcrossDevices(t *testing.T) {
 	token := loginForTest(t, routes, "position-multi-device@example.com")
 	first := createPositionWithConfigForTest(t, routes, token, "第一台电脑岗位", `{"mode_default":"keyword"}`)
 	second := createPositionWithConfigForTest(t, routes, token, "第二台电脑岗位", `{"mode_default":"keyword"}`)
-	start := postPositionExecutionForTest(t, routes, token, "/api/positions/"+first+"/start", `{"task_type":"greeting"}`)
+	start := postPositionExecutionForTest(t, routes, token, "/api/positions/"+first+"/start", `{"quota_version":1,"task_type":"greeting"}`)
 	if start.Code != http.StatusOK {
 		t.Fatalf("没有登记设备也应正常启动：%d %s", start.Code, start.Body.String())
 	}
-	conflict := postPositionExecutionForTest(t, routes, token, "/api/positions/"+second+"/start", `{"task_type":"greeting","machine_id":"goodhr-device-v1-old-client"}`)
+	conflict := postPositionExecutionForTest(t, routes, token, "/api/positions/"+second+"/start", `{"quota_version":1,"task_type":"greeting","machine_id":"goodhr-device-v1-old-client"}`)
 	if conflict.Code != http.StatusConflict || positionStartErrorCodeForTest(t, conflict) != "POSITION_TASK_CONFLICT" {
 		t.Fatalf("另一台电脑应看到账号级运行冲突：%d %s", conflict.Code, conflict.Body.String())
 	}

@@ -3,6 +3,7 @@
 import { normalizeFirefoxTemporaryRelease, type FirefoxTemporaryRelease } from "./firefox-temporary-release";
 import { SITE_URL } from "./seo";
 import { normalizeGuideVideos, type GuideVideo } from "./guide-videos";
+import { validGreetingLimit } from "./greeting-quota";
 import { publicTimePlans } from "./ai-time-plan-pricing";
 
 export type { FirefoxTemporaryRelease } from "./firefox-temporary-release";
@@ -105,6 +106,7 @@ export async function getPublicPricing() {
   const cents = app?.config?.builtin_ai?.signup_bonus_cents;
   return {
     plans: publicTimePlans(timePlans?.plans),
+    greetingLimit: validGreetingLimit(app?.config?.free_daily_greet_limit) ? Number(app.config.free_daily_greet_limit) : null,
     signupBonus: Number.isSafeInteger(cents) && cents > 0 ? (cents / 100).toFixed(2) : null,
   };
 }

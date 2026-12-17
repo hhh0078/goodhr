@@ -1,5 +1,6 @@
 /** 本文件负责岗位模板完整的新增、编辑、会员校验、模式联动和提示词管理。 */
 "use client";
+import { greetingNotice } from "@/lib/greeting-quota";
 import { positionDetailMode } from "@/lib/position-detail-mode";
 import {
   Alert,
@@ -159,7 +160,7 @@ type FloatingPositionTask = {
 /** PositionsPage 管理岗位筛选、详情识别和 AI 提示词配置。 */
 export default function PositionsPage() {
   const router = useRouter();
-  const { user, subscription, notify, confirm, agentBase, ensureStartBalance, showInsufficientBalance } =
+  const { user, subscription, notify, confirm, agentBase, ensureStartBalance, showInsufficientBalance, openPlans } =
     useAdmin();
   const screeningAccount = `${user?.tenant_id || ""}:${user?.id || user?.email || ""}`;
   const [businessPositionID,setBusinessPositionID]=useState("");
@@ -205,6 +206,9 @@ export default function PositionsPage() {
   const [screeningPosition, setScreeningPosition] = useState<{ id: string; name: string; account: string } | null>(null);
   const [allLogLoading, setAllLogLoading] = useState(false);
   const [legacyPositionWarning, setLegacyPositionWarning] = useState(false);
+  const [quotaHint, setQuotaHint] = useState("");
+  const [quotaNotice, setQuotaNotice] = useState("");
+  const lastQuotaTask = useRef("");
   const [runningPositionNotice, setRunningPositionNotice] = useState("");
   const [startPositionItem, setStartPositionItem] = useState<any | null>(null);
   const [startLoading, setStartLoading] = useState(false);
@@ -277,6 +281,8 @@ export default function PositionsPage() {
       setOnboardingResult(null);
       setBusyPositionID("");
       setItems([]);
+      setQuotaHint("");
+      setQuotaNotice("");
       setLatestTaskStats({});
       setLogs({});
       setAllLogPosition(null); setAllLogs([]);
@@ -452,6 +458,7 @@ export default function PositionsPage() {
         );
         if (disposed) return;
         const status = normalizeFloatingTaskStatus(task?.status);
+        if (task?.status === "completed") void showFinishedQuota(String(task.task_id || ""));
         setFloatingPositionTask((current) =>
           current && current.id === positionID
             ? {
@@ -798,7 +805,11 @@ export default function PositionsPage() {
     setBusyPositionID(item.id);
     try {
       if (!await ensureNoRunningPosition(() => pageMountedRef.current && ownerToken === getToken() && ownerIdentity === lastDraftIdentity.current)) return;
-      if (!await ensureStartBalance() || !pageMountedRef.current || ownerToken !== getToken() || ownerIdentity !== lastDraftIdentity.current) return;
+      const quota = await cloudRequest("/api/positions/greeting-quota").then(greetingNotice).catch(() => null);
+      if (!pageMountedRef.current || ownerToken !== getToken() || ownerIdentity !== lastDraftIdentity.current) return;
+      if (quota?.exhausted) { setQuotaNotice(quota.message); return; }
+      setQuotaHint(quota?.message || "");
+      if ((positionUsesAI(item) && !await ensureStartBalance()) || !pageMountedRef.current || ownerToken !== getToken() || ownerIdentity !== lastDraftIdentity.current) return;
       if (!agentBase) return notify("请先启动本地程序", "warning");
       if (getOnboardingGuideContext().active && !isPlatformOpen(platformConfigs, item.platform_id)) {
         publishOnboardingEvent({ type: "platform-unavailable", platformId: String(item.platform_id || ""), message: "这个岗位的平台暂未开放，请重新选择可用平台。岗位会保留，我不会替你换平台开跑。" });
@@ -1138,6 +1149,11 @@ export default function PositionsPage() {
       if (!isCurrentStartDialog(epoch, ownerIdentity, ownerToken, String(item.id)) || pendingStartDialogClose.current) return;
       if (isInsufficientStartBalance(error)) { pendingStartDialogClose.current = true; showInsufficientBalance(); return; }
       const message = error instanceof Error ? error.message : "岗位启动失败";
+      if ((error instanceof APIRequestError && error.code === "GREETING_LIMIT_REACHED") || message.includes("个免费招呼用完")) {
+        pendingStartDialogClose.current = true;
+        setQuotaNotice(message);
+        return;
+      }
       if ((error instanceof APIRequestError && error.code === "POSITION_TASK_CONFLICT") || message.includes("这个账号已经有岗位在运行")) setRunningPositionNotice(message);
       setStartStatus(message);
       setStartError(message);
@@ -1293,6 +1309,14 @@ export default function PositionsPage() {
     setExpandedLogPositionID(item.id);
     await loadPositionLogs(item);
   }
+  /** showFinishedQuota 同一任务只提示一次，兼容收起日志后由置顶小窗率先发现任务完成。 */
+  async function showFinishedQuota(taskID: string) {
+    if (!taskID || lastQuotaTask.current === taskID) return;
+    lastQuotaTask.current = taskID;
+    const token = getToken();
+    const quota = await cloudRequest("/api/positions/greeting-quota").then(greetingNotice).catch(() => null);
+    if (pageMountedRef.current && token === getToken() && quota?.exhausted) setQuotaNotice(quota.message);
+  }
   /** loadPositionLogs 读取指定岗位最近的本地日志并更新卡片。 */
   async function loadPositionLogs(
     item: any,
@@ -1330,6 +1354,7 @@ export default function PositionsPage() {
         });
         if (item.status === "running" && taskStatus !== "running") {
           void load();
+          if (taskStatus === "completed") void showFinishedQuota(String(task?.task_id || ""));
         }
       }
       const taskID = String(task?.task_id || "").trim();
@@ -1532,7 +1557,7 @@ export default function PositionsPage() {
           {automatic ? keywordMode
             ? "上次选用了关键词。改词或匹配方式后转为手动。只改岗位要求，保存时会重新判断。"
             : "保存时判断一次。明确要求出现或排除某些词，就按词匹配。需要综合判断时用 AI。"
-            : keywordMode ? "只按下方规则筛选，不再让 AI 评分。输入一个词后按回车，也可以用逗号隔开。"
+            : keywordMode ? "只按关键词筛选，不消耗 AI 余额。BOSS 简历用本地 OCR 识别，读不全就跳过。"
             : "由 AI 根据岗位要求综合判断，不使用关键词规则。"}
         </Typography.Text>
         {keywordMode ? <>
@@ -1654,7 +1679,7 @@ export default function PositionsPage() {
                       className={`${styles.text} ${styles.s7}`}
                     >
                       {item.automation_configured === false ? "业务资料与推荐 · 自动招聘待配置" : <>
-                        {platformLabel(item.platform_id)} · {item.common_config?.mode_default === "keyword" ? "关键词筛选" : "AI 筛选"} · {detailModeLabel(positionDetailMode(item.platform_id))}
+                        {platformLabel(item.platform_id)} · {item.common_config?.mode_default === "keyword" ? "关键词筛选" : "AI 筛选"} · {detailModeLabel(positionDetailMode(item.platform_id), !positionUsesAI(item))}
                         {item.common_config?.mode_default === "keyword" ? <>
                           {item.keywords?.length ? <span style={{ display: "block", overflowWrap: "anywhere" }} title={item.keywords.join("、")}>
                             {item.is_and_mode ? "全部匹配" : "任意匹配"}　{truncatePositionCardText(item.keywords.join("、"))}
@@ -1818,6 +1843,11 @@ export default function PositionsPage() {
         </SectionPanel>
       )}
       {businessPositionID?<PositionBusinessDialog id={businessPositionID} onClose={()=>setBusinessPositionID("")} onSaved={()=>void load()}/>:null}
+      <AdminDialog open={Boolean(quotaNotice)} title="今天的免费招呼已用完" cancelText="明天再来"
+        confirmText="查看订阅套餐" onClose={() => setQuotaNotice("")}
+        onConfirm={() => { setQuotaNotice(""); openPlans(); }}>
+        <Typography.Paragraph>{quotaNotice}</Typography.Paragraph>
+      </AdminDialog>
       <AdminDialog open={Boolean(runningPositionNotice)} title="开始前提醒一下" showCancel={false} confirmText="知道了" onClose={() => setRunningPositionNotice("")} onConfirm={() => setRunningPositionNotice("")}>
         <Typography.Paragraph style={{ marginBottom: 0 }}>{runningPositionNotice}</Typography.Paragraph>
       </AdminDialog>
@@ -1873,6 +1903,7 @@ export default function PositionsPage() {
           />
         ) : (
           <Flex className={styles.s15}>
+            {quotaHint ? <Alert type="info" showIcon description={quotaHint} /> : null}
             <Typography.Paragraph className={styles.text}>
               确认开始“{startPositionItem?.name || ""}”吗？
             </Typography.Paragraph>
@@ -2654,8 +2685,7 @@ export default function PositionsPage() {
               description={
                 <>
                   {" "}
-                  BOSS 优先用本地 OCR，识别失败会使用 AI。也可以选择其它平台使用关键词筛选和 DOM
-                  识别。
+                  关键词筛选不消耗 AI 余额，BOSS 简历由本地 OCR 识别。
                 </>
               }
             />
@@ -3053,7 +3083,8 @@ function splitKeywords(value: string) {
     });
 }
 /** detailModeLabel 返回详情模式中文名称。 */
-function detailModeLabel(value: string) {
+function detailModeLabel(value: string, keyword: boolean) {
+  if (value === "ai" && keyword) return "本地 OCR 识别";
   return value === "ai" ? "本地 OCR 优先，AI 备用" : "页面文字识别";
 }
 /** normalizePositionTaskStats 把本地最近任务统计转换成安全的非负整数。 */

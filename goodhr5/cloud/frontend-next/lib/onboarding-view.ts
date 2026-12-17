@@ -62,7 +62,7 @@ type StepCopy = { title: string; description: string; hint: string; estimate: st
 // 教程与普通岗位表单共用费用和适用场景，避免两处说明不一致。
 export const ONBOARDING_FILTER_MODE_OPTIONS = [
   { value: "auto", label: "自动选择", description: "保存岗位时根据要求选择筛选方式。" },
-  { value: "keyword", label: "关键词", description: "逐字匹配，不做 AI 评分。图片识别失败时会使用 AI。" },
+  { value: "keyword", label: "关键词", description: "按词匹配，不消耗 AI 余额。BOSS 简历用本地 OCR，读不全就跳过。" },
   { value: "ai", label: "AI 筛选", description: "适合多项、复杂要求，结合经历和岗位要求判断。无需额外购买会员，内置 AI 按实际用量扣余额。" },
 ];
 const stepCopy: Record<OnboardingStep, StepCopy> = {

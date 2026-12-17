@@ -142,10 +142,10 @@ test("启动余额门槛按元及最小单位判断，边界0.1元允许且提�
   assert.equal(isInsufficientStartBalance(new Error("余额暂时没查出来")), false);
 });
 
-test("新版关键词可运行，BOSS 为图片回退保留 AI 检查，旧详情仍然拦截", () => {
+test("新版关键词可运行，BOSS 关键词使用本地 OCR 跳过 AI 检查，旧详情仍然拦截", () => {
   const position = { platform_id: "boss", common_config: { mode_default: "keyword", detail_mode: "ai" }, keyword_config: { rules_version: "v1" } };
   assert.equal(positionRequiresRecreate(position), false);
-  assert.equal(positionUsesAI(position), true);
+  assert.equal(positionUsesAI(position), false);
   assert.equal(positionUsesAI({ ...position, platform_id: "liepin" }), false);
   assert.equal(positionRequiresRecreate({ ...position, common_config: { ...position.common_config, detail_mode: "ocr" } }), true);
 });
