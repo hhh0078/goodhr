@@ -441,9 +441,13 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 		}
 		completed = time.Now()
 		if hasFallback && usePrimary {
+			limited := errors.Is(context.Cause(cloned.Context()), errDetailPrimaryDeadline)
+			// 连接等待及流式读取都可能返回自定义超时原因，统一归入超时，避免误报为网络故障。
+			if limited && callErr != nil {
+				reason, callErr = "timeout", context.DeadlineExceeded
+			}
 			if option.PrimaryCooldown != nil {
 				// 单次详情评分提前转备用，不让其他类型的请求跟着进入全局冷却。
-				limited := errors.Is(context.Cause(cloned.Context()), errDetailPrimaryDeadline)
 				option.PrimaryCooldown.finish(primaryRevision, completed, callErr == nil || limited)
 			}
 			// 主 AI 的 Retry-After 只适用于主 AI，当前请求立即切换备用。

@@ -64,7 +64,8 @@ func TestDetailScoringBudget(t *testing.T) {
 					}
 					select {
 					case <-r.Context().Done():
-						return nil, r.Context().Err()
+						// 真实 HTTP 层可能返回 WithTimeoutCause 的自定义原因。
+						return nil, context.Cause(r.Context())
 					case <-time.After(wait):
 						return aiAttemptResponseForTest(200, `{"score":80}`), nil
 					}
