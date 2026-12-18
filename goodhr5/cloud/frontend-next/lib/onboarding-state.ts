@@ -1,4 +1,5 @@
 /** 本文件保存按账号隔离的新手引导位置，只记录界面进度，不替代云端的真实完成事实。 */
+import { positionUsesAI } from "./position-start-guard.ts";
 import { positionDetailMode } from "./position-detail-mode.ts";
 export const ONBOARDING_VERSION = 2;
 export const ONBOARDING_SKIP_PHRASE = "让开，我不需要教程";
@@ -24,6 +25,8 @@ export type OnboardingState = {
   completedFields: string[];
   celebrated: string[];
   updatedAt: number;
+  // 运行方式取自启动的岗位，刷新时重新核对云端配置，不沿用表单选项或缓存结果。
+  runningMode?: "ai" | "keyword";
   completionKind?: "ai" | "keyword";
   reviewPosition: boolean;
   replaying: boolean;
@@ -119,7 +122,7 @@ export function nextOnboardingFormStep(state: OnboardingState): OnboardingStep {
   return "position-save";
 }
 
-export type OnboardingPositionSnapshot = { id?: string; platform_id?: string; is_open?: boolean; keyword_config?: { selection?: string }; common_config?: { mode_default?: string; detail_mode?: string } };
+export type OnboardingPositionSnapshot = { id?: string; platform_id?: string; is_open?: boolean; keyword_config?: { selection?: string; rules_version?: string }; common_config?: { mode_default?: string; detail_mode?: string } };
 
 /** normalizeOnboardingPosition 以实际保存的岗位确定平台，恢复时不沿用其他平台的登录事实或已失效岗位。 */
 export function normalizeOnboardingPosition(state: OnboardingState, position: OnboardingPositionSnapshot | null): OnboardingState {
@@ -140,6 +143,7 @@ export function normalizeOnboardingPosition(state: OnboardingState, position: On
   const platformLoggedIn = !changed && state.platformLoggedIn;
   const requiresStartEntry = changed || ["platform-select", "platform-open"].includes(state.step);
   return { ...state, platformId, platformLoggedIn,
+    runningMode: state.positionStarted ? (positionUsesAI(position) ? "ai" : "keyword") : undefined,
     filterMode: position.keyword_config?.selection === "keyword" ? "keyword" : "ai",
     detailMode: positionDetailMode(platformId),
     step: requiresStartEntry && !state.positionStarted && state.status !== "completed" ? "position-start" : state.step };

@@ -1130,7 +1130,7 @@ export default function PositionsPage() {
         startedOnboardingPositionID.current = String(item.id);
         setOnboardingResult(null);
       }
-      publishOnboardingEvent({ type: "position-started", positionId: String(item.id), platformId: String(item.platform_id || "") });
+      publishOnboardingEvent({ type: "position-started", positionId: String(item.id), platformId: String(item.platform_id || ""), mode: positionUsesAI(item) ? "ai" : "keyword" });
       setFloatingPositionTask((current) =>
         current && current.id === item.id
           ? { ...current, status: "running", followTask: true }

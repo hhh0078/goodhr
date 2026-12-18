@@ -971,7 +971,7 @@ for (const width of [1280, 390]) {
       expect(state.calls.filter((call: { path: string }) => call.path.endsWith(`/${position.id}/run`))).toHaveLength(2);
       expect(state.tasks[position.id].analysis).toBeNull();
       await expectNoCompletion(page, request, user);
-      await agentControl(request, { positionID: position.id, analysis: { kind: "ai", phase: "result", terminal: true, accepted: false, reason: "本机验收：重新运行后AI判断不符合，已跳过" } });
+      await agentControl(request, { positionID: position.id, analysis: { kind: "keyword", phase: "result", terminal: true, accepted: false, reason: "本机验收：重新运行后命中排除词，已跳过" } });
       await expect(page.getByRole("button", { name: "开始正式使用", exact: true })).toBeVisible({ timeout: 20_000 });
       await expect.poll(async () => (await readUserFlow(request, user)).tutorial_completed).toBe(true);
     });
@@ -1514,13 +1514,15 @@ test("1280x720弹框真实滚轮和Tab后字段不被裁切，遮罩同步且完
   await page.screenshot({ path: test.info().outputPath("desktop-1280x720-complete.png"), fullPage: true });
 });
 
-test("减少动态效果时保留鼓励文字并禁用礼炮", async ({ scenario, request }) => {
+test("关键词终态完成教程，减少动态效果时保留鼓励文字并禁用礼炮", async ({ scenario, request }) => {
   const { page, user } = scenario;
   await page.emulateMedia({ reducedMotion: "reduce" });
   const position = await fillFirstPosition(page, request, user, "keyword", "ocr");
   await startFirstPosition(page, position.id);
-  await agentControl(request, { positionID: position.id, analysis: { kind: "ai", phase: "result", terminal: true, accepted: false, candidate_name: "测试候选人", reason: "AI判断不符合，已跳过" } });
+  await agentControl(request, { positionID: position.id, analysis: { kind: "keyword", phase: "result", terminal: true, accepted: false, candidate_name: "测试候选人", reason: "命中排除词实习生，已跳过" } });
   await expect(page.getByRole("button", { name: "开始正式使用", exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect.poll(async () => (await readUserFlow(request, user)).tutorial_completed).toBe(true);
+  expect((await readTutorialProgress(page, user)).completionKind).toBe("keyword");
   await expect(page.locator("canvas")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: /首轮跑通/ })).toContainText("第一条真实筛选结果已经出来了");
 });

@@ -237,8 +237,8 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
     const current = stateRef.current;
     if (phaseRef.current !== "active" || !current.positionStarted || current.positionId !== positionId || current.step !== "first-result" || current.reviewPosition) return;
     if (result.phase !== "result" || result.terminal !== true || typeof result.accepted !== "boolean" || !result.reason.trim()) return;
-    // 统一AI后，旧程序的关键词终态不能冒充当前教程的AI判断。
-    if (result.kind !== "ai") return;
+    // 自动选择也以实际启动的方式为准，避免旧任务的另一种结果误报完成。
+    if (result.kind !== current.runningMode) return;
     update((value) => ({ ...value, status: "completed", step: "complete", replaying: false, completionKind: result.kind }));
     setStatusText(result.accepted ? "第一条真实筛选结果已经出来了，后续按岗位设置继续运行。" : "第一条真实判断：这位候选人暂不符合要求。筛选流程已经跑通。 ");
     setError(""); changePhase("completed");
@@ -418,7 +418,7 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
     if (event.type === "position-started" && event.positionId === current.positionId) {
       pendingStartBackRef.current = "";
       recoveryFailureRef.current = "";
-      setStartOpen(false); setTaskStopped(false); setResultState("waiting"); setError(""); update((value) => ({ ...value, positionStarted: true, step: "first-result" }));
+      setStartOpen(false); setTaskStopped(false); setResultState("waiting"); setError(""); update((value) => ({ ...value, positionStarted: true, runningMode: event.mode === "keyword" ? "keyword" : "ai", step: "first-result" }));
       celebrate("started", "小助手开工了", "先别关浏览器，咱们再看一条真实筛选结果。");
     }
     if (event.type === "screening-result" && event.positionId && event.result) finishResult(event.result, event.positionId);

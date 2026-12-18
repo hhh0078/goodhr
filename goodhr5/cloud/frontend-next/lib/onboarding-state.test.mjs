@@ -202,6 +202,16 @@ test("复核已有岗位按手动选择决定字段，自动判为关键词仍�
   }
 });
 
+test("刷新后按岗位实际运行方式接收首条结果，自动选择和手动选择分别验证", () => {
+  const state = activeState({ positionId: "saved", step: "first-result", positionStarted: true });
+  for (const [selection, mode] of [["auto", "keyword"], ["auto", "ai"], ["keyword", "keyword"], ["ai", "ai"]]) {
+    const position = { id: "saved", platform_id: "boss", keyword_config: { selection, rules_version: "v1" }, common_config: { mode_default: mode } };
+    assert.equal(normalizeOnboardingPosition(state, position).runningMode, mode);
+  }
+  const legacy = { id: "saved", platform_id: "boss", common_config: { mode_default: "keyword" } };
+  assert.equal(normalizeOnboardingPosition(state, legacy).runningMode, "ai");
+});
+
 test("表单确认平台名称后先选筛选方式，详情识别由平台决定", () => {
   let state = activeState({ filterMode: "ai", detailMode: "ocr" });
   assert.equal(nextOnboardingFormStep(state), "position-platform");
