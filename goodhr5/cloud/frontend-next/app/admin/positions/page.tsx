@@ -387,14 +387,13 @@ export default function PositionsPage() {
     setForm(fillPrompts(next, defaults));
     setAdvancedOpen(false);
     setDialogOpen(true);
-    publishOnboardingEvent({ type: "position-form-opened", platformId: platformID, restored: true });
+    publishOnboardingEvent({ type: "position-form-opened", platformId: platformID, mode: next.filter_selection, restored: true });
     publishOnboardingEvent({ type: "form-field-completed", field: "platform", completed: Boolean(draft && isPlatformOpen(platformConfigs, platformID)), platformId: platformID });
     for (const [field, value] of [
       ["name", next.name], ["position-requirement", next.position_requirement], ["keywords", next.keywords || next.exclude_keywords],
     ] as const) {
       if (!value.trim()) publishOnboardingEvent({ type: "form-field-completed", field, completed: false, platformId: platformID });
     }
-    publishOnboardingEvent({ type: "form-field-completed", field: "filter-mode", completed: true, mode: next.filter_selection, platformId: platformID });
     if (!draft) {
       publishOnboardingEvent({ type: "form-field-completed", field: "detail-mode", completed: false, mode: next.detail_mode, platformId: platformID });
     }
@@ -515,6 +514,7 @@ export default function PositionsPage() {
     setDialogOpen(true);
     publishOnboardingEvent({
       type: "position-form-opened",
+      mode: next.filter_selection,
       platformId: next.platform_id,
       restored: Boolean(draft),
     });
@@ -612,9 +612,8 @@ export default function PositionsPage() {
   }
   /** reportReviewFormOpened 记录原岗位复核打开，并纠正未保存空字段或模式变化，避免刷新后停在不可保存的步骤。 */
   function reportReviewFormOpened(next: PositionForm, actual: PositionForm) {
-    publishOnboardingEvent({ type: "position-form-opened", positionId: next.id, platformId: next.platform_id, restored: true });
+    publishOnboardingEvent({ type: "position-form-opened", positionId: next.id, platformId: next.platform_id, mode: next.filter_selection, restored: true });
     if (!isPlatformOpen(platformConfigs, next.platform_id)) publishOnboardingEvent({ type: "form-field-completed", field: "platform", completed: false, platformId: next.platform_id });
-    publishOnboardingEvent({ type: "form-field-completed", field: "filter-mode", completed: true, mode: next.filter_selection, platformId: next.platform_id });
     if (next.detail_mode !== actual.detail_mode) publishOnboardingEvent({ type: "form-field-completed", field: "detail-mode", completed: false, mode: next.detail_mode, platformId: next.platform_id });
     for (const [field, value] of [["name", next.name], ["position-requirement", next.position_requirement], ["keywords", next.keywords || next.exclude_keywords]] as const) {
       if (!value.trim()) publishOnboardingEvent({ type: "form-field-completed", field, completed: false, platformId: next.platform_id });
@@ -751,7 +750,7 @@ export default function PositionsPage() {
         createdOnboardingPositionID.current = String(saved.position.id);
         clearOnboardingPositionDraft(draftIdentity, undefined, form.id || "");
         // 平台切换可能自动规范详情方式，以保存成功的实际模式同步教程，避免把旧点击缓存当真。
-        reportOnboardingModeSelection("filter-mode", String(saved.position.common_config?.mode_default || form.mode_default));
+        reportOnboardingModeSelection("filter-mode", form.filter_selection);
         reportOnboardingModeSelection("detail-mode", String(saved.position.common_config?.detail_mode || detailMode));
         publishOnboardingEvent({ type: "position-created", positionId: String(saved.position.id), platformId: form.platform_id });
       }
@@ -1524,12 +1523,20 @@ export default function PositionsPage() {
       setOptimizing(false);
     }
   }
+  /** confirmCurrentMode 单选框重复选中时不会触发变更，教程允许直接确认默认卡片或原选择。 */
+  function confirmCurrentMode(event: MouseEvent<HTMLDivElement>) {
+    if (!isGuidedPositionForm() || getOnboardingGuideContext().step !== "position-filter-mode") return;
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.type === "radio" && input.value === form.filter_selection) {
+      reportOnboardingModeSelection("filter-mode", input.value);
+    }
+  }
   /** selectMode 选择筛选模式并执行会员提醒。 */
   async function selectMode(value: string) {
     if (value === "ai" && !aiMembership) return requireMembership();
     const mode = value === "keyword" ? "keyword" : "ai";
     setForm((current) => ({ ...current, filter_selection: value, mode_default: mode }));
-    reportOnboardingModeSelection("filter-mode", mode);
+    reportOnboardingModeSelection("filter-mode", value);
   }
   /** screeningFields 两种岗位表单共用规则编辑器。动过任一条规则后切到手动，防止再次保存时被覆盖。 */
   function screeningFields() {
@@ -1542,7 +1549,7 @@ export default function PositionsPage() {
     }
     return (
       <Flex vertical gap={8} style={{ minWidth: 0 }}>
-        <div data-onboarding="position-filter-mode">
+        <div data-onboarding="position-filter-mode" onClickCapture={confirmCurrentMode}>
           <ChoiceCards
             label="筛选方式"
             className="goodhr-choice-screening"
@@ -1564,28 +1571,34 @@ export default function PositionsPage() {
               BOSS 简历用本地 OCR 识别，读不全就跳过。
             </Typography.Text>
           ) : null}
-          <Radio.Group aria-label="匹配方式" value={form.is_and_mode} onChange={(event) => editRules({ is_and_mode: event.target.value })}
-            options={[{ label: "全部匹配", value: true }, { label: "任意匹配", value: false }]} />
-          {(["keywords", "exclude_keywords"] as const).map((field) => {
-            const label = field === "keywords" ? "匹配关键词" : "排除关键词";
-            return (
-              <Form.Item
-                layout="vertical"
-                label={label}
-                key={field}
-                style={{ marginBottom: 0 }}
-                extra="多个关键词请用中文逗号隔开，也支持英文逗号、空格、顿号、分号和换行。"
-              >
-                <Select mode="tags" aria-label={label} data-onboarding={field === "keywords" ? "position-keywords" : undefined}
-                  value={splitKeywords(form[field])} open={false} suffixIcon={null}
-                  placeholder={field === "keywords" ? "例如 光刻，刻蚀，SPC" : "命中任意一个就跳过，可以留空"}
-                  tokenSeparators={["，", ",", " ", "　", "、", ";", "；", "\t", "\r", "\n", "\u00a0"]}
-                  onChange={(values: string[]) => editRules({ [field]: values.join("\n") })}
-                  onBlur={() => reportOnboardingField("keywords", form.keywords || form.exclude_keywords)}
-                />
-              </Form.Item>
-            );
-          })}
+          <Flex vertical gap={8} data-onboarding="position-keywords" onBlur={(event) => {
+            // 两个输入框和匹配方式属于同一步。标签框在失焦时才会收下最后一个未按回车的词。
+            if (event.currentTarget.contains(event.relatedTarget)) return;
+            const pending = event.target instanceof HTMLInputElement && event.target.type !== "radio" ? event.target.value : "";
+            reportOnboardingField("keywords", form.keywords || form.exclude_keywords || pending);
+          }}>
+            <Radio.Group aria-label="匹配方式" value={form.is_and_mode} onChange={(event) => editRules({ is_and_mode: event.target.value })}
+              options={[{ label: "全部匹配", value: true }, { label: "任意匹配", value: false }]} />
+            {(["keywords", "exclude_keywords"] as const).map((field) => {
+              const label = field === "keywords" ? "匹配关键词" : "排除关键词";
+              return (
+                <Form.Item
+                  layout="vertical"
+                  label={label}
+                  key={field}
+                  style={{ marginBottom: 0 }}
+                  extra="多个关键词请用中文逗号隔开，也支持英文逗号、空格、顿号、分号和换行。"
+                >
+                  <Select mode="tags" aria-label={label}
+                    value={splitKeywords(form[field])} open={false} suffixIcon={null}
+                    placeholder={field === "keywords" ? "例如 光刻，刻蚀，SPC" : "命中任意一个就跳过，可以留空"}
+                    tokenSeparators={["，", ",", " ", "　", "、", ";", "；", "\t", "\r", "\n", "\u00a0"]}
+                    onChange={(values: string[]) => editRules({ [field]: values.join("\n") })}
+                  />
+                </Form.Item>
+              );
+            })}
+          </Flex>
         </> : null}
       </Flex>
     );

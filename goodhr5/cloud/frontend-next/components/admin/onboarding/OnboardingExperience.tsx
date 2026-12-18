@@ -56,9 +56,9 @@ export default function OnboardingExperience(props: OnboardingExperienceProps) {
   }
 
   useLayoutEffect(() => {
-    if (!active || !target || !["position-filter-mode", "first-result"].includes(step)) { setModePopupLayout(null); return; }
+    if (!active || !target || !["position-filter-mode", "position-keywords", "first-result"].includes(step)) { setModePopupLayout(null); return; }
     let frame = 0;
-    /** measureModePopup 按目标和固定进度条的真实空位限制费用及结果气泡，标题和操作始终留在滚动区外。 */
+    /** measureModePopup 按目标和固定进度条的真实空位限制筛选方式、关键词和结果气泡，标题和操作始终留在滚动区外。 */
     function measureModePopup() {
       const box = target!.getBoundingClientRect();
       const progressBottom = progressBarRef.current?.getBoundingClientRect().bottom || 0;
@@ -157,6 +157,8 @@ export default function OnboardingExperience(props: OnboardingExperienceProps) {
   }, [celebration?.id]);
 
   if (phase === "loading" || (phase === "silent" && !restartOpen)) return null;
+  // 小屏优先保留操作提示和返回入口，完整说明仍可在“遇到问题”查看。
+  const compactScreening = modePopupLayout && modePopupLayout.maxHeight < 300 && (step === "position-filter-mode" || step === "position-keywords");
   const operationPanel = active && !blocked && !props.resultLogsOpen && operationSteps.includes(step) ? <OperationPanel {...props} /> : null;
   const simulationNotice = process.env.NEXT_PUBLIC_ONBOARDING_PREVIEW_MODE === "simulation" ? <Alert data-testid="onboarding-simulation-notice" type="warning" showIcon title="这是自动化模拟环境，不会打开真实招聘浏览器。" description={<Typography.Link href="http://127.0.0.1:5174/admin">打开真实浏览器验收</Typography.Link>} className={styles.helpAlert} /> : null;
 
@@ -207,7 +209,17 @@ export default function OnboardingExperience(props: OnboardingExperienceProps) {
         steps={[{
           target,
           title: <span data-testid="onboarding-tour" data-step={step}>{title}</span>,
-          description: <div tabIndex={modePopupLayout ? 0 : undefined} data-testid={step === "position-filter-mode" ? "onboarding-mode-description" : undefined}>{step === "platform-login" ? simulationNotice : null}<Typography.Paragraph>{description}</Typography.Paragraph>{step === "position-filter-mode" ? <FilterModeExplanation /> : null}{step === "platform-login" && !error ? <Flex gap={8} align="center" className={styles.loginStatus} role="status"><Image src="/assets/platforms/camoufox.png" alt="橙色狐狸浏览器图标" width={28} height={28} preview={false} /><Typography.Text type="secondary"><Spin size="small" /> {statusText || "我在等你完成平台登录。"}</Typography.Text></Flex> : null}<Typography.Paragraph type="secondary" className={styles.tourHint}>{hint}</Typography.Paragraph>{error && !["position-start-error", "position-start-update", "first-result"].includes(step) ? <Alert type="warning" showIcon title={error} className={styles.helpAlert} /> : null}{step !== "first-result" || props.resultState === "waiting" ? <Typography.Text type="secondary" className={styles.tourEstimate}>{estimate} · 完成操作后，我会自动接着带路。</Typography.Text> : null}</div>,
+          description: (
+            <div tabIndex={modePopupLayout ? 0 : undefined} data-testid={step === "position-filter-mode" ? "onboarding-mode-description" : undefined}>
+              {step === "platform-login" ? simulationNotice : null}
+              <Typography.Paragraph style={compactScreening ? { marginBottom: 0 } : undefined}>{description}</Typography.Paragraph>
+              {step === "position-filter-mode" && !compactScreening ? <FilterModeExplanation /> : null}
+              {step === "platform-login" && !error ? <Flex gap={8} align="center" className={styles.loginStatus} role="status"><Image src="/assets/platforms/camoufox.png" alt="橙色狐狸浏览器图标" width={28} height={28} preview={false} /><Typography.Text type="secondary"><Spin size="small" /> {statusText || "我在等你完成平台登录。"}</Typography.Text></Flex> : null}
+              {!compactScreening ? <Typography.Paragraph type="secondary" className={styles.tourHint}>{hint}</Typography.Paragraph> : null}
+              {error && !["position-start-error", "position-start-update", "first-result"].includes(step) ? <Alert type="warning" showIcon title={error} className={styles.helpAlert} /> : null}
+              {!compactScreening && (step !== "first-result" || props.resultState === "waiting") ? <Typography.Text type="secondary" className={styles.tourEstimate}>{estimate} · 完成操作后，我会自动接着带路。</Typography.Text> : null}
+            </div>
+          ),
           placement: modePopupLayout?.placement || (operationPanel ? "top" : step.endsWith("menu") ? mobileMenuPlacement || "right" : "bottom"),
         }]}
         disabledInteraction={false}
@@ -297,7 +309,7 @@ export default function OnboardingExperience(props: OnboardingExperienceProps) {
 function FilterModeExplanation() {
   return (
     <div className={styles.modeComparison} data-testid="onboarding-filter-mode-costs">
-      <div><Tag color="success">关键词</Tag><Typography.Text strong>按字词匹配</Typography.Text><p>匹配词和排除词可以修改，不做 AI 评分。</p></div>
+      <div><Tag color="success">关键词</Tag><Typography.Text strong>按字词匹配</Typography.Text><p>适合条件简单的岗位，不消耗 AI 余额。</p></div>
       <div><Tag color="gold">AI 筛选</Tag><Typography.Text strong>综合判断</Typography.Text><p>适合要看经验和能力的岗位。BOSS 优先用本地 OCR，读不清再用 AI 看图。</p><p className={styles.modeFee}>内置 AI 按实际用量扣余额。</p></div>
     </div>
   );

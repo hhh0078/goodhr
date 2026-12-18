@@ -102,7 +102,7 @@ async function handleRequest(request, response) {
   if (url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/v1/")) return proxyCloud(request, response, url, payload);
   if (!state.available) return json(response, 503, { error: { code: "TEST_AGENT_OFFLINE", message: "教程测试：本地程序尚未连接" } }, false);
   state.calls.push({ path: url.pathname, method: request.method, at: new Date().toISOString(), body: Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "token")) });
-  if (url.pathname === "/health") return json(response, 200, { version: state.version, agent_version: state.version, machine_id: machineID, local_port: port });
+  if (url.pathname === "/health") return json(response, 200, { version: state.version, agent_version: state.version, machine_id: machineID, local_port: port, quota_version: 1, keyword_rules: "v1" });
   if (url.pathname === "/api/v1/cloud/session") {
     const token = String(payload.token || "");
     const auth = await cloudRequest("/api/auth/me", undefined, token, "GET");
@@ -135,7 +135,7 @@ async function handleRequest(request, response) {
     const action = positionMatch[2];
     if (action === "run") {
       state.token = String(payload.token || state.token);
-      await cloudRequest(`/api/positions/${encodeURIComponent(positionID)}/start`, { task_type: "greeting", machine_id: machineID });
+      await cloudRequest(`/api/positions/${encodeURIComponent(positionID)}/start`, { task_type: "greeting", machine_id: machineID, quota_version: 1 });
       const task = createTask(positionID);
       state.tasks[positionID] = task;
       if (state.autoResult) {

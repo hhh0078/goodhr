@@ -383,7 +383,7 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
     if (event.type === "position-form-opened") {
       setFormOpen(true);
       update((value) => {
-        const next = { ...value, platformId: event.platformId || "", positionId: event.positionId || "", reviewPosition: Boolean(event.positionId), platformLoggedIn: false, positionStarted: false, completedFields: event.restored ? value.completedFields : [] };
+        const next: OnboardingState = { ...value, filterMode: event.mode === "keyword" ? "keyword" : "ai", platformId: event.platformId || "", positionId: event.positionId || "", reviewPosition: Boolean(event.positionId), platformLoggedIn: false, positionStarted: false, completedFields: event.restored ? value.completedFields : [] };
         return { ...next, step: event.restored ? nextOnboardingFormStep(next) : "position-platform" };
       });
       setError(""); setStatusText("");
@@ -661,8 +661,12 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
       publishOnboardingEvent({ type: "position-start-close-requested" });
       return;
     }
-    const previous: Partial<Record<OnboardingStep, OnboardingStep>> = { "agent-connect": "agent-download", "platform-login": "platform-filter", "position-create": "position-menu", "position-platform": "position-create", "position-name": "position-platform", "position-filter-mode": "position-name", "position-detail-mode": "position-name", "position-requirement": "position-name", "position-keywords": "position-name", "position-save": state.filterMode === "keyword" ? "position-keywords" : "position-requirement", "platform-filter": "position-start", "position-run": "platform-filter", "first-result": "position-start" };
-    update((value) => ({ ...value, step: previous[step] || value.step })); setError("");
+    const previous: Partial<Record<OnboardingStep, OnboardingStep>> = { "agent-connect": "agent-download", "platform-login": "platform-filter", "position-create": "position-menu", "position-platform": "position-create", "position-name": "position-platform", "position-filter-mode": "position-name", "position-detail-mode": "position-name", "position-requirement": "position-filter-mode", "position-keywords": "position-filter-mode", "position-save": state.filterMode === "keyword" ? "position-keywords" : "position-requirement", "platform-filter": "position-start", "position-run": "platform-filter", "first-result": "position-start" };
+    // 回退只撤销相应步骤的确认，保留表单内容，避免再次选模式后直接跳到保存。
+    const destination = previous[step];
+    const field = destination === "position-requirement" ? destination : destination?.replace(/^position-/, "");
+    update((value) => ({ ...value, step: destination || value.step, completedFields: value.completedFields.filter((item) => item !== field) }));
+    setError("");
   }
   /** openAgentComponents 仅在用户主动选择时前往组件页，保留当前教程和岗位进度。 */
   function openAgentComponents() {

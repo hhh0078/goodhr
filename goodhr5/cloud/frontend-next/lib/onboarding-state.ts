@@ -64,8 +64,8 @@ export function readOnboardingState(identity: string, storage?: Pick<Storage, "g
     // 开始弹框不会跨刷新保留；新旧开窗等待缓存都回到原岗位开始入口，不自动打开或导航招聘页。
     const startDialogStep = ["platform-select", "platform-open", "platform-login", "platform-filter", "position-run", "position-start-check", "position-start-error", "position-start-update"].includes(step);
     const normalizedStep = startDialogStep ? positionId ? raw.reviewPosition === true ? "position-edit" : "position-start" : "position-menu" : step;
-    const restored: OnboardingState = { ...fallback, status, step: normalizedStep, platformId, positionId, environmentReady: raw.environmentReady === true, platformLoggedIn: Boolean(positionId) && raw.platformLoggedIn === true, positionStarted: raw.positionStarted === true, filterMode: "ai", detailMode: positionDetailMode(platformId), completedFields: stringList(raw.completedFields), celebrated: stringList(raw.celebrated), reviewPosition: Boolean(positionId) && raw.reviewPosition === true, replaying: raw.replaying === true, updatedAt: Number.isFinite(raw.updatedAt) ? Number(raw.updatedAt) : Date.now(), completionKind: raw.completionKind === "keyword" || raw.completionKind === "ai" ? raw.completionKind : undefined };
-    return ["position-filter-mode", "position-detail-mode", "position-keywords"].includes(restored.step) ? { ...restored, step: nextOnboardingFormStep(restored) } : restored;
+    const restored: OnboardingState = { ...fallback, status, step: normalizedStep, platformId, positionId, environmentReady: raw.environmentReady === true, platformLoggedIn: Boolean(positionId) && raw.platformLoggedIn === true, positionStarted: raw.positionStarted === true, filterMode: raw.filterMode === "keyword" ? "keyword" : "ai", detailMode: positionDetailMode(platformId), completedFields: stringList(raw.completedFields), celebrated: stringList(raw.celebrated), reviewPosition: Boolean(positionId) && raw.reviewPosition === true, replaying: raw.replaying === true, updatedAt: Number.isFinite(raw.updatedAt) ? Number(raw.updatedAt) : Date.now(), completionKind: raw.completionKind === "keyword" || raw.completionKind === "ai" ? raw.completionKind : undefined };
+    return restored.step === "position-detail-mode" ? { ...restored, step: nextOnboardingFormStep(restored) } : restored;
   } catch { return fallback; }
 }
 
@@ -103,7 +103,7 @@ export function onboardingRemainingTime(state: OnboardingState): string {
   return `约 ${Math.ceil(remaining)} 分钟`;
 }
 
-/** needsPositionRequirement 判断基础或详情任一 AI 模式是否需要岗位要求。 */
+/** needsPositionRequirement 只在手动关键词模式下跳过岗位要求，自动选择仍需读取原文。 */
 export function needsPositionRequirement(state: Pick<OnboardingState, "filterMode" | "detailMode">): boolean {
   return state.filterMode !== "keyword";
 }
@@ -112,14 +112,14 @@ export function needsPositionRequirement(state: Pick<OnboardingState, "filterMod
 export function nextOnboardingFormStep(state: OnboardingState): OnboardingStep {
   if (!state.completedFields.includes("platform")) return "position-platform";
   if (!state.completedFields.includes("name")) return "position-name";
-  // 默认自动选择，不需要多点一次模式。
+  if (!state.completedFields.includes("filter-mode")) return "position-filter-mode";
   // 详情方式按平台固定，保留旧步骤类型兼容缓存，但不再要求用户选择或确认。
   if (needsPositionRequirement(state) && !state.completedFields.includes("position-requirement")) return "position-requirement";
   if (state.filterMode === "keyword" && !state.completedFields.includes("keywords")) return "position-keywords";
   return "position-save";
 }
 
-export type OnboardingPositionSnapshot = { id?: string; platform_id?: string; is_open?: boolean; common_config?: { mode_default?: string; detail_mode?: string } };
+export type OnboardingPositionSnapshot = { id?: string; platform_id?: string; is_open?: boolean; keyword_config?: { selection?: string }; common_config?: { mode_default?: string; detail_mode?: string } };
 
 /** normalizeOnboardingPosition 以实际保存的岗位确定平台，恢复时不沿用其他平台的登录事实或已失效岗位。 */
 export function normalizeOnboardingPosition(state: OnboardingState, position: OnboardingPositionSnapshot | null): OnboardingState {
@@ -140,7 +140,7 @@ export function normalizeOnboardingPosition(state: OnboardingState, position: On
   const platformLoggedIn = !changed && state.platformLoggedIn;
   const requiresStartEntry = changed || ["platform-select", "platform-open"].includes(state.step);
   return { ...state, platformId, platformLoggedIn,
-    filterMode: "ai",
+    filterMode: position.keyword_config?.selection === "keyword" ? "keyword" : "ai",
     detailMode: positionDetailMode(platformId),
     step: requiresStartEntry && !state.positionStarted && state.status !== "completed" ? "position-start" : state.step };
 }

@@ -27,6 +27,6 @@ test("停在旧详情选择步骤的教程恢复时直接进入本平台真正�
     const storage = { getItem: key => key === onboardingStorageKey("test") ? JSON.stringify(state) : null };
     const restored = readOnboardingState("test", storage);
     assert.equal(restored.detailMode, platform === "boss" ? "ai" : "dom");
-    assert.equal(restored.step, "position-requirement");
+    assert.equal(restored.step, "position-keywords");
   }
 });

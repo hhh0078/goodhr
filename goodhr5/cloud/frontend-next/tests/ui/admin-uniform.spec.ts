@@ -258,6 +258,8 @@ test("长岗位选项保持搜索选择，第二页与新增弹框常规32px一�
   await page.getByRole("button", { name: "新建岗位", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新建岗位模板", exact: true });
   await expect(dialog).toBeVisible();
+  // 弹框刚挂载时动画尚未开始，等输入框稳定可点击再量尺寸。
+  await dialog.getByLabel("岗位名称", { exact: true }).click();
   await expect(dialog).toHaveCSS("transform", "none");
   const report: Measurement = { route: "positions-create-dialog", viewport: 1366, state: "long-options", controls: [] };
   await checkControls(dialog, report);
@@ -267,17 +269,22 @@ test("长岗位选项保持搜索选择，第二页与新增弹框常规32px一�
 });
 
 test.describe("公开页面与后台尺寸隔离", () => {
-  test.use({ storageState: { cookies: [], origins: [] } });
+  // 选择已有的邮箱登录入口，避免尺寸检查触发默认的扫码登录请求。
+  test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, localStorage: [{ name: "goodhr.login.mode", value: "code" }] }] } });
   test("标准登录进入32px后台，退出回登录时恢复38px和14px", async ({ page }) => {
     const state = await mockUniformAdmin(page);
     await page.setViewportSize({ width: 1366, height: 960 });
+    // 仅本用例模拟云端登出和本地解绑，其他业务写入仍交给统一拦截检查。
+    await page.route(/\/api\/(?:auth\/logout|v1\/session\/unbind)$/, (route) => route.request().method() === "POST"
+      ? route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { ok: true } })
+      : route.fallback());
     await page.goto("/login?next=/admin/positions");
     const email = page.locator(".public-login-form .ant-input-affix-wrapper").first();
-    const mode = page.locator(".public-login-tabs").getByRole("button", { name: "验证码注册/登录", exact: true });
+    const mode = page.locator(".public-login-tabs").getByRole("button", { name: "邮箱验证码", exact: true });
     expect((await visibleBox(email)).height).toBe(38);
     expect((await visibleBox(mode)).height).toBe(38);
     await expect(mode).toHaveCSS("font-size", "14px");
-    await page.locator(".public-login-tabs").getByRole("button", { name: "密码登录", exact: true }).click();
+    await page.locator(".public-login-tabs").getByRole("button", { name: "邮箱密码", exact: true }).click();
     await page.getByLabel("邮箱", { exact: true }).fill("uniform@example.invalid");
     await page.getByLabel("密码", { exact: true }).fill("synthetic-password-only");
     await page.locator(".public-login-form button[type='submit']").click();
@@ -288,7 +295,7 @@ test.describe("公开页面与后台尺寸隔离", () => {
     await captureUniform(page, "route-login-to-admin-1366", []);
     await page.getByRole("button", { name: "退出登录", exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);
-    await expect(page.locator(".public-login-tabs").getByRole("button", { name: "验证码注册/登录", exact: true })).toHaveCSS("font-size", "14px");
+    await expect(page.locator(".public-login-tabs").getByRole("button", { name: "邮箱验证码", exact: true })).toHaveCSS("font-size", "14px");
     expect((await visibleBox(page.locator(".public-login-form .ant-input-affix-wrapper").first())).height).toBe(38);
     await captureUniform(page, "route-admin-to-login-1366", []);
     expectUniformNetwork(state);

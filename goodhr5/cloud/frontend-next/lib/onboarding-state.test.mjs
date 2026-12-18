@@ -192,13 +192,23 @@ test("切到手动关键词后需填词，切回 AI 则沿用岗位要求", () =
   assert.equal(nextOnboardingFormStep({ ...base, filterMode: "ai", detailMode: "ocr", completedFields: [...base.completedFields, "position-requirement"] }), "position-save");
 });
 
-test("表单确认平台名称后填写岗位要求，不再选择筛选和详情模式", () => {
+test("复核已有岗位按手动选择决定字段，自动判为关键词仍需岗位要求", () => {
+  const state = activeState({ positionId: "saved", step: "position-start", completedFields: ["platform", "name", "filter-mode"] });
+  for (const selection of ["auto", "keyword", "ai"]) {
+    const position = { id: "saved", platform_id: "boss", keyword_config: { selection },
+      common_config: { mode_default: selection === "ai" ? "ai" : "keyword" } };
+    const restored = normalizeOnboardingPosition(state, position);
+    assert.equal(nextOnboardingFormStep(restored), selection === "keyword" ? "position-keywords" : "position-requirement");
+  }
+});
+
+test("表单确认平台名称后先选筛选方式，详情识别由平台决定", () => {
   let state = activeState({ filterMode: "ai", detailMode: "ocr" });
   assert.equal(nextOnboardingFormStep(state), "position-platform");
   state = { ...state, completedFields: ["platform"] };
   assert.equal(nextOnboardingFormStep(state), "position-name");
   state = { ...state, completedFields: ["platform", "name"] };
-  assert.equal(nextOnboardingFormStep(state), "position-requirement");
+  assert.equal(nextOnboardingFormStep(state), "position-filter-mode");
   state = { ...state, completedFields: [...state.completedFields, "filter-mode"] };
   assert.equal(nextOnboardingFormStep(state), "position-requirement");
   state = { ...state, completedFields: [...state.completedFields, "detail-mode"] };
@@ -429,7 +439,7 @@ test("开始弹框不持久化，旧开窗登录和筛选缓存刷新后回同�
       assert.equal(restored.environmentReady, true);
       assert.equal(restored.platformLoggedIn, false);
       assert.equal(restored.positionStarted, false);
-      assert.equal(restored.filterMode, "ai");
+      assert.equal(restored.filterMode, "keyword");
       assert.equal(restored.detailMode, "dom");
       assert.deepEqual(restored.completedFields, ["platform", "name"]);
       assert.equal(saved.step, step, "缓存迁移不修改当前会话对象");

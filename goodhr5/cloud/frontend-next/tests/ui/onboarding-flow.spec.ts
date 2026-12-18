@@ -53,7 +53,7 @@ async function expectMaskAround(page: Page, selector: string | Locator) {
 /** expectModalFieldVisible 确认真实字段没有被滚动弹框裁切，且透明孔随内部滚动保持同步。 */
 async function expectModalFieldVisible(page: Page, selector: string) {
   const target = page.locator(selector);
-  const body = page.getByRole("dialog", { name: "新建岗位模板", exact: true }).locator(".ant-modal-body");
+  const body = page.getByRole("dialog", { name: /^(新建|编辑)岗位模板$/ }).locator(".ant-modal-body");
   await expect.poll(async () => {
     const [fieldBox, bodyBox] = await Promise.all([target.boundingBox(), body.boundingBox()]);
     if (!fieldBox || !bodyBox) return Number.NEGATIVE_INFINITY;
@@ -117,20 +117,27 @@ async function fillFirstPosition(page: Page, request: APIRequestContext, user: T
   const name = `教程测试${filterMode}-${detailMode}`;
   await nameInput.fill(name);
   await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
-  await expect(page.locator('[data-onboarding="position-filter-mode"], [data-onboarding="position-detail-mode"]')).toHaveCount(0);
+  await expectStep(page, "position-filter-mode");
+  await expect(page.locator('[data-onboarding="position-detail-mode"]')).toHaveCount(0);
   await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
   await expectStep(page, "position-name");
   await expect(nameInput).toHaveValue(name);
   await nameInput.focus();
   await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
-  const requirement = page.locator('[data-onboarding="position-requirement"]');
-  await requirement.focus();
-  await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
-  await requirement.fill("3 年以上后端开发经验，熟悉 Java 和 Spring，有电商项目经验。");
-  await page.keyboard.press("Tab");
+  await chooseScreeningMode(page, filterMode);
+  if (filterMode === "keyword") {
+    await expect(page.locator('[data-onboarding="position-requirement"]')).toHaveCount(0);
+    const exclude = page.getByRole("combobox", { name: "排除关键词" });
+    await exclude.fill("实习生");
+    await exclude.press("Tab");
+  } else {
+    const requirement = page.locator('[data-onboarding="position-requirement"]');
+    await requirement.focus();
+    await page.keyboard.press("Tab");
+    await expectStep(page, "position-requirement");
+    await requirement.fill("3 年以上后端开发经验，熟悉 Java 和 Spring，有电商项目经验。");
+    await page.keyboard.press("Tab");
+  }
   await expectStep(page, "position-save");
   await expectMaskAround(page, '[data-onboarding="position-save"]');
   await page.screenshot({ path: test.info().outputPath(`${filterMode}-${detailMode}-position.png`), fullPage: true });
@@ -145,7 +152,9 @@ async function fillFirstPosition(page: Page, request: APIRequestContext, user: T
   const positions = (await response.json()).positions;
   const position = positions.find((item: Record<string, unknown>) => item.name === name);
   expect(position, "岗位必须已保存到实际 Go 后端").toBeTruthy();
-  expect(position.common_config.mode_default).toBe("ai");
+  expect(position.common_config.mode_default).toBe(filterMode);
+  expect(position.keyword_config.selection).toBe(filterMode);
+  if (filterMode === "keyword") expect(position.exclude_keywords).toEqual(["实习生"]);
   expect(position.common_config.detail_mode).toBe(position.platform_id === "boss" ? "ai" : "dom");
   const savedStorage = (await page.context().storageState()).origins.find((entry) => entry.origin === new URL(PREVIEW_URL).origin)?.localStorage || [];
   expect(savedStorage.filter((entry) => entry.name.startsWith("goodhr_onboarding_position_draft_v1_"))).toHaveLength(0);
@@ -294,14 +303,14 @@ for (const width of [1440, 390]) {
     } finally { await restored.context.close(); }
   });
 
-  test(`${width}px表单改平台保留名称并跳过已取消的模式选择，保存前不登录`, async ({ scenario, request }) => {
+  test(`${width}px表单改平台保留名称并可选筛选方式，保存前不登录`, async ({ scenario, request }) => {
     const { page, user, context } = scenario;
     await page.setViewportSize({ width, height: 960 });
     await page.route("**/api/platforms/config/**", (route) => route.fulfill({ json: { configs: [platformConfig("boss", true), platformConfig("zhaopin", true)] } }));
     await openFirstPositionForm(page);
     await page.locator('[data-onboarding="position-name"]').fill("切换平台时保留这条岗位名称");
     await page.keyboard.press("Tab");
-    await expectStep(page, "position-requirement");
+    await expectStep(page, "position-filter-mode");
     await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
     await expectStep(page, "position-name");
     await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
@@ -312,8 +321,7 @@ for (const width of [1440, 390]) {
     await expect(page.locator(".ant-tour")).toContainText(/岗位管理/);
     await page.locator('[data-onboarding="position-name"]').focus();
     await page.keyboard.press("Tab");
-    await expectStep(page, "position-requirement");
-    await expectFixedAIMode(page, width);
+    await chooseScreeningMode(page, "ai");
     const values = (await context.storageState()).origins.find((origin) => origin.origin === new URL(PREVIEW_URL).origin)?.localStorage || [];
     const state = JSON.parse(values.find((entry) => entry.name === onboardingStorageKey(user.id))?.value || "{}");
     expect(state.platformId).toBe("zhaopin");
@@ -372,20 +380,19 @@ async function expectFeedbackBelowProgress(page: Page, feedback: Locator) {
   }, { message: "必要弹框的标题、原因和按钮应完整位于教程进度条下方的可视范围" }).toBeGreaterThanOrEqual(-1);
 }
 
-/** expectFixedAIMode 确认教程不会圈住已经移除的模式或OCR选项，返回名称后可再次进入岗位要求。 */
-async function expectFixedAIMode(page: Page, _width: number) {
-  await expectStep(page, "position-requirement");
-  await expect(page.locator('[data-onboarding="position-filter-mode"], [data-onboarding="position-detail-mode"], [data-onboarding="position-keywords"]')).toHaveCount(0);
-  await expectModalFieldVisible(page, '[data-onboarding="position-requirement"]');
-  await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
-  await expectStep(page, "position-name");
-  await page.locator('[data-onboarding="position-name"]').focus();
-  await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
+/** chooseScreeningMode 核对三张卡片均在遮罩内，实际选择后只引导当前方式需要的字段。 */
+async function chooseScreeningMode(page: Page, mode: "auto" | "keyword" | "ai") {
+  await expectStep(page, "position-filter-mode");
+  const selector = '[data-onboarding="position-filter-mode"]';
+  await expectModalFieldVisible(page, selector);
+  const cards = page.locator(selector);
+  await expect(cards.getByRole("radio")).toHaveCount(3);
+  await cards.getByText({ auto: "自动选择", ai: "AI 模式", keyword: "关键词模式" }[mode], { exact: true }).click();
+  await expectStep(page, mode === "keyword" ? "position-keywords" : "position-requirement");
 }
 
 for (const width of [1366, 390]) {
-  test(`完整教程 固定AI无OCR ${width}px：上一步可用，关键词和扫描不能冒充AI完成`, async ({ scenario, request }) => {
+  test(`完整教程 手动AI ${width}px：上一步可用，关键词和扫描不能冒充AI完成`, async ({ scenario, request }) => {
     const { page, user } = scenario;
     await page.setViewportSize({ width, height: 960 });
     await page.route("**/api/platforms/config/**", route => route.fulfill({ json: { configs: [platformConfig("boss", true), platformConfig("zhaopin", true)] } }));
@@ -520,12 +527,13 @@ test("AI岗位要求半填刷新保留草稿，换号不会带入岗位", async 
   await openFirstPositionForm(page);
   await page.locator('[data-onboarding="position-name"]').fill("AI草稿测试岗位");
   await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
+  await chooseScreeningMode(page, "ai");
   await page.locator('[data-onboarding="position-requirement"]').fill("半填岗位要求：后端开发，熟悉 Java");
   await expect.poll(async () => (await context.storageState()).origins.some(origin => origin.localStorage.some(entry => entry.name.startsWith("goodhr_onboarding_position_draft_v1_") && entry.value.includes("半填岗位要求")))).toBe(true);
   await page.reload();
   await expect(page.locator('[data-onboarding="position-requirement"]')).toHaveValue("半填岗位要求：后端开发，熟悉 Java");
-  await expect(page.locator('[data-onboarding="position-filter-mode"], [data-onboarding="position-detail-mode"], [data-onboarding="position-keywords"]')).toHaveCount(0);
+  await expect(page.locator('[data-onboarding="position-filter-mode"]').getByRole("radio", { name: /AI 模式/ })).toBeChecked();
+  await expect(page.locator('[data-onboarding="position-detail-mode"], [data-onboarding="position-keywords"]')).toHaveCount(0);
   const cache = (await context.storageState()).origins.find(entry => entry.origin === new URL(PREVIEW_URL).origin)?.localStorage || [];
   const draft = JSON.parse(cache.find(entry => entry.name === `goodhr_onboarding_position_draft_v1_${encodeURIComponent(user.id)}`)!.value).draft;
   expect(draft).toMatchObject({ name: "AI草稿测试岗位", mode_default: "ai", detail_mode: "ai", position_requirement: "半填岗位要求：后端开发，熟悉 Java" });
@@ -689,9 +697,7 @@ test("关闭的平台不可选，缓存平台关闭后必须重新选择且不�
   await expectStep(page, "position-name");
   await page.locator('[data-onboarding="position-name"]').fill("平台关闭后新建智联岗位");
   await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
-  await expectStep(page, "position-requirement");
-  await expectStep(page, "position-requirement");
+  await chooseScreeningMode(page, "ai");
   await page.locator('[data-onboarding="position-requirement"]').fill("有招聘工作经验");
   await page.keyboard.press("Tab");
   await expectStep(page, "position-save");
@@ -1466,10 +1472,7 @@ test("1280x720弹框真实滚轮和Tab后字段不被裁切，遮罩同步且完
   await name.click();
   await name.fill("低窗口滚动联调岗位");
   await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
-  await expectFixedAIMode(page, 1280);
-  await expectStep(page, "position-requirement");
-  await expectStep(page, "position-requirement");
+  await chooseScreeningMode(page, "ai");
   await expectModalFieldVisible(page, '[data-onboarding="position-requirement"]');
   const requirement = page.locator('[data-onboarding="position-requirement"]');
   const requirementBox = await requirement.boundingBox();
@@ -1484,8 +1487,11 @@ test("1280x720弹框真实滚轮和Tab后字段不被裁切，遮罩同步且完
   await expect(requirement, "文本框增高导致遮罩重测时仍应保留输入焦点").toBeFocused();
   await expectModalFieldVisible(page, '[data-onboarding="position-requirement"]');
   await page.keyboard.press("Tab");
+  await expectStep(page, "position-save");
+  await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
   await expectStep(page, "position-requirement");
-  await page.locator('[data-onboarding="position-requirement"]').fill("有招聘工作经验");
+  await expect(requirement).toHaveValue(/具备问题排查能力/);
+  await requirement.fill("有招聘工作经验");
   await page.keyboard.press("Tab");
   await expectStep(page, "position-save");
   await expectMaskAround(page, '[data-onboarding="position-save"]');
@@ -1574,11 +1580,12 @@ for (const width of [1440, 390]) {
   test(`${width}px开窗前上一步回到同岗位编辑，逐字段回看且保存修改不增岗`, async ({ scenario, request }) => {
     const { page, user } = scenario;
     await page.setViewportSize({ width, height: 960 });
+    await page.route("**/api/platforms/config/**", (route) => route.fulfill({ json: { configs: [platformConfig("boss", true), platformConfig("zhaopin", true)] } }));
     const position = await fillFirstPosition(page, request, user, "keyword", "ocr");
     await openTutorialPositionReview(page, position.id);
     await expectStep(page, "position-save");
     await expect(page.locator('[data-onboarding="position-name"]')).toHaveValue(position.name);
-    for (const step of ["position-requirement", "position-name", "position-platform"]) {
+    for (const step of ["position-keywords", "position-filter-mode", "position-name", "position-platform"]) {
       await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
       await expectStep(page, step);
       await expectMaskAround(page, `[data-onboarding="${step}"]`);
@@ -1590,9 +1597,9 @@ for (const width of [1440, 390]) {
     await expect(platform.getByRole("radio", { name: /智联招聘/ })).toBeEnabled();
     await expect(platform.getByRole("radio", { name: /BOSS\s*直聘/i })).toBeChecked();
     await platform.getByRole("button", { name: "确认使用此平台", exact: true }).click();
-    await expectStep(page, "position-save");
-    await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
-    await expectStep(page, "position-requirement");
+    await expectStep(page, "position-name");
+    await page.locator('[data-onboarding="position-name"]').press("Enter");
+    await chooseScreeningMode(page, "ai");
     await page.locator('[data-onboarding="position-requirement"]').fill(`Java Spring 修改条件${width}`);
     await page.keyboard.press("Tab");
     await expectStep(page, "position-save");
@@ -1614,7 +1621,7 @@ test("已有岗位编辑草稿刷新后保留同ID，取消回编辑入口且不
   const position = await fillFirstPosition(page, request, user, "keyword", "ocr");
   await openTutorialPositionReview(page, position.id);
   await expectStep(page, "position-save");
-  for (const step of ["position-requirement", "position-name"]) {
+  for (const step of ["position-keywords", "position-filter-mode", "position-name"]) {
     await page.locator(".ant-tour").getByRole("button", { name: "上一步", exact: true }).click();
     await expectStep(page, step);
   }
@@ -1681,7 +1688,7 @@ test("登录成功响应迟到也不能把已经回退的岗位编辑跳回开�
 
 test("帮助里可以返回原岗位，并从头重走邀请和平台确认而不另建岗位", async ({ scenario, request }) => {
   const { page, user } = scenario;
-  const position = await fillFirstPosition(page, request, user, "keyword", "ocr");
+  const position = await fillFirstPosition(page, request, user, "ai", "ai");
   await page.locator(".ant-tour").getByRole("button", { name: "遇到问题", exact: true }).click();
   const help = page.getByRole("dialog", { name: /这一步怎么做/ });
   await help.getByRole("button", { name: "上一步", exact: true }).click();
@@ -1706,7 +1713,7 @@ test("帮助里可以返回原岗位，并从头重走邀请和平台确认而�
   await expect(page.locator('[data-onboarding="position-name"]')).toHaveValue(position.name);
   await page.locator('[data-onboarding="position-name"]').focus();
   await page.keyboard.press("Tab");
-  await expectStep(page, "position-requirement");
+  await chooseScreeningMode(page, "ai");
   await expect(page.locator('[data-onboarding="position-requirement"]')).toHaveValue(position.ai_config.position_requirement);
   await page.locator('[data-onboarding="position-requirement"]').focus();
   await page.keyboard.press("Tab");
