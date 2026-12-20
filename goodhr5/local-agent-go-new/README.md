@@ -8,7 +8,7 @@
 
 本地程序会分别打包为 **Windows x64 版** 和 **macOS 版（Apple Silicon 与 Intel）**。修改公共流程、运行组件或系统能力时必须同时适配三个目标；平台规则见 [开发规范](AGENTS.md#双平台适配与验证)，Node、Camoufox 和 OCR 安装与平台差异见 [本地程序流程](docs/runtime-flow.md#支持的平台与运行组件安装)。Windows 测试通过不能代表 Mac 已验证。
 
-通过GoodHR启动新的火狐进程前，会校验并准备最新版临时简历插件；原窗口保持复用，不更新运行中的代码。更新保留Profile和插件登录存储，只替换托管旧代码，避免重启后退回不支持BOSS的旧签名版。流程、发布清单与系统差异见 [临时插件更新说明](docs/firefox-temporary-extension.md)。
+从 6.3.6.2 起，GoodHR 打开的浏览器暂停加载简历助手、书签助手、uBlock Origin 和自定义扩展。更新前请退出本地程序和招聘浏览器。已有书签、账号资料、扩展文件及单独安装在其他浏览器里的插件保持原样。此前的扩展准备流程见 [临时插件更新说明](docs/firefox-temporary-extension.md)。
 
 ## 技术组成
 
@@ -178,11 +178,11 @@ Windows 和 macOS 共用 `worker/src/browser/session/mouse-speed.ts`、`launch-o
 
 语言与时区固定为 zh-CN 和 Asia/Shanghai：用户与招聘平台均在中国大陆，指纹身份保持一致即可，不启用 Camoufox 的 geoip（按代理 IP 动态匹配时区、语言和经纬度），因此也不需要 GeoLite2 数据库、不产生额外的联网探测；启动参数中的 `geoip` 字段为旧版兼容保留，传入后不生效。
 
-正常启动时，程序会读取 GoodHR 公开发布配置，只下载已标记完成 Mozilla 签名的 Firefox XPI，校验 SHA256、固定扩展编号和包内版本后安全解压到 `extensionsDir/goodhr-resume-assistant`。同版本同摘要会跳过下载；网络、摘要或包内容异常时保留旧版并继续启动 Agent。程序只扫描 `extensionsDir` 的一级子目录和有效 `manifest.json`，并通过 Camoufox 官方 `addons` 参数加载；自定义解压扩展仍可放在该目录的其他一级子目录中。
+Windows x64 和 macOS 两种架构共用以下设置。手动打开、打招呼和自动回复不再传扩展路径。`internal/bootstrap/browser_extension.go` 仍检查浏览器占用，跳过简历插件下载。`internal/runtime/manager.go` 暂停 UBO 修复，`worker/src/browser/session/launch-options.ts` 提交空扩展列表并排除 SDK 默认 UBO。macOS 在 `browser-session.ts` 同时跳过历史签名包安装。浏览器中文语言包仍正常初始化。
 
-UBO（uBlock Origin）1.75.0 已随 Go 主程序内置，首次打开浏览器不再联网下载该扩展。启动前逐文件校验，文件缺失或损坏时从内置包离线恢复，旧目录保留为 `UBO-backup-*`，其他扩展与登录数据不受影响。Worker 明确排除默认 UBO 下载，扩展异常会记录具体目录。扩展自身的过滤规则更新保持原行为。UBO 作者为 Raymond Hill & contributors，原始扩展及其 GPL-3.0 和第三方许可证完整保留；对应源码见 https://github.com/gorhill/uBlock/tree/1.75.0 。
+验证时运行 `go test ./...` 和 Worker 的 `npm test`。使用独立配置启动浏览器，核对旧客户端传入扩展路径时仍返回空列表，关闭重开后原登录资料和书签保留。旧版扩展加载调用以注释保留。UBO 许可证和 [对应源码](https://github.com/gorhill/uBlock/tree/1.75.0) 不变。
 
-每个 Profile 准备时会生成只拥有书签权限的 Firefox 扩展，浏览器启动后通过自身书签接口补齐 GoodHR、BOSS直聘、猎聘猎头端、猎聘和智联招聘入口。已有 Firefox 书签会保留，旧 `Default/Bookmarks` 中的 Chromium 书签及文件夹会按原层级迁移，重复启动不重复添加，原文件不删除。书签栏默认在所有页面显示；这些入口只用于手动导航，不参与平台自动化，也不向网页注入脚本。升级后请退出并重新启动本地程序和浏览器。
+书签栏偏好与书签资源仍由 `internal/profile` 准备。暂停书签扩展期间，新配置不会自动添加默认招聘网站入口。
 
 书签栏兼容修正：程序会覆盖 Camoufox 主题的强制隐藏规则、把组件策略中的 `DisplayBookmarksToolbar` 改为 `always`，并将浏览器布局资源里的书签组件固定在书签栏。修改 `browser/omni.ja` 前保留 `omni.ja.goodhr-original` 原始备份，其他压缩资源原样保留；旧 Profile 的其他工具栏布局不变，只恢复误放到地址栏的书签组件，恢复保存后清除临时布局覆盖。用户仍可通过浏览器菜单显示或隐藏书签栏。
 

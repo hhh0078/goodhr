@@ -5,7 +5,7 @@ import { launchOptions as camoufoxLaunchOptions } from "camoufox-js";
 import type { BrowserStartRequest } from "../../contracts/actions.js";
 import type { ActionContext } from "../../contracts/common.js";
 import type { loadStableProfileFingerprint } from "./fingerprint.js";
-import { offlineAddonOptions } from "./bundled-addon.js";
+// import { offlineAddonOptions } from "./bundled-addon.js";
 import { useAutomaticWindowSize } from "./window-size.js";
 import { useBackgroundWindowInput } from "./window-input.js";
 import { useMacOSFontRendering } from "./font-rendering.js";
@@ -69,8 +69,10 @@ export async function buildLaunchOptions(
     args: ["-purgecaches"],
     locale: request.locale ?? "zh-CN",
     proxy: request.proxy,
-    // Go 从内置包准备 UBO；显式关闭默认下载，首次启动也不等待外网。
-    ...await offlineAddonOptions(request.extension_paths, actionContext),
+    // 暂停加载所有外部扩展，同时禁止 SDK 自行下载默认 UBO。
+    // ...await offlineAddonOptions(request.extension_paths, actionContext),
+    addons: [],
+    exclude_addons: ["UBO"],
     // 不传 executable_path：macOS 下 camoufox-js 会到错误目录找 properties.json；
     // 通过 CAMOUFOX_INSTALL_DIR 环境变量（Go 注入）让 camoufox-js 按官方逻辑解析启动文件。
     config: {

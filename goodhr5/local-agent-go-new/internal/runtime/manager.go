@@ -184,9 +184,10 @@ func (m *Manager) EnsureWorker(ctx context.Context) error {
 		if err := EnsureCamoufoxFontRendering(m.CamoufoxDir()); err != nil {
 			return fmt.Errorf("浏览器中文显示设置还没准备好，请重新安装运行组件后再试：%w", err)
 		}
-		if err := EnsureBundledUBO(m.CamoufoxDir()); err != nil {
-			return fmt.Errorf("浏览器内置扩展没准备好，请重试：%w", err)
-		}
+		// 暂停准备广告过滤扩展，旧文件原样保留。
+		// if err := EnsureBundledUBO(m.CamoufoxDir()); err != nil {
+		// 	return fmt.Errorf("浏览器内置扩展没准备好，请重试：%w", err)
+		// }
 	}
 	return m.worker.Start(ctx)
 }
@@ -280,7 +281,7 @@ func (m *Manager) configureWorkerEnvironment() {
 	camoufoxDir := m.CamoufoxDir()
 	environment := []string{
 		"CAMOUFOX_INSTALL_DIR=" + camoufoxDir,
-		"GOODHR_UBO_EXTENSION_PATH=" + bundledUBOPath(camoufoxDir, goruntime.GOOS),
+		// "GOODHR_UBO_EXTENSION_PATH=" + bundledUBOPath(camoufoxDir, goruntime.GOOS),
 	}
 	if status, err := json.Marshal(m.inputSafetyStatus()); err == nil {
 		environment = append(environment, "GOODHR_NATIVE_INPUT_SAFETY="+string(status))

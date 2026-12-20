@@ -29,7 +29,7 @@ import { saveCurrentDocumentFromContext } from "./current-document.js";
 import { ElementRegistry } from "./element-registry.js";
 import { loadStableProfileFingerprint } from "./fingerprint.js";
 import { initializeChineseLanguagePack } from "./language-initializer.js";
-import { installManagedFirefoxAddon } from "./managed-firefox-addon.js";
+// import { installManagedFirefoxAddon } from "./managed-firefox-addon.js";
 import { pageURLContainsTarget, safeURL } from "./navigation.js";
 import { trackPageDiagnostics } from "./page-diagnostics.js";
 import { BrowserLifecycle } from "./browser-lifecycle.js";
@@ -71,6 +71,8 @@ export class BrowserSession {
     request: BrowserStartRequest,
     actionContext: ActionContext,
   ): Promise<BrowserStatusResult> {
+    // 旧客户端传入扩展路径时，按空列表处理，复用判断和状态回执与实际启动一致。
+    if (request.extension_paths !== undefined) request = { ...request, extension_paths: [] };
     const step = "start_browser";
     const pageRequest: PageOpenRequest | null = request.url
       ? {
@@ -141,6 +143,8 @@ export class BrowserSession {
       if (request.user_data_dir) {
         this.userDataDir = request.user_data_dir;
         await fs.mkdir(this.userDataDir, { recursive: true });
+        // 暂停 macOS 旧版签名插件安装，保留原逻辑。
+        /*
         let launchRequest = request;
         if (process.platform === "darwin") {
           const managedDir = await installManagedFirefoxAddon(this.userDataDir, request.extension_paths, actionContext);
@@ -151,6 +155,8 @@ export class BrowserSession {
             };
           }
         }
+        */
+        const launchRequest = request;
         const fingerprint = await loadStableProfileFingerprint(
           this.userDataDir,
         );

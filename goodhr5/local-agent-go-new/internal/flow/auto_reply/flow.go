@@ -11,7 +11,7 @@ import (
 	"goodhr5/local-agent-go-new/internal/flow/shared"
 	"goodhr5/local-agent-go-new/internal/integration/cloud"
 	"goodhr5/local-agent-go-new/internal/platform/model"
-	"goodhr5/local-agent-go-new/internal/profile"
+	// "goodhr5/local-agent-go-new/internal/profile"
 	"goodhr5/local-agent-go-new/internal/storage"
 )
 
@@ -194,8 +194,9 @@ func (f *Flow) startBrowser(ctx context.Context, prepared shared.PreparedTask) e
 	_, err := f.Browser.StartBrowser(ctx, contract.BrowserStartRequest{
 		UserDataDir: prepared.ProfilePath, DownloadsPath: f.DownloadsDir,
 		Headless: &headless, Humanize: &humanize, Locale: "zh-CN", Timezone: "Asia/Shanghai",
-		MouseSpeed:     contract.NormalizeMouseSpeed(prepared.Preferences.MouseSpeed),
-		ExtensionPaths: profile.WithBookmarkExtension(prepared.ProfilePath, f.extensionPaths()),
+		MouseSpeed: contract.NormalizeMouseSpeed(prepared.Preferences.MouseSpeed),
+		// 暂停加载自定义扩展及书签助手，保留原有入口。
+		// ExtensionPaths: profile.WithBookmarkExtension(prepared.ProfilePath, f.extensionPaths()),
 	})
 	return err
 }

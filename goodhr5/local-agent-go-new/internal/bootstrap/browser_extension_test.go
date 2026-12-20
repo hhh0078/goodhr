@@ -1,4 +1,4 @@
-// 文件作用：验证统一冷启动准备器实际读取临时通道，并保持 Profile 登录文件及自定义、书签扩展。
+// 文件作用：验证冷启动不请求扩展，原有插件准备能力仍可独立使用。
 package bootstrap
 
 import (
@@ -21,8 +21,8 @@ import (
 	"goodhr5/local-agent-go-new/internal/runtime/browserextension"
 )
 
-// TestFirefoxBeforeStartPreservesProfileAndCanonicalPaths 验证首装、同版本检查以及后续扫描保持相同的启动扩展列表。
-func TestFirefoxBeforeStartPreservesProfileAndCanonicalPaths(t *testing.T) {
+// TestPrepareFirefoxExtensionPreservesProfileAndCanonicalPaths 验证首装、同版本检查以及后续扫描保持相同的启动扩展列表。
+func TestPrepareFirefoxExtensionPreservesProfileAndCanonicalPaths(t *testing.T) {
 	root := t.TempDir()
 	cfg := config.Config{ExtensionsDir: filepath.Join(root, "extensions"), ProfilesDir: filepath.Join(root, "profiles")}
 	profileDir := filepath.Join(cfg.ProfilesDir, "synthetic-profile")
@@ -76,7 +76,12 @@ func TestFirefoxBeforeStartPreservesProfileAndCanonicalPaths(t *testing.T) {
 	cfg.CloudURL = server.URL
 	custom, bookmark := filepath.Join(root, "custom"), filepath.Join(profileDir, "bookmark")
 	request := contract.BrowserStartRequest{UserDataDir: profileDir, ExtensionPaths: []string{custom, bookmark}}
-	prepared, err := firefoxBeforeStart(cfg)(context.Background(), request)
+	cold, err := firefoxBeforeStart(cfg)(context.Background(), request)
+	if err != nil || len(cold.ExtensionPaths) != 0 || cold.UserDataDir != profileDir || metadata.Load() != 0 || downloads.Load() != 0 {
+		t.Fatalf("冷启动不应准备扩展或更换登录目录：%+v %v", cold, err)
+	}
+	// 单独回归封存的准备逻辑，避免将来重新启用时出现问题。
+	prepared, err := prepareFirefoxExtension(context.Background(), cfg, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +89,7 @@ func TestFirefoxBeforeStartPreservesProfileAndCanonicalPaths(t *testing.T) {
 	if !reflect.DeepEqual(prepared.ExtensionPaths, []string{managed, custom, bookmark}) {
 		t.Fatalf("首装扩展丢失或顺序错误：%v", prepared.ExtensionPaths)
 	}
-	second, err := firefoxBeforeStart(cfg)(context.Background(), prepared)
+	second, err := prepareFirefoxExtension(context.Background(), cfg, prepared)
 	if err != nil {
 		t.Fatal(err)
 	}

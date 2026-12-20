@@ -17,7 +17,7 @@ import (
 	"goodhr5/local-agent-go-new/internal/flow/lifecycle"
 	"goodhr5/local-agent-go-new/internal/flow/shared"
 	"goodhr5/local-agent-go-new/internal/integration/cloud"
-	"goodhr5/local-agent-go-new/internal/profile"
+	// "goodhr5/local-agent-go-new/internal/profile"
 	"goodhr5/local-agent-go-new/internal/storage"
 )
 
@@ -136,7 +136,8 @@ func (s *Server) handlePageOpen(w http.ResponseWriter, r *http.Request) {
 		URL:        request.URL, WaitUntil: request.WaitUntil, TimeoutMS: request.TimeoutMS, NewTab: newTab,
 		Locale: locale, Timezone: timezone,
 		UserAgent: request.UserAgent, Proxy: proxy, Args: request.Args,
-		ExtensionPaths: profile.WithBookmarkExtension(profilePath, s.cfg.ExtensionPaths()),
+		// 暂停加载自定义扩展及书签助手，保留原有入口。
+		// ExtensionPaths: profile.WithBookmarkExtension(profilePath, s.cfg.ExtensionPaths()),
 	}, request.ReuseURLs)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "PAGE_OPEN_FAILED", err)

@@ -267,8 +267,9 @@ func TestOCRClientFollowsInstalledPath(t *testing.T) {
 	}
 }
 
-// TestWorkerReceivesRecordedBrowserDirectory 启动隔离的 Node 样本，验证 Worker 收到新目录、版本与内置扩展路径。
+// TestWorkerReceivesRecordedBrowserDirectory 启动隔离的 Node 样本，验证 Worker 收到新目录、版本且无内置扩展路径。
 func TestWorkerReceivesRecordedBrowserDirectory(t *testing.T) {
+	t.Setenv("GOODHR_UBO_EXTENSION_PATH", "")
 	t.Setenv("CAMOUFOX_BINARY_PATH", "")
 	node, err := exec.LookPath(nodeBinaryName())
 	if err != nil {
@@ -313,8 +314,8 @@ func TestWorkerReceivesRecordedBrowserDirectory(t *testing.T) {
 			if err := json.Unmarshal(content, &actual); err != nil {
 				t.Fatal(err)
 			}
-			if actual.Directory != manager.CamoufoxDir() || actual.Binary != manager.CamoufoxPath() || actual.UBO != bundledUBOPath(manager.CamoufoxDir(), runtime.GOOS) || actual.Version.Version != "152.0.4" || actual.Version.Release != "beta.30" {
-				t.Fatalf("Worker 环境仍指向旧目录：%+v", actual)
+			if actual.Directory != manager.CamoufoxDir() || actual.Binary != manager.CamoufoxPath() || actual.UBO != "" || actual.Version.Version != "152.0.4" || actual.Version.Release != "beta.30" {
+				t.Fatalf("Worker 组件目录、版本或扩展环境不符合预期：%+v", actual)
 			}
 			return
 		}

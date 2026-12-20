@@ -168,6 +168,11 @@ test('省略账号配置时复用原窗口，明确切换配置必须先手动�
   session.status = async reused => ({ running: true, reused, current_url: '' });
   session.stop = async () => { closes++; };
   session.userDataDir = 'original-profile';
+  // 旧客户端仍传入路径时，已无扩展的窗口应当正常复用，传入对象保持原样。
+  const legacy = { extension_paths: ['unused-extension'] };
+  assert.equal((await session.start(legacy, context('browser.start', 1000))).reused, true);
+  assert.deepEqual(legacy.extension_paths, ['unused-extension']);
+  assert.deepEqual(session.extensionPaths, []);
   session.extensionPaths = ['original-extension'];
   assert.equal((await session.start({}, context('browser.start', 1000))).reused, true);
   for (const config of [{ user_data_dir: 'another-profile' }, { extension_paths: [] }]) {

@@ -229,8 +229,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		QuotaVersion: 1, KeywordRules: "v1", Status: "ok", Version: version.Value, AgentVersion: version.Value,
 		Port: s.cfg.Port, DataDir: s.cfg.DataDir, DataDirAlias: s.cfg.DataDir,
 		LogsDir: s.cfg.LogsDir, ProfilesDir: s.cfg.ProfilesDir,
-		ExtensionsDir: s.cfg.ExtensionsDir, ExtensionPaths: s.cfg.ExtensionPaths(),
-		DownloadsDir: s.cfg.DownloadsDir, ScreenshotsDir: s.cfg.ScreenshotsDir,
+		ExtensionsDir: s.cfg.ExtensionsDir,
+		// ExtensionPaths: s.cfg.ExtensionPaths(),
+		ExtensionPaths: []string{},
+		DownloadsDir:   s.cfg.DownloadsDir, ScreenshotsDir: s.cfg.ScreenshotsDir,
 		DatabasePath: s.cfg.DatabasePath,
 	})
 }
