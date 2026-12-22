@@ -138,6 +138,7 @@ for (const [width, height] of [[1440, 900], [390, 844], [375, 667]]) {
     await step("filter-mode");
     await target("filter-mode").getByText("关键词模式", { exact: true }).click();
     await step("keywords");
+    await expect(target("keywords").getByRole("radio", { name: "任意匹配" })).toBeChecked();
     await expect(target("requirement")).toHaveCount(0);
     const include = page.getByRole("combobox", { name: "匹配关键词" });
     const exclude = page.getByRole("combobox", { name: "排除关键词" });
@@ -150,6 +151,7 @@ for (const [width, height] of [[1440, 900], [390, 844], [375, 667]]) {
     await expect(target("keywords").getByText("光刻", { exact: true })).toBeVisible();
     await expect(target("requirement")).toHaveCount(0);
     await target("keywords").getByText("全部匹配").click();
+    await expect(target("keywords").getByText(/两个词都出现才匹配/)).toBeVisible();
     await exclude.click();
     await exclude.fill("实习生");
     await page.locator(".ant-tour").getByText(/填好点这里继续/).click();
@@ -166,6 +168,7 @@ for (const [width, height] of [[1440, 900], [390, 844], [375, 667]]) {
     await page.reload();
     await step("keywords");
     await expect(page.getByRole("dialog", { name: "编辑岗位模板" })).toBeVisible();
+    await expect(target("keywords").getByRole("radio", { name: "全部匹配" })).toBeChecked();
     await expect(target("keywords").getByText("实习生", { exact: true })).toBeVisible();
     await checkTip("keywords");
     await page.screenshot({ path: info.outputPath("edit.png") });

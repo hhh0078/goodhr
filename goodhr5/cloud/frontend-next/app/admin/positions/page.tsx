@@ -1531,22 +1531,29 @@ export default function PositionsPage() {
       reportOnboardingModeSelection("filter-mode", input.value);
     }
   }
+  /** editKeywordRules 转入手动模式时默认任意匹配，继续编辑时保留手动选择。 */
+  function editKeywordRules(changes: Partial<Pick<PositionForm, "keywords" | "exclude_keywords" | "is_and_mode">> = {}) {
+    setForm((current) => ({
+      ...current,
+      filter_selection: "keyword",
+      mode_default: "keyword",
+      is_and_mode: current.filter_selection === "keyword" && current.is_and_mode,
+      ...changes,
+    }));
+    if (form.filter_selection !== "keyword") reportOnboardingModeSelection("filter-mode", "keyword");
+  }
   /** selectMode 选择筛选模式并执行会员提醒。 */
   async function selectMode(value: string) {
     if (value === "ai" && !aiMembership) return requireMembership();
-    const mode = value === "keyword" ? "keyword" : "ai";
-    setForm((current) => ({ ...current, filter_selection: value, mode_default: mode }));
+    if (value === "keyword") return editKeywordRules();
+    setForm((current) => ({ ...current, filter_selection: value, mode_default: "ai" }));
     reportOnboardingModeSelection("filter-mode", value);
   }
   /** screeningFields 两种岗位表单共用规则编辑器。动过任一条规则后切到手动，防止再次保存时被覆盖。 */
   function screeningFields() {
     const automatic = form.filter_selection === "auto";
     const keywordMode = form.mode_default === "keyword";
-    /** editRules 只对新输入分词，已保存的短语（如 Spring Boot）仍按一个标签回显。 */
-    function editRules(changes: Partial<PositionForm>) {
-      setForm((current) => ({ ...current, ...changes, mode_default: "keyword", filter_selection: "keyword" }));
-      if (automatic) reportOnboardingModeSelection("filter-mode", "keyword");
-    }
+    const matchExample = form.is_and_mode ? "两个词都出现才匹配" : "出现任意一个词就匹配";
     return (
       <Flex vertical gap={8} style={{ minWidth: 0 }}>
         <div data-onboarding="position-filter-mode" onClickCapture={confirmCurrentMode}>
@@ -1562,7 +1569,7 @@ export default function PositionsPage() {
         </div>
         {automatic && keywordMode ? (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            上次选用了关键词。改词或匹配方式会切到手动模式，改岗位要求后保存会重新判断。
+            上次自动选用了关键词。改词会切到手动模式，默认任意匹配。修改岗位要求后保存会重新判断。
           </Typography.Text>
         ) : null}
         {keywordMode ? <>
@@ -1577,8 +1584,8 @@ export default function PositionsPage() {
             const pending = event.target instanceof HTMLInputElement && event.target.type !== "radio" ? event.target.value : "";
             reportOnboardingField("keywords", form.keywords || form.exclude_keywords || pending);
           }}>
-            <Radio.Group aria-label="匹配方式" value={form.is_and_mode} onChange={(event) => editRules({ is_and_mode: event.target.value })}
-              options={[{ label: "全部匹配", value: true }, { label: "任意匹配", value: false }]} />
+            <Radio.Group aria-label="匹配方式" value={form.is_and_mode} onChange={(event) => editKeywordRules({ is_and_mode: event.target.value })}
+              options={[{ label: "任意匹配", value: false }, { label: "全部匹配", value: true }]} />
             {(["keywords", "exclude_keywords"] as const).map((field) => {
               const label = field === "keywords" ? "匹配关键词" : "排除关键词";
               return (
@@ -1587,13 +1594,15 @@ export default function PositionsPage() {
                   label={label}
                   key={field}
                   style={{ marginBottom: 0 }}
-                  extra="多个关键词请用中文逗号隔开，也支持英文逗号、空格、顿号、分号和换行。"
+                  extra={field === "keywords"
+                    ? `多个词用中文逗号隔开，例如「Java，Python」。${matchExample}。`
+                    : "多个词用中文逗号隔开，例如「实习，兼职」。出现任意一个词就跳过。"}
                 >
                   <Select mode="tags" aria-label={label}
                     value={splitKeywords(form[field])} open={false} suffixIcon={null}
-                    placeholder={field === "keywords" ? "例如 光刻，刻蚀，SPC" : "命中任意一个就跳过，可以留空"}
+                    placeholder={field === "keywords" ? "填写想在简历里看到的词" : "填写想排除的词，可以留空"}
                     tokenSeparators={["，", ",", " ", "　", "、", ";", "；", "\t", "\r", "\n", "\u00a0"]}
-                    onChange={(values: string[]) => editRules({ [field]: values.join("\n") })}
+                    onChange={(values: string[]) => editKeywordRules({ [field]: values.join("\n") })}
                   />
                 </Form.Item>
               );

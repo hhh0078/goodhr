@@ -44,28 +44,47 @@ for (const width of [1440, 390]) {
     await expect(cards.locator(".goodhr-choice-description")).toHaveText([/保存时根据岗位要求/, /不消耗 AI 余额/, /按用量扣 AI 余额/]);
     await expect(modes.getByRole("radio", { name: /自动选择/ })).toBeChecked();
     await expect(requirement).toHaveValue("必须包含光刻、刻蚀，排除销售");
-    await expect(dialog.getByRole("radio", { name: "全部匹配" })).toBeChecked();
+    const matching = dialog.getByRole("radiogroup", { name: "匹配方式" });
+    const any = matching.getByRole("radio", { name: "任意匹配" });
+    const all = matching.getByRole("radio", { name: "全部匹配" });
+    const anyExample = dialog.getByText(/「Java，Python」。出现任意一个词就匹配/);
+    const allExample = dialog.getByText(/「Java，Python」。两个词都出现才匹配/);
+    const excludeExample = dialog.getByText(/「实习，兼职」。出现任意一个词就跳过/);
+    await expect(matching.getByRole("radio").first()).toHaveAccessibleName("任意匹配");
+    await expect(all).toBeChecked();
+    await expect(allExample).toBeVisible();
+    await expect(excludeExample).toBeVisible();
     await requirement.fill("保留这份岗位要求");
     const include = dialog.getByRole("combobox", { name: "匹配关键词" });
     await include.fill("薄膜");
     await include.press("Enter");
     await expect(modes.getByRole("radio", { name: /关键词模式/ })).toBeChecked();
+    await expect(any).toBeChecked();
+    await expect(anyExample).toBeVisible();
+    await all.click();
+    await expect(allExample).toBeVisible();
+    await expect(excludeExample).toBeVisible();
     await expect(requirement).toHaveCount(0);
     await expect(optimize).toHaveCount(0);
     const boss = dialog.locator('[data-onboarding="position-platform"]').getByRole("radio", { name: /Boss直聘/ });
     await expect(boss).toHaveAccessibleName(/只用本地 OCR，不调用 AI/);
     await expect(dialog.getByText("岗位要求与筛选")).toHaveCount(0);
-    await expect(dialog.getByText(/多个关键词请用中文逗号隔开/)).toHaveCount(2);
+    await expect(dialog.getByText(/多个词用中文逗号隔开/)).toHaveCount(2);
     await modes.getByText("AI 模式", { exact: true }).click();
     await expect(requirement).toHaveValue("保留这份岗位要求");
     await expect(optimize).toBeVisible();
     await expect(boss).toHaveAccessibleName(/仅 AI 模式可用 AI 识图/);
     await expect(include).toHaveCount(0);
+    await modes.getByText("关键词模式", { exact: true }).click();
+    await expect(any).toBeChecked();
+    await all.click();
     await modes.getByText("自动选择", { exact: true }).click();
     await expect(requirement).toHaveValue("保留这份岗位要求");
     await modes.getByText("关键词模式", { exact: true }).click();
+    await expect(any).toBeChecked();
+    await expect(anyExample).toBeVisible();
     await include.fill("薄膜，CVD,清洗 研磨、SPC；spc   光刻");
-    await dialog.getByRole("radio", { name: "任意匹配" }).click();
+    await any.click();
     const exclude = dialog.getByRole("combobox", { name: "排除关键词" });
     await exclude.press("Backspace");
     await exclude.fill("实习生，行政,财务 兼职、外包　外包");
@@ -94,13 +113,18 @@ for (const width of [1440, 390]) {
     const create = page.getByRole("dialog", { name: "新建岗位模板", exact: true });
     await create.getByLabel("岗位名称", { exact: true }).fill("仅排除实习岗位");
     await create.getByText("关键词模式", { exact: true }).click();
+    await expect(create.getByRole("radio", { name: "任意匹配" })).toBeChecked();
+    await expect(create.getByText(/「Java，Python」。出现任意一个词就匹配/)).toBeVisible();
+    await expect(create.getByText(/「实习，兼职」。出现任意一个词就跳过/)).toBeVisible();
     await expect(create.locator('[data-onboarding="position-requirement"]')).toHaveCount(0);
     await create.getByText("猎聘猎头端", { exact: true }).click();
     await expect(create.locator('[data-onboarding="position-requirement"]')).toHaveCount(0);
     await expect(create.getByText("BOSS 简历用本地 OCR 识别，读不全就跳过。")).toHaveCount(0);
     await expect(create.getByRole("checkbox", { name: "隐藏已查看" })).toBeChecked();
     await create.getByLabel("猎聘快捷搜索名", { exact: true }).fill("工艺研发");
-    const saveNew = create.getByRole("button", { name: "创建岗位", exact: true });
+    // 复用上一次编辑弹框时，Ant Design 退场图标可能给按钮名称临时加上 loading 前缀。
+    const saveNew = create.getByRole("button", { name: /^(?:loading )?创建岗位$/ });
+    await expect(saveNew).toBeEnabled();
     await saveNew.click();
     await expect(page.getByText("请至少填一个匹配词或排除词。")).toBeVisible();
     expect(saves).toHaveLength(1);
@@ -109,7 +133,7 @@ for (const width of [1440, 390]) {
     await expect(create).toBeHidden();
     expect(saves[1]).toMatchObject({
       platform_id: "hliepin", common_config: { hliepin_shortcut_search_name: "工艺研发", hliepin_hide_viewed: true },
-      keywords: [], exclude_keywords: ["实习"], keyword_config: { selection: "keyword" }, ai_config: { position_requirement: "" },
+      keywords: [], exclude_keywords: ["实习"], is_and_mode: false, keyword_config: { selection: "keyword" }, ai_config: { position_requirement: "" },
     });
     expect(state.errors).toEqual([]);
     expect(state.writes).toEqual([]);
