@@ -1,11 +1,12 @@
 /** 本文件提供控制台和会员页共用的 AI 余额充值及活动选择弹框。 */
 "use client";
-import { Alert, Button, Flex, Form, InputNumber, Typography } from "antd";
+import { Alert, Button, Flex, Form, InputNumber, Radio, Typography } from "antd";
 import { useId, useState } from "react";
 import RechargeAIModel from "./RechargeAIModel";
 import AdminDialog from "@/components/admin/AdminDialog";
 import ChoiceCards from "@/components/admin/ChoiceCards";
-import { timePlanPricing } from "@/lib/ai-time-plan-pricing";
+import { timePlanRates, type PublicTimePlan } from "@/lib/ai-time-plan-pricing";
+import styles from "./AIRechargeDialog.module.css";
 import {
   MIN_AI_RECHARGE_CENTS,
   MAX_AI_RECHARGE_CENTS,
@@ -21,7 +22,7 @@ export default function AIRechargeDialog({
 }: {
   mode: "balance" | "time";
   customRecharge: boolean;
-  timePlans: Array<{ id: string; name: string; duration_days: number; price_cents: number }>;
+  timePlans: PublicTimePlan[];
   selectedPlan: string;
   onPlanChange: (id: string) => void;
   plansError: string;
@@ -52,6 +53,7 @@ export default function AIRechargeDialog({
       maxWidth="xs"
       cancelText="先等等"
       confirmText="去支付"
+      confirmClassName={styles.pay}
       loadingText="下单中"
       loading={loading || modelSaving}
       confirmDisabled={modelSaving || (mode === "time" ? plansLoading || !timePlans.some(plan => plan.id === selectedPlan) : cents === null || cents < MIN_AI_RECHARGE_CENTS || cents > MAX_AI_RECHARGE_CENTS)}
@@ -100,26 +102,39 @@ export default function AIRechargeDialog({
         </div>
         */}
         <div>
+          <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+            <Typography.Text>订阅套餐</Typography.Text>
+            {timePlans.length > 0 && <span className={styles.allowance}>额度无限</span>}
+          </Flex>
           {timePlans.length ? (
-            <ChoiceCards compact className="goodhr-time-plans" label="订阅套餐" columns={1}
-              value={balanceSelected ? "" : selectedPlan} readOnly={loading || plansLoading}
-              options={timePlans.map(plan => {
-                const pricing = timePlanPricing(plan, timePlans);
-                return {
-                  value: plan.id,
-                  label: `${plan.duration_days} 天${plan.name} · ￥${(plan.price_cents / 100).toFixed(2)}`,
-                  description: pricing.description,
-                };
+            <Radio.Group aria-label="订阅套餐" className="goodhr-choice-grid goodhr-choice-compact goodhr-time-plans"
+              value={balanceSelected ? "" : selectedPlan} disabled={loading || plansLoading}
+              onChange={event => onPlanChange(event.target.value)}>
+              {timePlans.map(plan => {
+                const { daily, discount, bestValue } = timePlanRates(plan, timePlans);
+                const price = (plan.price_cents / 100).toFixed(2);
+                return <Radio key={plan.id} value={plan.id} className={styles.plan}
+                  aria-label={`${plan.duration_days} 天${plan.name} · ￥${price}，${daily} ${discount}`}>
+                  <span className={styles.card}>
+                    <span className={styles.duration}><strong>{plan.duration_days}</strong>天</span>
+                    <span className={styles.summary}>
+                      <span className={styles.row}>
+                        <span className={styles.name}>{plan.name}{bestValue && <span className={styles.badge}>日均最低</span>}</span>
+                        <strong className={styles.cost}><small>￥</small>{price}</strong>
+                      </span>
+                      <span className={styles.row}>
+                        <span className={styles.daily}>{daily}</span>
+                        {discount && <span className={styles.discount}>{discount}</span>}
+                      </span>
+                    </span>
+                  </span>
+                </Radio>;
               })}
-              onChange={value => onPlanChange(String(value))}
-            />
+            </Radio.Group>
           ) : (
-            <>
-              <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>订阅套餐</Typography.Paragraph>
-              {plansError
-                ? <Alert type="error" showIcon title={plansError} />
-                : <Typography.Text type="secondary" role="status">{plansLoading ? "正在读取套餐…" : "暂时没有可购买的套餐。"}</Typography.Text>}
-            </>
+            plansError
+              ? <Alert type="error" showIcon title={plansError} />
+              : <Typography.Text type="secondary" role="status">{plansLoading ? "正在读取套餐…" : "暂时没有可购买的套餐。"}</Typography.Text>
           )}
         </div>
         {open ? <RechargeAIModel onBusyChange={setModelSaving} onSaved={onModelSaved} /> : null}

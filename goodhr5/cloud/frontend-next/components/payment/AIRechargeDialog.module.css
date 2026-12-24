@@ -1,0 +1,98 @@
+/* 本文件只负责购买弹框的纵向套餐卡片和支付按钮，选中态跟随后台主题。 */
+.allowance, .daily, .discount {
+  color: var(--goodhr-text-secondary);
+  font-size: 12px;
+}
+
+.plan:global(.ant-radio-wrapper) {
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 11px 14px;
+  margin: 0;
+  border: 1px solid var(--goodhr-border);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--goodhr-text);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  transition: background-color .15s, border-color .15s;
+}
+
+.plan:global(.ant-radio-wrapper) > span:last-child {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+.plan:global(.ant-radio-wrapper):hover {
+  border-color: var(--goodhr-primary);
+  background-color: var(--goodhr-hover);
+}
+
+.plan:global(.ant-radio-wrapper.ant-radio-wrapper-checked) {
+  background-color: var(--goodhr-primary-soft);
+  background-color: color-mix(in srgb, var(--goodhr-primary) 30%, white);
+  border-color: var(--goodhr-primary);
+}
+
+.card {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.duration {
+  border-inline-end: 1px solid var(--goodhr-border);
+  border-color: color-mix(in srgb, var(--goodhr-text) 14%, transparent);
+  font-weight: 600;
+  text-align: center;
+  padding-inline-end: 10px;
+}
+
+.duration strong { margin-right: 3px; font-size: 26px; line-height: 1.25; letter-spacing: -1px; }
+.summary { display: grid; gap: 2px; }
+.row, .name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.row { justify-content: space-between; }
+.row:first-child { flex-wrap: nowrap; }
+.name { min-width: 0; font-weight: 600; font-size: 14px; }
+.badge { background: #ffe1a6; color: #67400b; border-radius: 20px; padding: 1px 6px; font-size: 12px; white-space: nowrap; }
+.cost { flex-shrink: 0; font-size: 19px; line-height: 1.2; }
+.cost small { font-size: 13px; }
+.discount { font-weight: 500; color: var(--goodhr-primary-dark); }
+.plan:global(.ant-radio-wrapper-checked) .daily,
+.plan:global(.ant-radio-wrapper-checked) .discount { color: var(--goodhr-text); }
+
+.pay:global(.ant-btn-primary) { min-width: 96px; }
+.pay:global(.ant-btn-primary):not(:disabled) {
+  color: var(--goodhr-text);
+  background: #ffcf80;
+  border-color: transparent;
+  box-shadow: none;
+}
+.pay:global(.ant-btn-primary):not(:disabled):hover { background: #ffdc9f; color: var(--goodhr-text); }
+
+@media (max-width: 440px) {
+  .plan:global(.ant-radio-wrapper) { gap: 8px; padding: 10px 9px; }
+  .card { grid-template-columns: 64px minmax(0, 1fr); gap: 8px; }
+  .duration { padding-inline-end: 6px; }
+  .duration strong { font-size: 21px; }
+  .name { gap: 3px; font-size: 13px; }
+  .cost { font-size: 17px; }
+  .badge { padding-inline: 4px; }
+}
+
+@media (max-width: 380px) {
+  .plan:global(.ant-radio-wrapper) { gap: 6px; padding-inline: 7px; }
+  .card { grid-template-columns: 58px minmax(0, 1fr); gap: 6px; }
+  .duration strong { font-size: 19px; margin-right: 2px; }
+  .cost { font-size: 16px; }
+}
+
+@media (max-width: 350px) {
+  .card { grid-template-columns: 44px minmax(0, 1fr); }
+  .duration strong { display: block; margin: 0; }
+}

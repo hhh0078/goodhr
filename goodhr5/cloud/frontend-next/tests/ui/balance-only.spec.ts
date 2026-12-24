@@ -27,11 +27,23 @@ for (const width of [1366, 390]) {
     const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText(/当前余额不足|套餐可用额度不足/)).toHaveCount(0);
-    await expect(dialog.getByText("合成低价模型 (synthetic-a)", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(models[0].name, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(models[0].description, { exact: true })).toBeVisible();
+    await expect(dialog).not.toContainText(models[0].id);
     await expect(dialog.getByText("输入 ¥0.10 / 输出 ¥0.20 · 每百万 Token", { exact: true })).toBeVisible();
     await dialog.getByLabel("当前模型", { exact: true }).click();
-    await page.locator(".ant-select-item-option").filter({ hasText: "合成视觉模型" }).click();
-    await expect(dialog.getByText("合成视觉模型 (synthetic-b)", { exact: true })).toBeVisible();
+    const dropdown = page.locator(".ant-select-dropdown:visible");
+    for (const model of models) {
+      const option = dropdown.getByRole("option").filter({ hasText: model.name });
+      await expect(option.getByText(model.description, { exact: true })).toBeVisible();
+      await expect(option).not.toContainText(model.id);
+      await expect(option).not.toHaveAttribute("title", new RegExp(model.id));
+    }
+    await page.screenshot({ path: info.outputPath(`recharge-options-${width}.png`), animations: "disabled" });
+    await dropdown.getByRole("option").filter({ hasText: models[1].name }).click();
+    await expect(dialog.getByText(models[1].name, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(models[1].description, { exact: true })).toBeVisible();
+    await expect(dialog).not.toContainText(models[1].id);
     await expect(dialog.getByText("输入 ¥0.30 / 输出 ¥0.40 · 每百万 Token", { exact: true })).toBeVisible();
     await expect.poll(() => writes.length).toBe(1);
     expect(config.model).toBe(models[1].id);

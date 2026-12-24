@@ -8,6 +8,7 @@ import AIWalletRecords from "./AIWalletRecords";
 import PaymentRefundDialog from "./PaymentRefundDialog";
 import { WechatPayDialog, wechatPaymentFromResponse, type WechatPaymentState } from "./WechatPayDialog";
 import { cloudRequest, getToken, requirePaymentLocalAgent } from "@/lib/admin-api";
+import { publicTimePlans, type PublicTimePlan } from "@/lib/ai-time-plan-pricing";
 import { AI_RECHARGE_POLICY, AI_RECHARGE_REFUND_POLICY, defaultAIRechargeAmount, rechargeAmountCents, MIN_AI_RECHARGE_CENTS, MAX_AI_RECHARGE_CENTS } from "@/lib/ai-recharge";
 
 type PendingRecharge = {
@@ -37,8 +38,10 @@ export default function AIRechargeFlow({ open, notice, initialPlan, wallet, agen
   const [auxiliary, setAuxiliary] = useState<"refund" | "records" | null>(null);
   // 按量充值入口已隐藏，未选套餐时不能用默认余额金额下单。
   const [mode, setMode] = useState<"balance" | "time">("time");
-  const [plans, setPlans] = useState<Array<{ id: string; name: string; duration_days: number; price_cents: number; balance_cents: number }>>([]);
-  const [selectedPlan, setSelectedPlan] = useState(initialPlan || "");
+  const [plans, setPlans] = useState<PublicTimePlan[]>([]);
+  const [chosenPlan, setChosenPlan] = useState(initialPlan || "");
+  // 官网预选或用户点过的套餐优先，避免返回弹框时替用户换单。
+  const selectedPlan = chosenPlan || plans[1]?.id || plans[0]?.id || "";
   const [plansError, setPlansError] = useState("");
   const [plansLoading, setPlansLoading] = useState(true);
   useEffect(() => {
@@ -48,8 +51,9 @@ export default function AIRechargeFlow({ open, notice, initialPlan, wallet, agen
     setPlansLoading(true); setPlansError(""); setPlans([]);
     void cloudRequest("/api/payment/time-plans", { signal: controller.signal }).then(data => {
       if (controller.signal.aborted || owner !== getToken()) return;
-      if (!Array.isArray(data?.plans)) throw new Error("套餐信息没读完整，请稍后再试。");
-      setPlans(data.plans);
+      const available = publicTimePlans(data?.plans);
+      if (!available) throw new Error("套餐信息没读完整，请稍后再试。");
+      setPlans(available);
     }).catch(cause => { if (!controller.signal.aborted && owner === getToken()) setPlansError(cause instanceof Error ? cause.message : "套餐暂时没读到。"); })
       .finally(() => { if (!controller.signal.aborted) setPlansLoading(false); });
     return () => controller.abort();
@@ -113,7 +117,7 @@ export default function AIRechargeFlow({ open, notice, initialPlan, wallet, agen
   }
   return <>
     <AIRechargeDialog notice={notice} mode={mode} customRecharge={draft?.custom ?? false} timePlans={plans} selectedPlan={selectedPlan}
-      onPlanChange={id => { setSelectedPlan(id); setMode("time"); }} plansError={plansError} plansLoading={plansLoading}
+      onPlanChange={id => { setChosenPlan(id); setMode("time"); }} plansError={plansError} plansLoading={plansLoading}
       activePackage={Boolean(wallet.time_package?.active)} open={open && !pending && !auxiliary}
       amount={amount} promotions={wallet.recharge_promotions} loading={loading}
       onAmountChange={(value, custom) => { setDraft({ amount: value, custom }); setMode("balance"); }}

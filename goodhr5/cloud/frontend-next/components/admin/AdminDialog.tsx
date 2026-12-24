@@ -10,6 +10,7 @@ type AdminDialogProps = {
   description?: string;
   children: ReactNode;
   confirmText?: string;
+  confirmClassName?: string;
   cancelText?: string;
   loading?: boolean;
   loadingText?: string;
@@ -38,6 +39,7 @@ export default function AdminDialog({
   description,
   children,
   confirmText = "保存",
+  confirmClassName,
   cancelText = "取消",
   loading = false,
   loadingText,
@@ -96,6 +98,7 @@ export default function AdminDialog({
           {onConfirm ? (
             <Button
               danger={confirmDanger}
+              className={confirmClassName}
               data-onboarding={confirmDataOnboarding}
               type="primary"
               onClick={onConfirm}
