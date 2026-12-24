@@ -129,6 +129,7 @@ func NewServer() (*Server, error) {
 		memory.systemConfigs = systemConfigStore
 	}
 	aiWalletService := NewAIWalletService(nil, aiWalletStore, aiConfigStore, systemConfigStore)
+	aiConfigStore.cooldown = &aiWalletService.primaryCooldown
 	auth := NewAuthService(authStore, config.PasswordStore(db), mailer, exposeDebugCode, tenantStore, invitationStore, subscriptionStore, systemConfigStore, config.UserActivityStore(db), aiWalletService, config.SuperAdmins, config.UniversalLoginCodeOffsetMin)
 	auth.wechatFollowStore = wechatFollowStore
 	aiWalletService.auth = auth

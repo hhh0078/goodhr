@@ -96,7 +96,7 @@ func (s *AssistantService) builtinForScope(ctx context.Context, scope CandidateL
 	if !aiSearchEnabled() {
 		return AIConfig{}, assistantFatalError{"AI招聘助手暂未启用"}
 	}
-	cfg, err := s.wallet.aiConfigs.UserConfig(scope.UserEmail)
+	cfg, err := s.wallet.chatConfigStore().UserConfig(scope.UserEmail)
 	if err != nil || !cfg.Enabled || !isCurrentSiteAIURL(cfg.BaseURL) {
 		return AIConfig{}, assistantFatalError{"请先在个人配置中选择使用内置 AI，再来找我干活"}
 	}
@@ -128,18 +128,15 @@ func (s *AssistantService) callModel(ctx context.Context, scope CandidateLibrary
 	if err != nil {
 		return assistantFatalError{"内置 AI 暂时没准备好，请稍后再试"}
 	}
-	model, ok := platform.modelByID(cfg.Model)
-	if !ok {
-		return assistantFatalError{"聊天模型配置已变化，请重新保存个人 AI 配置"}
-	}
-	body, _ := json.Marshal(map[string]any{"model": model.ID, "messages": messages, "temperature": 0.2, "stream": true, "stream_options": map[string]bool{"include_usage": true}, "enable_thinking": false, "max_tokens": 8192})
+	route := s.wallet.newChatRoute(platform, cfg.Model, scope.UserEmail, cfg.APIKey)
+	body, _ := json.Marshal(map[string]any{"model": route.model.ID, "messages": messages, "temperature": 0.2, "stream": true, "stream_options": map[string]bool{"include_usage": true}, "enable_thinking": false, "max_tokens": 8192})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, normalizeAIChatCompletionsURL(platform.UpstreamBaseURL), bytes.NewReader(body))
 	if err != nil {
 		return assistantFatalError{"内置 AI 地址未配置完整"}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+platform.UpstreamAPIKey)
-	response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Fallback: platform.Fallback, PrimaryCooldown: &s.wallet.primaryCooldown, Before: func(_ int) error {
+	response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Fallback: platform.Fallback, Route: route, Before: func(_ int) error {
 		balance, balanceErr := balanceForFunding(s.wallet.wallet, scope.UserEmail, funding)
 		if balanceErr != nil {
 			return assistantFatalError{"AI额度暂时没查清楚，请稍后再试"}
@@ -149,7 +146,7 @@ func (s *AssistantService) callModel(ctx context.Context, scope CandidateLibrary
 		}
 		return nil
 	}, Failed: func(_ int, response *http.Response, raw []byte) error {
-		return s.wallet.settleFailedAIResponse(scope.UserEmail, model, response, raw, funding)
+		return s.wallet.settleFailedAIResponse(scope.UserEmail, route.model, response, raw, funding)
 	}})
 	if err != nil {
 		var fatal assistantFatalError
@@ -252,7 +249,7 @@ func (s *AssistantService) callModel(ctx context.Context, scope CandidateLibrary
 	if prompt < 0 || completion < 0 || prompt+completion <= 0 {
 		return assistantFatalError{"AI 没有返回可靠用量，结果暂不采用，请核对服务配置"}
 	}
-	if err = s.wallet.chargeAIUsage(scope.UserEmail, model, prompt, completion, funding); err != nil {
+	if err = s.wallet.chargeAIUsage(scope.UserEmail, route.model, prompt, completion, funding); err != nil {
 		return assistantFatalError{"AI 已返回，但计费回执未保存，请核对后重试"}
 	}
 	if readError != nil {

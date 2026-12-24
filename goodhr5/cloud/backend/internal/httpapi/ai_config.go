@@ -60,7 +60,7 @@ func (s *AIConfigService) Test(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	normalized, err := normalizeUserAIConfig(req.toConfig(), s.systemConfigs)
+	normalized, err := normalizeUserAIConfig(req.toConfig(), s.systemConfigs, nil)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, ErrBuiltinAIConfigUnavailable.Error())
 		return

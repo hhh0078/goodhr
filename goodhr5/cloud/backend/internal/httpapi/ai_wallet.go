@@ -354,11 +354,8 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	modelID := aiModelFromBody(body, cfg.DefaultModel)
-	model, ok := cfg.modelByID(modelID)
-	if !ok {
-		model = cfg.Models[0]
-	}
-	body = rewriteAIModel(body, model.ID)
+	route := s.newChatRoute(cfg, modelID, email, apiKey)
+	body = rewriteAIModel(body, route.model.ID)
 	streamRequest := aiRequestWantsStream(body)
 	body = disableAIUpstreamStream(body)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, normalizeAIChatCompletionsURL(cfg.UpstreamBaseURL), bytes.NewReader(body))
@@ -381,7 +378,7 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 	retryUnknown := false
 	resp, err := doServerAIRequest(s.httpClient, req, serverAIRequestOptions{
 		CandidateDetail: usableAIFallback(cfg.Fallback) && isDetailScoringRequest(r.Header, body),
-		ProfileTrace:    profileTrace, Fallback: cfg.Fallback, PrimaryCooldown: &s.primaryCooldown, Model: model.ID, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
+		ProfileTrace:    profileTrace, Fallback: cfg.Fallback, Route: route, ClientRequestID: r.Header.Get(aiClientRequestIDHeader), AnalysisGroupID: r.Header.Get(aiAnalysisGroupIDHeader), Observe: attemptDetails.observe,
 		Before: func(attempt int) error {
 			// 仍在实际发出请求前复核原账期，防止读取请求体期间发生退款、扣款或到期。
 			balance, balanceErr := balanceForFunding(s.wallet, email, funding)
@@ -402,7 +399,7 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 				return nil
 			}
 			result, _ := readAIWire(raw)
-			receipt, settleErr := s.settleAIUsage(email, model, result.Prompt, result.Completion, funding)
+			receipt, settleErr := s.settleAIUsage(email, route.model, result.Prompt, result.Completion, funding)
 			if settleErr != nil {
 				return &serverAIRequestError{Attempts: attempt, Status: 500, Reason: "billing_failed", Cause: settleErr}
 			}
@@ -499,24 +496,24 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 			obs.report(w, "read_stream", reason, resp.StatusCode, true)
 		}
 		if err != nil {
-			log.Printf("[内置AI] 流式响应转发失败 user=%s model=%s err=%v", email, model.ID, err)
+			log.Printf("[内置AI] 流式响应转发失败 user=%s model=%s err=%v", email, route.model.ID, err)
 			if wantsBilling {
-				writeAIBillingStream(w, aiBillingReceipt{Status: "unavailable", Model: model.ID})
+				writeAIBillingStream(w, aiBillingReceipt{Status: "unavailable", Model: route.model.ID})
 			}
 			return
 		}
 		if promptTokens+completionTokens == 0 {
-			log.Printf("[内置AI] 流式响应未返回 usage，无法扣费 user=%s model=%s", email, model.ID)
+			log.Printf("[内置AI] 流式响应未返回 usage，无法扣费 user=%s model=%s", email, route.model.ID)
 			if wantsBilling {
-				writeAIBillingStream(w, aiBillingReceipt{Status: "unavailable", Model: model.ID})
+				writeAIBillingStream(w, aiBillingReceipt{Status: "unavailable", Model: route.model.ID})
 			}
 			return
 		}
-		receipt, err := s.settleAIUsage(email, model, promptTokens, completionTokens, funding)
+		receipt, err := s.settleAIUsage(email, route.model, promptTokens, completionTokens, funding)
 		receipt = mergeAIRetryBilling(receipt, retryCost, retryUnknown)
 		if err != nil {
 			obs.report(w, "billing", "billing_failed", resp.StatusCode, true)
-			log.Printf("[内置AI] 流式扣费记录写入失败 user=%s model=%s prompt_tokens=%d completion_tokens=%d err=%v", email, model.ID, promptTokens, completionTokens, err)
+			log.Printf("[内置AI] 流式扣费记录写入失败 user=%s model=%s prompt_tokens=%d completion_tokens=%d err=%v", email, route.model.ID, promptTokens, completionTokens, err)
 		}
 		if wantsBilling {
 			writeAIBillingStream(w, receipt)
@@ -532,11 +529,11 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 	var receipt aiBillingReceipt
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		promptTokens, completionTokens := aiUsageFromResponse(respBody)
-		receipt, err = s.settleAIUsage(email, model, promptTokens, completionTokens, funding)
+		receipt, err = s.settleAIUsage(email, route.model, promptTokens, completionTokens, funding)
 		receipt = mergeAIRetryBilling(receipt, retryCost, retryUnknown)
 		if err != nil {
 			obs.report(w, "billing", "billing_failed", resp.StatusCode, false)
-			log.Printf("[内置AI] 扣费记录写入失败 user=%s model=%s prompt_tokens=%d completion_tokens=%d err=%v", email, model.ID, promptTokens, completionTokens, err)
+			log.Printf("[内置AI] 扣费记录写入失败 user=%s model=%s prompt_tokens=%d completion_tokens=%d err=%v", email, route.model.ID, promptTokens, completionTokens, err)
 			writeError(w, http.StatusInternalServerError, "AI 已返回，但扣费记录没写成功。我先拦一下，免得账本乱掉。")
 			return
 		}
@@ -1075,7 +1072,7 @@ func aiModelFromBody(body []byte, fallback string) string {
 // rewriteAIModel 将请求体中的模型统一改成系统允许的模型 ID。
 func rewriteAIModel(body []byte, modelID string) []byte {
 	var payload map[string]any
-	if json.Unmarshal(body, &payload) != nil {
+	if json.Unmarshal(body, &payload) != nil || payload == nil {
 		return body
 	}
 	payload["model"] = modelID

@@ -113,11 +113,8 @@ func (s *AssistantService) recommendationJSON(ctx context.Context, scope Candida
 		if err != nil {
 			return assistantFatalError{"内置AI暂时没准备好"}
 		}
-		model, ok := platform.modelByID(cfg.Model)
-		if !ok {
-			return assistantFatalError{"当前聊天模型已变化，请检查个人AI配置"}
-		}
-		body, err := json.Marshal(map[string]any{"model": model.ID, "messages": messages, "response_format": map[string]string{"type": "json_object"}, "temperature": 0, "stream": false, "enable_thinking": false, "max_tokens": 6000})
+		route := s.wallet.newChatRoute(platform, cfg.Model, scope.UserEmail, cfg.APIKey)
+		body, err := json.Marshal(map[string]any{"model": route.model.ID, "messages": messages, "response_format": map[string]string{"type": "json_object"}, "temperature": 0, "stream": false, "enable_thinking": false, "max_tokens": 6000})
 		if err != nil {
 			return err
 		}
@@ -130,7 +127,7 @@ func (s *AssistantService) recommendationJSON(ctx context.Context, scope Candida
 		}
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Authorization", "Bearer "+platform.UpstreamAPIKey)
-		response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Fallback: platform.Fallback, PrimaryCooldown: &s.wallet.primaryCooldown, Before: func(attempt int) error {
+		response, err := doServerAIRequest(s.wallet.httpClient, request, serverAIRequestOptions{Fallback: platform.Fallback, Route: route, Before: func(attempt int) error {
 			if attempt > 1 {
 				if budget.Calls >= 120 || budget.PromptTokens >= 300000 || budget.CompletionTokens >= 100000 {
 					return fmt.Errorf("%w: %w", assistantFatalError{errRecommendationBudget.Error()}, errRecommendationBudget)
@@ -144,7 +141,7 @@ func (s *AssistantService) recommendationJSON(ctx context.Context, scope Candida
 				budget.PromptTokens += usage.Prompt
 				budget.CompletionTokens += usage.Completion
 			}
-			return s.wallet.settleFailedAIResponse(scope.UserEmail, model, response, raw)
+			return s.wallet.settleFailedAIResponse(scope.UserEmail, route.model, response, raw)
 		}})
 		if err != nil {
 			return assistantFatalError{"AI连接中断，付费结果未确认，请核对后重试"}
@@ -166,7 +163,7 @@ func (s *AssistantService) recommendationJSON(ctx context.Context, scope Candida
 		if json.Unmarshal(responseRaw, &output) != nil || output.Usage.PromptTokens < 0 || output.Usage.CompletionTokens < 0 || output.Usage.PromptTokens+output.Usage.CompletionTokens <= 0 {
 			return assistantFatalError{"AI未返回可靠用量，结果暂不采用，请核对配置"}
 		}
-		if err = s.wallet.chargeAIUsage(scope.UserEmail, model, output.Usage.PromptTokens, output.Usage.CompletionTokens); err != nil {
+		if err = s.wallet.chargeAIUsage(scope.UserEmail, route.model, output.Usage.PromptTokens, output.Usage.CompletionTokens); err != nil {
 			return assistantFatalError{"AI已返回但计费回执未保存，请核对后重试"}
 		}
 		budget.PromptTokens += output.Usage.PromptTokens

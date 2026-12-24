@@ -51,10 +51,9 @@ type serverAIRequestOptions struct {
 	Before          func(int) error
 	Failed          func(int, *http.Response, []byte) error
 	Fallback        *BuiltinAIFallbackConfig
-	PrimaryCooldown *aiPrimaryCooldown
+	Route           *builtinChatRoute
 	ClientRequestID string
 	AnalysisGroupID string
-	Model           string
 	Observe         func(serverAIAttemptEvent)
 	ProfileTrace    *onlineProfileTrace
 }
@@ -280,9 +279,9 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 	if len(options) > 0 {
 		option = options[0]
 	}
-	if option.Model == "" {
-		option.Model = aiModelFromBody(payload, "")
-	}
+	originalModel := aiModelFromBody(payload, "")
+	route := option.Route
+	usePrimary := true
 	hasFallback := usableAIFallback(option.Fallback)
 	for attempt := 1; attempt <= serverAIMaxAttempts; attempt++ {
 		if err = request.Context().Err(); err != nil {
@@ -303,13 +302,25 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 		if err != nil {
 			return nil, err
 		}
-		provider, actualModel := "primary", option.Model
-		usePrimary := attempt == 1
-		var primaryRevision uint64
-		if usePrimary && hasFallback && option.PrimaryCooldown != nil {
-			primaryRevision, usePrimary = option.PrimaryCooldown.reserve(time.Now())
+		provider, actualModel := "primary", originalModel
+		var ticket aiPrimaryTicket
+		if usePrimary && route != nil {
+			ticket, usePrimary = route.reserve(time.Now(), hasFallback)
+			if usePrimary {
+				actualModel = route.model.ID
+				if actualModel != originalModel {
+					setAIRequestModel(cloned, payload, actualModel)
+				}
+			} else if !hasFallback {
+				cloned.Body.Close()
+				return nil, &serverAIRequestError{Attempts: attempt - 1, Reason: "model_unavailable"}
+			}
 		}
-		if hasFallback && !usePrimary {
+		if !usePrimary {
+			if route != nil {
+				// 备用仍按原选主模型计费，不采用最后一次未成功的候选模型价格。
+				route.model = route.original
+			}
 			cloned, err = prepareAIFallbackRequest(cloned, payload, option.Fallback)
 			if err != nil {
 				return nil, err
@@ -369,11 +380,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 		// 只有配置了可用备用的详情评分才提前切换。子时限覆盖读完整个响应，不修改共享客户端或下一次请求。
 		if chat && hasFallback && usePrimary && option.CandidateDetail {
 			primaryCtx, cancel := context.WithTimeoutCause(cloned.Context(), 90*time.Second, errDetailPrimaryDeadline)
-			defer cancel() // 仅第一次请求可能走到这里。
+			defer cancel()
 			cloned = cloned.WithContext(primaryCtx)
 		}
 		response, callErr := client.Do(timing.trace(cloned))
 		status := 0
+		terminalHTTP := false
 		reason := "transport_error"
 		delay := time.Duration(attempt) * 500 * time.Millisecond
 		if response != nil {
@@ -410,9 +422,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			}
 			if callErr == nil && (status < 200 || status >= 300) {
 				if !(hasFallback && usePrimary) && status != 408 && status != 429 && status < 500 && !upstreamAIArrearage(status, raw) {
-					response.Header.Set("X-GoodHR-Upstream-Attempts", strconv.Itoa(attempt))
-					finish(response, "http_status", "", false, 0)
-					return response, nil
+					terminalHTTP = true
 				}
 				callErr = errors.New("upstream_status")
 				reason = "http_status"
@@ -440,18 +450,34 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			}
 		}
 		completed = time.Now()
-		if hasFallback && usePrimary {
+		invalid := usePrimary && route != nil && (reason == "http_status" || reason == "upstream_error") && invalidUpstreamModel(status, raw, actualModel)
+		if usePrimary {
 			limited := errors.Is(context.Cause(cloned.Context()), errDetailPrimaryDeadline)
-			// 连接等待及流式读取都可能返回自定义超时原因，统一归入超时，避免误报为网络故障。
 			if limited && callErr != nil {
 				reason, callErr = "timeout", context.DeadlineExceeded
 			}
-			if option.PrimaryCooldown != nil {
-				// 单次详情评分提前转备用，不让其他类型的请求跟着进入全局冷却。
-				option.PrimaryCooldown.finish(primaryRevision, completed, callErr == nil || limited)
+			if route != nil {
+				// 详情评分专用的提前切换不影响同一模型的其他业务。
+				route.wallet.primaryCooldown.finish(ticket, completed, callErr == nil || limited, invalid)
+				if invalid {
+					route.repair = true
+				}
+				if callErr == nil {
+					route.saveSetting()
+				}
 			}
-			// 主 AI 的 Retry-After 只适用于主 AI，当前请求立即切换备用。
-			delay = 0
+			// 原模型 ID 失效时先按顺序找可用主模型，普通故障沿用原有备用和退避策略。
+			if route != nil && route.repair && !limited {
+				delay = 0
+			} else if hasFallback {
+				usePrimary = false
+				delay = 0
+			}
+		}
+		if terminalHTTP && !invalid {
+			response.Header.Set("X-GoodHR-Upstream-Attempts", strconv.Itoa(attempt))
+			finish(response, "http_status", "", false, 0)
+			return response, nil
 		}
 		if callErr == nil {
 			response.Header.Set("X-GoodHR-Upstream-Attempts", strconv.Itoa(attempt))

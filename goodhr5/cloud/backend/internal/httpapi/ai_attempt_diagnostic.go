@@ -128,16 +128,21 @@ func prepareAIFallbackRequest(request *http.Request, original []byte, config *Bu
 	if err != nil {
 		return nil, err
 	}
-	body := rewriteAIModel(original, strings.TrimSpace(config.Model))
+	request.URL, request.Host = endpoint, ""
+	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(config.APIKey))
+	setAIRequestModel(request, original, strings.TrimSpace(config.Model))
+	return request, nil
+}
+
+// setAIRequestModel 同步替换模型、可重放正文及长度，主站换模型时保留原地址和凭据。
+func setAIRequestModel(request *http.Request, original []byte, model string) {
+	body := rewriteAIModel(original, model)
 	if request.Body != nil {
 		request.Body.Close()
 	}
-	request.URL, request.Host = endpoint, ""
-	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(config.APIKey))
 	request.Body = io.NopCloser(bytes.NewReader(body))
 	request.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	request.ContentLength, request.TransferEncoding = int64(len(body)), nil
-	return request, nil
 }
 
 // aiAttemptDetailsWriter 收集一轮内最多四次结束记录，并复用诊断协商头返回给本地岗位日志。

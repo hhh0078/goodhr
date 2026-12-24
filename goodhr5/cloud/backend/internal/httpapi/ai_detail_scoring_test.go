@@ -70,8 +70,8 @@ func TestDetailScoringBudget(t *testing.T) {
 						return aiAttemptResponseForTest(200, `{"score":80}`), nil
 					}
 				})}
-				cooldown := &aiPrimaryCooldown{}
-				o := serverAIRequestOptions{CandidateDetail: tc.detail, PrimaryCooldown: cooldown, Observe: func(e serverAIAttemptEvent) {
+				wallet := &AIWalletService{}
+				o := serverAIRequestOptions{CandidateDetail: tc.detail, Route: primaryTestRoute(wallet), Observe: func(e serverAIAttemptEvent) {
 					if e.Event == "end" {
 						events = append(events, e)
 					}
@@ -94,7 +94,7 @@ func TestDetailScoringBudget(t *testing.T) {
 				if calls == 2 && (events[0].ElapsedMS != 90000 || events[0].Reason != "timeout" || !events[0].WillRetry) {
 					t.Fatalf("首轮时限记录异常 %+v", events[0])
 				}
-				if _, ok := cooldown.reserve(time.Now()); !ok {
+				if _, ok := wallet.primaryCooldown.reserve("primary-model", time.Now()); !ok {
 					t.Fatal("详情限时不应影响其他业务")
 				}
 			})

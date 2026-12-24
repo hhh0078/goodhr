@@ -79,10 +79,10 @@ func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
 				return aiAttemptResponseForTest(200, `{"score":80,"reason":"ok"}`), nil
 			})}
 			fallback := &BuiltinAIFallbackConfig{Enabled: true, BaseURL: " https://fallback.example.com/v1 ", APIKey: " fallback-secret ", Model: " fallback-model "}
-			var cooldown aiPrimaryCooldown
+			wallet := &AIWalletService{}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			response, err := doServerAIRequest(client, aiAttemptRequestForTest(t, ctx), serverAIRequestOptions{Fallback: fallback, PrimaryCooldown: &cooldown, ClientRequestID: "client-1", AnalysisGroupID: "group-1", Observe: func(e serverAIAttemptEvent) { events = append(events, e) }})
+			response, err := doServerAIRequest(client, aiAttemptRequestForTest(t, ctx), serverAIRequestOptions{Fallback: fallback, Route: primaryTestRoute(wallet), ClientRequestID: "client-1", AnalysisGroupID: "group-1", Observe: func(e serverAIAttemptEvent) { events = append(events, e) }})
 			if err != nil || response == nil || calls != 2 || len(events) != 4 {
 				t.Fatalf("calls=%d events=%d err=%v", calls, len(events), err)
 			}
@@ -99,7 +99,7 @@ func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
 			if kind != "timeout" && kind != "stream-incomplete" && first.ProviderRequestID != "provider-safe-id" || first.FinishedAt == "" || first.StartedAt == "" || first.ElapsedMS < 0 {
 				t.Fatal("开始结束或平台ID丢失")
 			}
-			if _, usePrimary := cooldown.reserve(time.Now()); usePrimary {
+			if _, usePrimary := wallet.primaryCooldown.reserve("primary-model", time.Now()); usePrimary {
 				t.Fatal("主 AI 失败后未进入冷却")
 			}
 		})

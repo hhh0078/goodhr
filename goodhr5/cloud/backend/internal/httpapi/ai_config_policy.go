@@ -2,28 +2,36 @@
 package httpapi
 
 import (
+	"errors"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // modelRestrictedAIConfigStore 在原有 AI 配置存储外统一应用站内模型规则。
 type modelRestrictedAIConfigStore struct {
 	store         AIConfigStore
 	systemConfigs SystemConfigStore
+	cooldown      *aiPrimaryCooldown
 }
 
 // newModelRestrictedAIConfigStore 创建供个人配置、登录初始化和云端 AI 调用共用的存储。
-func newModelRestrictedAIConfigStore(store AIConfigStore, systemConfigs SystemConfigStore) AIConfigStore {
+func newModelRestrictedAIConfigStore(store AIConfigStore, systemConfigs SystemConfigStore) *modelRestrictedAIConfigStore {
 	return &modelRestrictedAIConfigStore{store: store, systemConfigs: systemConfigs}
 }
 
-// UserConfig 读取用户 AI 配置，并把站内已失效模型持久化为当前列表第一项。
+var errNoReadyAIModel = errors.New("主站模型暂时都在恢复，请稍后再试")
+
+// UserConfig 读取并修复已移除的模型。主站全部冷却时保留旧值，兼容接口仍可使用备用站。
 func (s *modelRestrictedAIConfigStore) UserConfig(userEmail string) (AIConfig, error) {
 	config, err := s.store.UserConfig(userEmail)
 	if err != nil {
 		return AIConfig{}, err
 	}
-	normalized, err := normalizeUserAIConfig(config, s.systemConfigs)
+	normalized, err := normalizeUserAIConfig(config, s.systemConfigs, s.cooldown)
+	if errors.Is(err, errNoReadyAIModel) {
+		return config, nil
+	}
 	if err != nil {
 		return AIConfig{}, err
 	}
@@ -39,7 +47,7 @@ func (s *modelRestrictedAIConfigStore) UserConfig(userEmail string) (AIConfig, e
 
 // SaveUserConfig 保存用户 AI 配置，站内接口只能使用公共配置中列出的模型。
 func (s *modelRestrictedAIConfigStore) SaveUserConfig(userEmail string, config AIConfig) (AIConfig, error) {
-	normalized, err := normalizeUserAIConfig(config, s.systemConfigs)
+	normalized, err := normalizeUserAIConfig(config, s.systemConfigs, s.cooldown)
 	if err != nil {
 		return AIConfig{}, err
 	}
@@ -50,7 +58,7 @@ func (s *modelRestrictedAIConfigStore) SaveUserConfig(userEmail string, config A
 func (s *modelRestrictedAIConfigStore) RepairUserModel(userEmail string, previous AIConfig, model string) (AIConfig, error) {
 	candidate := previous
 	candidate.Model = model
-	normalized, err := normalizeUserAIConfig(candidate, s.systemConfigs)
+	normalized, err := normalizeUserAIConfig(candidate, s.systemConfigs, s.cooldown)
 	if err != nil {
 		return AIConfig{}, err
 	}
@@ -58,7 +66,7 @@ func (s *modelRestrictedAIConfigStore) RepairUserModel(userEmail string, previou
 }
 
 // normalizeUserAIConfig 将旧直连接口换回当前环境并纠正站内模型，保留密钥和外部接口的模型输入。
-func normalizeUserAIConfig(config AIConfig, systemConfigs SystemConfigStore) (AIConfig, error) {
+func normalizeUserAIConfig(config AIConfig, systemConfigs SystemConfigStore, cooldown *aiPrimaryCooldown) (AIConfig, error) {
 	if strings.EqualFold(strings.TrimSpace(config.BaseURL), legacyBuiltinAIBaseURL) {
 		config.BaseURL = builtinAIPublicURL(config.BaseURL)
 	}
@@ -70,8 +78,11 @@ func normalizeUserAIConfig(config AIConfig, systemConfigs SystemConfigStore) (AI
 		return AIConfig{}, err
 	}
 	model, ok := cfg.modelByID(config.Model)
-	if !ok {
-		model = cfg.Models[0]
+	if !ok || strings.TrimSpace(config.Model) == "" {
+		model, ok = cooldown.firstReady(cfg.Models, time.Now())
+		if !ok {
+			return AIConfig{}, errNoReadyAIModel
+		}
 	}
 	config.Model = model.ID
 	return config, nil

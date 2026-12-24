@@ -47,23 +47,23 @@ func TestCompatibleChatSharesPrimaryCooldown(t *testing.T) {
 func TestAIPrimaryCooldownProbe(t *testing.T) {
 	var cooldown aiPrimaryCooldown
 	now := time.Now()
-	first, ok := cooldown.reserve(now)
+	first, ok := cooldown.reserve("first-model", now)
 	if !ok {
 		t.Fatal("初始请求未走主 AI")
 	}
-	cooldown.finish(first, now, false)
+	cooldown.finish(first, now, false, false)
 	expires := now.Add(time.Minute)
-	cooldown.finish(first, expires.Add(-time.Second), false)
-	if _, ok := cooldown.reserve(expires.Add(-time.Nanosecond)); ok {
+	cooldown.finish(first, expires.Add(-time.Second), false, false)
+	if _, ok := cooldown.reserve("first-model", expires.Add(-time.Nanosecond)); ok {
 		t.Fatal("一分钟内仍允许请求主 AI")
 	}
 
 	var probes atomic.Int32
-	var probingRevision uint64
+	var probingRevision aiPrimaryTicket
 	var requests sync.WaitGroup
 	for range 12 {
 		requests.Go(func() {
-			if revision, ok := cooldown.reserve(expires); ok {
+			if revision, ok := cooldown.reserve("first-model", expires); ok {
 				probes.Add(1)
 				probingRevision = revision
 			}
@@ -73,24 +73,29 @@ func TestAIPrimaryCooldownProbe(t *testing.T) {
 	if count := probes.Load(); count != 1 {
 		t.Fatalf("实际放行了 %d 个探测请求", count)
 	}
-	cooldown.finish(first, expires, true)
-	if _, ok := cooldown.reserve(expires); ok {
+	cooldown.finish(first, expires, true, false)
+	if _, ok := cooldown.reserve("first-model", expires); ok {
 		t.Fatal("旧请求的成功解除了当前探测")
 	}
 	failedAt := expires.Add(5 * time.Second)
-	cooldown.finish(probingRevision, failedAt, false)
+	cooldown.finish(probingRevision, failedAt, false, false)
 	nextProbe := failedAt.Add(time.Minute)
-	if _, ok := cooldown.reserve(nextProbe.Add(-time.Nanosecond)); ok {
+	if _, ok := cooldown.reserve("first-model", nextProbe.Add(-time.Nanosecond)); ok {
 		t.Fatal("探测失败后未重新冷却一分钟")
 	}
-	revision, ok := cooldown.reserve(nextProbe)
+	revision, ok := cooldown.reserve("first-model", nextProbe)
 	if !ok {
 		t.Fatal("第二次冷却到期后未允许探测")
 	}
-	cooldown.finish(revision, nextProbe, true)
+	cooldown.finish(revision, nextProbe, true, false)
 	for range 2 {
-		if _, ok := cooldown.reserve(nextProbe); !ok {
+		if _, ok := cooldown.reserve("first-model", nextProbe); !ok {
 			t.Fatal("成功探测后仍未恢复主 AI")
 		}
 	}
+}
+
+// primaryTestRoute 为通用请求测试提供单一主模型，验证临时故障仍遵循原来的备用策略。
+func primaryTestRoute(wallet *AIWalletService) *builtinChatRoute {
+	return wallet.newChatRoute(builtinAIConfig{Models: []builtinAIModel{{ID: "primary-model"}}}, "primary-model", "", "")
 }
