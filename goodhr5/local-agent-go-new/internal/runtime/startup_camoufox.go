@@ -6,12 +6,10 @@ import (
 	"debug/macho"
 	"debug/pe"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
-	"time"
 )
 
 // startupCamoufoxPlatformSupported 只允许 Windows x64 与 Mac 双架构启用首次浏览器同步。
@@ -72,8 +70,8 @@ func (m *Manager) FailStartupCamoufoxSync(err error) {
 // failStartupCamoufoxSync 在持有安装锁时记录错误，旧目录和版本记录不因失败而删除。
 func (m *Manager) failStartupCamoufoxSync(err error) {
 	progress := m.InstallProgress()
-	progress.Running, progress.Component, progress.Stage = false, "camoufox", "failed"
-	progress.Message = "浏览器修补包还没准备好，请重新检查：" + err.Error()
+	progress.Running, progress.Stage = false, "failed"
+	progress.Message = err.Error()
 	m.setInstallProgress(progress)
 }
 
@@ -107,30 +105,14 @@ func (m *Manager) SyncStartupCamoufox(ctx context.Context, manifest Manifest, be
 	}
 	m.startupMu.Lock()
 	m.startupTarget = asset
+	m.startupBrowserVerified = false
 	m.startupOCR, _ = startupAsset(manifest.OCR, platformKey())
 	m.startupMu.Unlock()
 	m.setInstallProgress(InstallProgress{Running: true, Component: "camoufox", Stage: "check", Message: "正在核对浏览器修补包版本和摘要", Percent: 1})
-	if !m.startupCamoufoxMatches(asset) {
-		if beforeInstall == nil {
-			return fmt.Errorf("还缺少安全关闭旧浏览器的步骤，请重新连接本地程序")
-		}
-		if err = beforeInstall(ctx); err != nil {
-			return err
-		}
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		if err = m.installAsset(ctx, "camoufox", "Camoufox 浏览器", "camoufox", asset); err != nil {
-			return err
-		}
+	node, _ := startupAsset(manifest.NodeRuntime, platformKey())
+	if err = m.installRequired(ctx, asset, node, true, beforeInstall); err != nil {
+		return err
 	}
-	// 首次账号连接后直接补齐必要组件，复用同一份可信清单和安装锁。
-	if node, ok := startupAsset(manifest.NodeRuntime, platformKey()); ok && m.CheckNode() != nil {
-		if err = m.installAsset(ctx, "node_runtime", "Node 运行环境", "node", node); err != nil {
-			return err
-		}
-	}
-	m.installOptionalOCR(ctx, manifest)
 	if err = ctx.Err(); err != nil {
 		return err
 	}
@@ -140,7 +122,7 @@ func (m *Manager) SyncStartupCamoufox(ctx context.Context, manifest Manifest, be
 	if err = m.completeStartupCamoufoxSync(); err != nil {
 		return err
 	}
-	m.setInstallProgress(InstallProgress{Component: "camoufox", Stage: "installed", Message: "浏览器修补包已就绪，可以继续搬砖了", Percent: 100})
+	m.setInstallProgress(InstallProgress{Stage: "installed", Message: "必要组件已就绪", Percent: 100})
 	return nil
 }
 
@@ -312,18 +294,4 @@ func startupAsset(assets map[string]Asset, platform string) (Asset, bool) {
 		}
 	}
 	return Asset{}, false
-}
-
-// installOptionalOCR 在持有安装锁时自动补装 OCR。Mac 使用 Vision，Windows 使用带中文模型的 RapidOCR。
-// 缺包、校验失败或网络超时不阻断启动，下一次启动再试，本轮岗位可使用图片 AI。
-func (m *Manager) installOptionalOCR(ctx context.Context, manifest Manifest) {
-	asset, ok := startupAsset(manifest.OCR, platformKey())
-	if !ok || m.OCRInstalled() {
-		return
-	}
-	installCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	if err := m.installAsset(installCtx, "ocr", "本地文字识别", "ocr", asset); err != nil {
-		log.Printf("[运行组件] 本地 OCR 未装好，图片简历的关键词筛选需修复组件：%v", err)
-	}
 }

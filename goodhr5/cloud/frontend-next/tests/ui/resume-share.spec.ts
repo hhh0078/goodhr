@@ -42,7 +42,7 @@ async function mockShareSession(page: Page): Promise<State> {
       else { state.creates += 1; state.revoked = false; data = { ok: true, token: shareToken }; }
     } else if (["43129", "43139", new URL(agentOrigin).port].includes(url.port) && (url.pathname === "/health" || url.pathname.startsWith("/api/v1/"))) {
       if (url.pathname === "/health") data = { ok: true, version: "6.2.10.2" };
-      else if (url.pathname === "/api/v1/runtime/status") data = { version: "6.2.10.2", node_installed: true, camoufox_installed: true, system_runtime: { ready: true, required: false } };
+      else if (url.pathname === "/api/v1/runtime/status") data = { version: "6.2.10.2", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { ready: true, required: false } };
       else if (url.pathname === "/api/v1/app-update/status") data = { stage: "idle", current_version: "6.2.10.2" };
     } else if (url.pathname === "/api/auth/me") data = { user: { id: "share-user", email: "share@example.invalid", role: "super_admin", tenant_id: "share-team", password_set: true } };
     else if (url.pathname === "/api/subscription/status") data = { subscription: { active: true, member_type: "plus", member_name: "Plus", remaining_days: 30, allow_ai: true } };

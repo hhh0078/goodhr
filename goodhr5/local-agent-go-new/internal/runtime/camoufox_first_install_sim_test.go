@@ -40,6 +40,7 @@ func TestSimulateFirstInstallCamoufox(t *testing.T) {
 			},
 		},
 	}
+	writeComponentTestFiles(t, filepath.Join(runtimeDir, "ocr"), componentTestFiles("ocr", "test"))
 	if _, err := manager.StartInstall(manifest); err != nil {
 		t.Fatalf("StartInstall() error = %v", err)
 	}

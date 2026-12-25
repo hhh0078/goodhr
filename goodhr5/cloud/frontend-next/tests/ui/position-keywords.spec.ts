@@ -146,7 +146,7 @@ test("浏览器就绪但缺少 Node 时自动补装，不需要确认", async ({
   const assets = { mac: asset };
   let requests = 0;
   await page.route("**/api/runtime/config", route => route.fulfill({ headers, json: { config: { runtime_components: { node_runtime: assets, camoufox: assets } } } }));
-  await page.route("**/api/v1/runtime/status", route => route.fulfill({ headers, json: { platform: "darwin-arm64", node_installed: requests > 0, camoufox_installed: true, install_progress: { stage: "installed", running: false } } }));
+  await page.route("**/api/v1/runtime/status", route => route.fulfill({ headers, json: { platform: "darwin-arm64", node_installed: requests > 0, camoufox_installed: true, ocr_installed: true, install_progress: { stage: "installed", running: false } } }));
   await page.route("**/api/v1/runtime/install", route => {
     if (route.request().method() === "OPTIONS") return route.fulfill({ headers, status: 204 });
     requests++;

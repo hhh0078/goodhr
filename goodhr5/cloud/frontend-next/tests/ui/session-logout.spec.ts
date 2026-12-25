@@ -24,7 +24,7 @@ async function mockLogout(page: Page, offline = true) {
     if (url.port === "43139" || url.port === "43129") {
       if (state.offline) return route.abort("connectionrefused");
       if (path === "/health") return reply({ version: "6.3.4.14" });
-      if (path === "/api/v1/runtime/status") return reply({ data: { version: "6.3.4.14", node_installed: true, camoufox_installed: true, system_runtime: { required: false, ready: true } } });
+      if (path === "/api/v1/runtime/status") return reply({ data: { version: "6.3.4.14", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { required: false, ready: true } } });
       return reply({ data: { ok: true } });
     }
     if (path === "/api/auth/logout") {

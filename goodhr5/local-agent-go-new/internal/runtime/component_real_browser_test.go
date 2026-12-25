@@ -31,6 +31,7 @@ func TestInstallRealCamoufoxSmoke(t *testing.T) {
 	asset.Version = "152.0.4-beta.30"
 	root := t.TempDir()
 	manager := &Manager{runtimeDir: root, entryPath: workerEntry}
+	writeComponentTestFiles(t, filepath.Join(root, "ocr"), componentTestFiles("ocr", "test"))
 	if err := manager.installAsset(context.Background(), "camoufox", "Camoufox", "camoufox", asset); err != nil {
 		t.Fatal(err)
 	}

@@ -19,18 +19,20 @@ import (
 
 // Manager 负责运行组件状态检查和 Worker 生命周期。
 type Manager struct {
-	nodePath   string
-	worker     *browserprocess.Manager
-	entryPath  string
-	runtimeDir string
-	ocrPath    string
-	installMu  sync.Mutex
+	nodePath       string
+	worker         *browserprocess.Manager
+	entryPath      string
+	runtimeDir     string
+	availableBytes func(string) (uint64, error) // 默认查询目标卷，测试可模拟低空间和重试。
+	ocrPath        string
+	installMu      sync.Mutex
 	// startupMu 保护本次进程首次绑定后的浏览器校验门闩；默认关闭，由 Windows x64 与 Mac 主程序启用。
-	startupMu      sync.Mutex
-	startupEnabled bool
-	startupPending bool
-	startupTarget  Asset
-	startupOCR     Asset // 只持有已认证的首次启动清单中属于本机架构的 OCR 资源。
+	startupMu              sync.Mutex
+	startupEnabled         bool
+	startupPending         bool
+	startupTarget          Asset
+	startupBrowserVerified bool  // 仅展示浏览器单项已装好；其余组件未完成时不能启动任务。
+	startupOCR             Asset // 只持有已认证的首次启动清单中属于本机架构的 OCR 资源。
 	// versionsMu 避免 Windows 状态轮询读取版本文件时阻挡该文件的原子替换。
 	versionsMu        sync.RWMutex
 	progressMu        sync.Mutex
@@ -174,6 +176,9 @@ func (m *Manager) EnsureWorker(ctx context.Context) error {
 	if err := m.CheckNode(); err != nil {
 		return err
 	}
+	if startupCamoufoxPlatformSupported(platformKey()) && !m.OCRInstalled() {
+		return fmt.Errorf("本地文字识别（OCR）未安装，请在组件信息中更新运行组件")
+	}
 	if err := m.CheckWorkerBuild(); err != nil {
 		return err
 	}
@@ -206,16 +211,21 @@ func (m *Manager) PrepareWorkerStop(reason string) {
 func (m *Manager) Status() Status {
 	nodePath := m.NodePath()
 	browserPath := m.CamoufoxPath()
+	m.startupMu.Lock()
+	pending, verified := m.startupPending, m.startupBrowserVerified
+	m.startupMu.Unlock()
+	browserExists := fileExists(browserPath)
 	return Status{
 		NodeInstalled:       m.CheckNode() == nil,
 		NodePath:            nodePath,
 		NodeWorkerInstalled: m.CheckWorkerBuild() == nil,
 		WorkerEntry:         m.entryPath,
 		WorkerDependency:    m.WorkerDependencyPath(),
-		CamoufoxInstalled:   !m.StartupCamoufoxSyncPending() && fileExists(browserPath),
+		CamoufoxInstalled:   !pending && browserExists,
+		CamoufoxVerified:    pending && verified && browserExists,
 		CamoufoxPath:        browserPath,
 		OCRInstalled:        m.OCRInstalled(),
-		OCRPath:             "",
+		OCRPath:             m.OCRPath(),
 		RuntimeDir:          m.runtimeDir,
 		Platform:            platformKey(),
 		InstalledVersions:   m.loadVersions(),

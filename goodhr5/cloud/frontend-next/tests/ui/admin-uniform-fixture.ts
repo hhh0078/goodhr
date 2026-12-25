@@ -165,7 +165,7 @@ export async function mockUniformAdmin(page: Page, empty = false, withMessages =
     else if (path === "/api/recruitment/mail-templates") data = { templates: [] };
     else if (path === "/api/recruitment/placeholders") data = { placeholders: [] };
     else if (path === "/health") data = { ok: true, ready: true, version: "6.2.11.0" };
-    else if (path === "/api/v1/runtime/status") data = { version: "6.2.11.0", node_installed: true, camoufox_installed: true, system_runtime: { ready: true, required: false }, installed_versions: {}, extensions_dir: "C:/synthetic/extensions" };
+    else if (path === "/api/v1/runtime/status") data = { version: "6.2.11.0", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { ready: true, required: false }, installed_versions: {}, extensions_dir: "C:/synthetic/extensions" };
     else if (path === "/api/v1/app-update/status") data = { stage: "idle", current_version: "6.2.11.0" };
     else if (path === "/api/v1/local/downloads") data = { downloads: [] };
     else if (path === "/api/v1/local/rules/status") data = { rules: [] };

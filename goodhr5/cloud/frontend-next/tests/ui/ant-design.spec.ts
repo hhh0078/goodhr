@@ -82,6 +82,7 @@ async function mockSession(page: Page, options: MockOptions = {}) {
             version: "6.2.10.1",
             node_installed: !options.missingRuntime,
             camoufox_installed: !options.missingRuntime,
+            ocr_installed: !options.missingRuntime,
             system_runtime: { ready: true, required: false },
           };
         }
@@ -685,7 +686,7 @@ test.describe("旧版本地程序的浏览器检查", () => {
         node_runtime: { "win-x64": asset }, camoufox: { "win-x64": asset },
       } } } }));
       await page.route("**/api/v1/runtime/status", (route) => route.fulfill({ headers, json: { ok: true, data: {
-        agent_version: "6.3.4.6", platform: "win-x64", node_installed: true, camoufox_installed: completed,
+        agent_version: "6.3.4.6", platform: "win-x64", node_installed: true, camoufox_installed: completed, ocr_installed: true,
         system_runtime: { required: true, ready: true },
         install_progress: {
           component: "camoufox", stage: completed ? "installed" : pending ? "queued" : "idle",
@@ -708,7 +709,6 @@ test.describe("旧版本地程序的浏览器检查", () => {
       });
       await page.goto("/admin/accounts");
       const dialog = page.getByRole("dialog", { name: "准备必要组件", exact: true });
-      if (restart) await dialog.locator('[data-onboarding="runtime-install"]').click();
       await expect(dialog.getByText("正在检查浏览器修补包，请稍等")).toBeVisible();
       await expect(dialog.getByText("未安装", { exact: true })).toHaveCount(0);
       await expect(dialog.getByText(/请刷新后台/)).toHaveCount(0);
@@ -721,6 +721,61 @@ test.describe("旧版本地程序的浏览器检查", () => {
     });
   }
 });
+
+for (const width of [1280, 390]) {
+  test(`仅缺 OCR 时展示预检、重试及 OCR 进度且不遮挡 ${width}px`, async ({ page }, testInfo) => {
+    const options: MockOptions = { disconnected: true, tutorialState: "pending" };
+    await mockSession(page, options);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 720 });
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
+    const asset = { version: "fixture", url: "https://example.invalid/runtime.zip", sha256: "a".repeat(64) };
+    let attempts = 0;
+    const message = "D 盘空间不足。当前可用 85 MB，安装需要 256 MB，请再清理至少 171 MB 后重试安装。";
+    let progress = { stage: "failed", component: "", running: false, percent: 0, message };
+    await page.route("**/api/runtime/config", route => route.fulfill({ headers, json: { config: { runtime_components: {
+      node_runtime: { win: asset }, camoufox: { win: asset }, ocr: { win: asset },
+    } } } }));
+    await page.route("**/api/v1/runtime/status", route => route.fulfill({ headers, json: { ok: true, data: {
+      platform: "win-x64", node_installed: true, camoufox_installed: progress.stage === "installed",
+      camoufox_verified: true, ocr_installed: progress.stage === "installed",
+      system_runtime: { required: true, ready: true }, install_progress: progress,
+    } } }));
+    await page.route("**/api/v1/runtime/install", route => {
+      if (route.request().method() === "OPTIONS") return route.fulfill({ headers, status: 204 });
+      attempts++;
+      expect(route.request().postDataJSON().manifest.ocr).toBeUndefined();
+      progress = { stage: "download", component: "ocr", running: true, percent: 45, message: "正在下载本地文字识别（OCR）" };
+      return route.fulfill({ headers, json: { ok: true } });
+    });
+    await page.goto("/admin/accounts");
+    await page.getByRole("button", { name: "好，带我跑一遍", exact: true }).click();
+    const prompt = page.getByRole("dialog", { name: "本地小助手还没连上", exact: true });
+    await expect(prompt).toBeVisible();
+    options.disconnected = false;
+    await prompt.getByRole("button", { name: "检查连接", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "准备必要组件" });
+    await expect(dialog.getByText("本地文字识别（OCR）", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("已安装", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("onboarding-experience")).toBeHidden();
+    await expect(dialog.getByText(message, { exact: true })).toBeInViewport();
+    const retry = dialog.getByRole("button", { name: "重试安装" });
+    await expect(retry).toBeInViewport();
+    await expect(dialog.getByRole("progressbar")).toHaveCount(0);
+    expect(attempts).toBe(0);
+    await page.screenshot({ path: testInfo.outputPath(`disk-${width}.png`), animations: "disabled" });
+    await retry.click();
+    await expect(dialog.getByText("45%", { exact: true })).toBeInViewport();
+    await expect(page.getByTestId("onboarding-experience")).toBeHidden();
+    await expect(dialog.getByText(message)).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath(`ocr-${width}.png`), animations: "disabled" });
+    progress = { stage: "extract", component: "ocr", running: true, percent: 75, message: "正在解压本地文字识别（OCR）" };
+    await expect(dialog.getByText("75%", { exact: true })).toBeVisible();
+    progress = { stage: "installed", component: "", running: false, percent: 100, message: "必要组件已就绪" };
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", "position-menu");
+    expect(attempts).toBe(1);
+  });
+}
 
 test("必要组件缺失时不能用遮罩或 Escape 关闭弹窗", async ({ page }) => {
   await mockSession(page, { missingRuntime: true, tutorialState: "completed" });
@@ -744,7 +799,7 @@ for (const width of [1366, 390]) {
     const asset = { version: "synthetic", url: "https://example.invalid/synthetic-runtime.zip", sha256: "a".repeat(64) };
     await page.route("**/api/runtime/config", (route) => route.fulfill({ headers, json: { config: { runtime_components: { node_runtime: { "darwin-arm64": asset }, camoufox: { "darwin-arm64": asset } } } } }));
     await page.route("**/api/v1/runtime/status", (route) => route.fulfill({ headers, json: {
-      platform: "darwin-arm64", node_installed: nodeInstalled, camoufox_installed: true,
+      platform: "darwin-arm64", node_installed: nodeInstalled, camoufox_installed: true, ocr_installed: true,
       system_runtime: { required: false, ready: true },
       install_progress: { running: false, component: nodeInstalled ? "" : "camoufox", stage: "installed", percent: 100, message: nodeInstalled ? "运行组件安装完成" : "浏览器修补包已就绪，可以继续搬砖了" },
     } }));
@@ -758,17 +813,15 @@ for (const width of [1366, 390]) {
     });
     await page.goto("/admin/accounts");
     const dialog = page.getByRole("dialog", { name: "准备必要组件", exact: true });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("还差Node 运行环境", { exact: true })).toBeVisible();
-    await expect(dialog.getByRole("progressbar")).toHaveCount(0);
-    await expect(dialog.getByText("安装完成", { exact: true })).toHaveCount(0);
-    await expect(dialog).toHaveCSS("transform", "none");
-    await expect(dialog).toHaveCSS("opacity", "1");
-    await page.screenshot({ path: testInfo.outputPath(`runtime-partial-${width}.png`), fullPage: true });
-    const install = dialog.locator('[data-onboarding="runtime-install"]');
-    await install.click();
+    await expect.poll(() => attempts).toBe(1);
     if (width === 1366) {
-      await expect(dialog.getByText("还差Node 运行环境，点击“安装必要组件”继续。", { exact: true })).toBeVisible();
+      await expect(dialog.getByText("还差Node 运行环境", { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("progressbar")).toHaveCount(0);
+      await expect(dialog.getByText("安装完成", { exact: true })).toHaveCount(0);
+      await expect(dialog).toHaveCSS("transform", "none");
+      await expect(dialog).toHaveCSS("opacity", "1");
+      await page.screenshot({ path: testInfo.outputPath(`runtime-partial-${width}.png`), fullPage: true });
+      const install = dialog.locator('[data-onboarding="runtime-install"]');
       await expect(install).toBeEnabled();
       await install.click();
     }

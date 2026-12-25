@@ -19,6 +19,7 @@ type Status struct {
 	WorkerDependency    string                        `json:"worker_dependency"`
 	CamoufoxReady       bool                          `json:"camoufox_ready"`
 	CamoufoxInstalled   bool                          `json:"camoufox_installed"`
+	CamoufoxVerified    bool                          `json:"camoufox_verified,omitempty"`
 	CamoufoxPath        string                        `json:"camoufox_path"`
 	CamoufoxVersion     string                        `json:"camoufox_version"`
 	OCRInstalled        bool                          `json:"ocr_installed"`

@@ -103,6 +103,7 @@ function buildMockResponse(url, method, candidate) {
     return {
       node_installed: true,
       camoufox_installed: true,
+      ocr_installed: true,
       version: "qa",
       installed_versions: {},
       data_dir: "C:/qa",

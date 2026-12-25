@@ -128,7 +128,9 @@ func TestStartInstallFailurePreservesProgress(t *testing.T) {
 	writeLegacyTestNode(t, runtimeDir, []byte("broken legacy"))
 	manager := &Manager{runtimeDir: runtimeDir}
 	asset, _ := serveNodeTestArchive(t, makeNodeTestArchive(t, nil))
-	if _, err := manager.StartInstall(Manifest{NodeRuntime: map[string]Asset{platformKey(): asset}}); err != nil {
+	writeComponentTestFiles(t, filepath.Join(runtimeDir, "ocr"), componentTestFiles("ocr", "test"))
+	browser, _ := serveNodeTestArchive(t, makeComponentTestArchive(t, componentTestFiles("camoufox", "test")))
+	if _, err := manager.StartInstall(Manifest{NodeRuntime: map[string]Asset{platformKey(): asset}, Camoufox: map[string]Asset{platformKey(): browser}}); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

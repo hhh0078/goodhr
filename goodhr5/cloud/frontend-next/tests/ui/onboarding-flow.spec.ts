@@ -575,6 +575,7 @@ test("打开平台请求未返回时上一步不提前高亮背后的开始按�
 
 /** expectUncoveredDownload 核对组件已自动下载，进度可见且没有遮罩拦截点击。 */
 async function expectUncoveredDownload(page: Page, installer: Locator) {
+  await expect(installer.getByText("本地文字识别（OCR）", { exact: true })).toBeVisible();
   await expect(installer.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
   await expect(page.getByTestId("onboarding-experience")).toHaveCount(0);
   await expect(page.locator(".ant-tour-mask:visible")).toHaveCount(0);

@@ -170,6 +170,7 @@ async function mockWechat(page: Page, options: Partial<MockState> = {}) {
           version: state.version,
           node_installed: state.runtimeReady,
           camoufox_installed: state.runtimeReady,
+          ocr_installed: state.runtimeReady,
           system_runtime: { ready: true, required: false },
         };
       else if (url.pathname === "/api/v1/app-update/status") {

@@ -24,7 +24,7 @@ async function mockMonthlyPayments(page: Page) {
     else if (path === "/api/tenants/invitations/pending") data = { invitations: [] };
     else if (path === "/api/user-flow" || path === "/api/user-flow/state") data = { state: "completed", flow: { version: 2, state: "completed", stage: "completed", steps: {} } };
     else if (path === "/health") data = { ok: true, version: "6.2.10.1" };
-    else if (path === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, system_runtime: { ready: true } };
+    else if (path === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { ready: true } };
     else if (path === "/api/ai-wallet") data = { balance: "30.0000", balance_units: 300000 };
     else if (path === "/api/admin/payment/orders") {
       if (state.fail) return route.fulfill({ status: 500, headers, contentType: "application/json", body: JSON.stringify({ error: "本月 AI 消费暂时没查到，请稍后刷新。" }) });

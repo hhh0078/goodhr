@@ -82,6 +82,7 @@ async function runFloatingChecks(baseURL = "http://127.0.0.1:5190") {
             version: "6.2.10.1",
             node_installed: true,
             camoufox_installed: true,
+            ocr_installed: true,
             system_runtime: { ready: true, required: false },
           };
         else if (url.pathname === "/api/v1/page/url")

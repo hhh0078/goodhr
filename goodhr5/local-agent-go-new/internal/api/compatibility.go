@@ -364,18 +364,23 @@ func (s *Server) handleWorkerStatus(w http.ResponseWriter, r *http.Request) {
 	}{Installed: buildErr == nil, Running: healthErr == nil})
 }
 
-// handleOCRStatus 保留旧接口合同，但不再检查或启动本机OCR组件。
+// handleOCRStatus 仅检查组件文件；旧的独立识别接口仍关闭，不启动进程。
 func (s *Server) handleOCRStatus(w http.ResponseWriter, _ *http.Request) {
+	installed := s.runtime != nil && s.runtime.OCRInstalled()
+	message := "本地文字识别（OCR）还没装好，请在组件信息中重试安装。"
+	if installed {
+		message = "本地文字识别（OCR）已安装，由岗位按需调用。"
+	}
 	writeSuccess(w, http.StatusOK, struct {
 		Installed bool   `json:"installed"`
 		Enabled   bool   `json:"enabled"`
 		Message   string `json:"message"`
-	}{Installed: false, Enabled: false, Message: "本地OCR已停用，岗位会按平台读取详情。"})
+	}{Installed: installed, Enabled: false, Message: message})
 }
 
-// handleOCRRecognize 校验本地图片路径后调用常驻 OCR 组件。
+// handleOCRRecognize 保留旧识别入口的停用响应，网页不能直接提交本机路径执行识别。
 func (s *Server) handleOCRRecognize(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusGone, "OCR_DISABLED", fmt.Errorf("本地OCR已停用，BOSS使用AI，其它平台读取页面文字"))
+	writeError(w, http.StatusGone, "OCR_DISABLED", fmt.Errorf("单独识别图片的接口已停用，本地 OCR 由岗位按需调用"))
 	// 历史OCR识别实现保留，当前入口不再调用本机识别进程。
 	/*
 		var request struct {

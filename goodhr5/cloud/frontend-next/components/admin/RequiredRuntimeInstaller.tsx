@@ -9,8 +9,9 @@ import { DownloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Flex, Progress, Tag, Typography } from "antd";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudRequest, getToken, localRequest, startRuntimeInstall } from "@/lib/admin-api";
-import { subscribeOnboardingEvents } from "@/lib/onboarding-events";
+import { publishOnboardingEvent, subscribeOnboardingEvents } from "@/lib/onboarding-events";
 import {
+  type RequiredRuntimeComponent,
   buildRuntimeInstallPayload,
   formatRuntimeBytes,
   hasMissingDownloadableRuntime,
@@ -33,7 +34,7 @@ type RequiredRuntimeInstallerProps = {
   ) => void;
 };
 
-/** RequiredRuntimeInstaller 在 Node 或浏览器组件缺失时阻止继续使用后台。 */
+/** RequiredRuntimeInstaller 在 Node、浏览器或 OCR 缺失时展示必要组件安装进度。 */
 export default function RequiredRuntimeInstaller({
   agentBase,
   onboardingConfig,
@@ -49,6 +50,7 @@ export default function RequiredRuntimeInstaller({
   const timerRef = useRef<number | null>(null);
   const runtimeReadEpochRef = useRef(0);
   const autoInstallRef = useRef("");
+  const pendingAgentRef = useRef("");
   const components = useMemo(
     () => requiredRuntimeComponents(runtime),
     [runtime],
@@ -76,7 +78,6 @@ export default function RequiredRuntimeInstaller({
   // 本地程序在首次校验通过前会暂时报未安装，此时还不能判断是否需要下载。
   const browserCheck = progress.component === "camoufox" && ["queued", "check"].includes(progress.stage);
   const checkingBrowser = browserCheck && progress.running;
-  const browserLabel = checkingBrowser ? "检查中" : "等账号连接";
   useAdminOverlay(visible || (!deferred && (running || checkingSystem)));
   // 自动安装和失败重试都要露出整个弹框；只缺 Windows 运行库时保留手动操作引导。
   const installView = visible && (missingDownloadable || running || progress.stage === "failed");
@@ -86,7 +87,7 @@ export default function RequiredRuntimeInstaller({
     return () => onInstallViewChange(false);
   }, [installView, onInstallViewChange]);
   const percent = clampPercent(progress?.percent);
-  const diskFull = runtimeDiskFull(error);
+  const diskFull = runtimeDiskFull(error) && !error.includes("当前可用");
   const progressBytes = progress?.received
     ? progress.total > 0
       ? `${formatRuntimeBytes(Number(progress.received))} / ${formatRuntimeBytes(Number(progress.total))}`
@@ -246,12 +247,23 @@ export default function RequiredRuntimeInstaller({
     return stopPolling;
   }, [visible, running, loadStatus]);
   useEffect(() => {
+    if (!agentBase || loadedAgentBase !== agentBase) {
+      pendingAgentRef.current = "";
+    } else if (visible) {
+      pendingAgentRef.current = agentBase;
+    } else if (pendingAgentRef.current === agentBase && components.every((item) => item.installed)) {
+      pendingAgentRef.current = "";
+      publishOnboardingEvent({ type: "runtime-status-changed", agentBase, runtimeStatus: runtime });
+    }
+  }, [visible, runtime, components, agentBase, loadedAgentBase]);
+  useEffect(() => {
     if (progress?.stage === "failed")
       setError(String(progress?.message || "必要组件安装失败"));
-  }, [progress?.stage, progress?.message]);
+    else if (progress.running) setError("");
+  }, [progress?.stage, progress?.message, progress.running]);
 
   useEffect(() => {
-    // 新程序会在账号连接后自行校验并补装。老程序完成浏览器检查后，可能还缺 Node。
+    // 新程序会在账号连接后自行校验并补装。老程序完成浏览器检查后，可能还缺 Node 或 OCR。
     // 同一组缺失项只自动提交一次，安装失败留给手动重试，避免被轮询反复触发。
     if (!visible || !missingDownloadable || running || browserCheck || progress.stage === "failed" || !getToken()) return;
     const key = `${agentBase}/${missingComponentNames}`;
@@ -265,34 +277,21 @@ export default function RequiredRuntimeInstaller({
       open={visible}
       title="准备必要组件"
       width={600}
+      centered
       closable={false}
       mask={{ closable: false }}
       keyboard={false}
       footer={null}
       styles={{
-        body: { maxHeight: "calc(100dvh - 160px)", overflowY: "auto" },
+        body: { maxHeight: "calc(100dvh - 120px)", overflowY: "auto", padding: "0 3px 4px" },
       }}
     >
-      <Typography.Paragraph type="secondary">
-        本地程序需要这些组件才能控制浏览器。没装好前，我先拦一下，免得岗位运行跑到半路掉链子。
-      </Typography.Paragraph>
-      <Tag color={running || checkingSystem ? "warning" : "error"}>
-        {checkingBrowser || checkingSystem ? "检查中" : running ? "安装中" : "必须完成"}
-      </Tag>
-      <Flex vertical gap={10} style={{ marginBlock: 20 }}>
+      <Flex vertical gap={8} style={{ marginTop: 12 }}>
         {components.map((item) => (
-          <Card key={item.key} size="small">
+          <Card key={item.key} size="small" styles={{ body: { padding: "8px 12px" } }}>
             <Flex align="center" justify="space-between" gap={8}>
               <Typography.Text strong>{item.name}</Typography.Text>
-              <Tag color={item.installed ? "success" : "warning"}>
-                {item.installed
-                  ? "已可用"
-                  : item.key === "system_runtime"
-                    ? "需安装或修复"
-                    : item.key === "camoufox" && browserCheck
-                      ? browserLabel
-                      : "未安装"}
-              </Tag>
+              {componentStatusTag(item, runtime)}
             </Flex>
           </Card>
         ))}
@@ -338,7 +337,7 @@ export default function RequiredRuntimeInstaller({
           description={running ? "已装好的组件会保留，我还在准备其余组件，全部装好后再放行。" : "已装好的组件会保留，我会自动接着安装。没装好可以点下方重试。"}
           style={{ marginTop: 16 }}
         />
-      ) : running || progress?.message ? (
+      ) : running || (progress?.message && progress.stage !== "space" && !(progress.stage === "failed" && !percent)) ? (
         <Card size="small" style={{ marginTop: 16 }}>
           <Typography.Text strong>
             {browserCheck ? "检查浏览器组件" : runtimeProgressTitle(progress?.stage)}
@@ -388,6 +387,20 @@ export default function RequiredRuntimeInstaller({
   );
 }
 
+/** componentStatusTag 展示单个组件状态，浏览器通过校验不等于所有组件已就绪。 */
+function componentStatusTag(item: RequiredRuntimeComponent, runtime: any) {
+  if (item.installed) return <Tag color="success">已可用</Tag>;
+  if (item.key === "system_runtime") return <Tag color="warning">需安装或修复</Tag>;
+  if (item.key === "camoufox" && runtime?.camoufox_verified) return <Tag color="success">已安装</Tag>;
+  const progress = runtime?.install_progress;
+  if (item.key === progress?.component) {
+    if (progress.stage === "failed") return <Tag color="error">安装失败</Tag>;
+    if (progress.running) return <Tag color="processing">{runtimeProgressTitle(progress.stage)}</Tag>;
+    if (progress.stage === "queued") return <Tag color="warning">等账号连接</Tag>;
+  }
+  return <Tag color="warning">未安装</Tag>;
+}
+
 /** clampPercent 将进度限制在 0 到 100。 */
 function clampPercent(value: unknown) {
   const parsed = Number(value || 0);
@@ -400,6 +413,8 @@ function clampPercent(value: unknown) {
 function runtimeProgressTitle(stage: unknown) {
   const names: Record<string, string> = {
     queued: "准备安装",
+    space: "检查磁盘空间",
+    check: "检查中",
     download: "正在下载",
     verify: "正在校验",
     extract: "正在解压",

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildRuntimeInstallPayload, missingRequiredRuntimeURLs, runtimeDiskFull, waitForRuntimeInstall } from "./admin-runtime.ts";
+import { buildRuntimeInstallPayload, hasMissingRequiredRuntime, missingRequiredRuntimeURLs, requiredRuntimeComponents, runtimeDiskFull, waitForRuntimeInstall } from "./admin-runtime.ts";
 
 test("解压时仅对明确的磁盘空间错误给出清理建议", () => {
 	for (const message of ["解压 Camoufox 失败：There is not enough space on the disk.", "磁盘空间不足。", "write: no space left on device"]) {
@@ -17,7 +17,7 @@ const macArmAsset = { version: "arm", url: "https://example.test/mac-arm.zip", s
 const macIntelAsset = { version: "intel", url: "https://example.test/mac-intel.zip", sha256: "b".repeat(64), note: "Intel 芯片" };
 const macOCRAsset = { version: "ocr", url: "https://example.test/mac-universal.zip", sha256: "c".repeat(64), note: "Mac 通用" };
 
-test("Intel Mac保留独立Node和Camoufox，旧OCR资源不再进入安装请求", () => {
+test("Intel Mac保留独立Node和Camoufox，必装OCR由本地程序从可信配置取包", () => {
 	const config = {
 		runtime_components: {
 			node_runtime: { mac: macArmAsset, "darwin-x64": macIntelAsset },
@@ -51,13 +51,13 @@ test("只有 Apple 芯片资源时 Intel Mac 明确报告缺失", () => {
 test("浏览器补丁完成仍缺Node时立即提示继续安装，不等待三十分钟或误报成功", async () => {
 	const status = { node_installed: false, camoufox_installed: true, install_progress: { component: "camoufox", stage: "installed", running: false, percent: 100 } };
 	let reads = 0;
-	await assert.rejects(waitForRuntimeInstall(async () => { reads++; return status; }, () => {}), /还差Node 运行环境.*安装必要组件/);
+	await assert.rejects(waitForRuntimeInstall(async () => { reads++; return status; }, () => {}), /还差Node 运行环境.*重试安装/);
 	assert.equal(reads, 1);
 });
 
 test("单组件installed但整轮仍running时继续等待，全部组件齐全后才完成", async () => {
 	const pending = { node_installed: false, camoufox_installed: true, install_progress: { component: "camoufox", stage: "installed", running: true, percent: 100 } };
-	const complete = { node_installed: true, camoufox_installed: true, install_progress: { stage: "installed", running: false, percent: 100 } };
+	const complete = { node_installed: true, camoufox_installed: true, ocr_installed: true, install_progress: { stage: "installed", running: false, percent: 100 } };
 	const seen = [];
 	let reads = 0;
 	assert.equal(await waitForRuntimeInstall(async () => ++reads === 1 ? pending : complete, (status) => seen.push(status)), complete);
@@ -65,6 +65,16 @@ test("单组件installed但整轮仍running时继续等待，全部组件齐全�
 });
 
 test("必要下载组件齐全但Windows运行库缺失时返回真实状态交由安装框继续引导", async () => {
-	const status = { node_installed: true, camoufox_installed: true, system_runtime: { required: true, ready: false }, install_progress: { stage: "installed", running: false } };
+	const status = { node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { required: true, ready: false }, install_progress: { stage: "installed", running: false } };
 	assert.equal(await waitForRuntimeInstall(async () => status, () => {}), status);
+});
+
+test("只缺 OCR 时安装和教学都不能提前完成，失败原因按原样显示", async () => {
+	const status = { node_installed: true, camoufox_installed: true, ocr_installed: false, install_progress: { stage: "installed", running: false } };
+	assert.deepEqual(requiredRuntimeComponents(status).filter(c => !c.installed).map(c => c.key), ["ocr"]);
+	assert.equal(hasMissingRequiredRuntime(status), true);
+	await assert.rejects(waitForRuntimeInstall(async () => status, () => {}), /本地文字识别.*重试安装/);
+	const failure = { ...status, install_progress: { stage: "failed", component: "ocr", message: "D 盘空间不足，请清理 100 MB" } };
+	await assert.rejects(waitForRuntimeInstall(async () => failure, () => {}), /D 盘空间不足，请清理 100 MB/);
+	assert.equal(hasMissingRequiredRuntime({ ...status, ocr_installed: true }), false);
 });

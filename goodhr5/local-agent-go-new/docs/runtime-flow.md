@@ -12,7 +12,7 @@
 
 保存岗位时，云端只用岗位要求判断能否直接按字词筛选。要求不变时复用已成功的分析，手动指定模式或编辑词条后优先按人工选择执行。`keyword_config.rules_version=v1` 表示新版规则，`keywords` 与 `exclude_keywords` 为两个数组。未标记的历史关键词配置或旧 `detail_mode=ocr` 仍拦截。新程序在 `/health` 返回 `keyword_rules=v1`，旧程序需要更新才能运行新版关键词岗位。
 
-首次连接账号后，`internal/runtime/startup_camoufox.go` 在同一安装锁内核对浏览器、自动补齐缺少的 Node 及可选 OCR，无需手动确认。已有可用 OCR 直接复用，安装失败只阻止需要本机 OCR 的关键词岗位，可在组件信息里重试或下次启动再试。Windows x64 取 `win-x64` 或 `win`，检查 RapidOCR 可执行文件和中文 ONNX 模型。Apple 芯片取 `darwin-arm64` 或 `mac`，Intel 只取 `darwin-x64`。Mac 由系统 Vision 识别，检查可执行权限，不依赖 Windows 模型。系统级 VC++ 修复仍由 Windows 安装程序处理。
+首次连接账号后，`internal/runtime/startup_camoufox.go` 在同一安装锁内核对浏览器、自动补齐缺少的 Node 及 OCR，无需手动确认。OCR 和 Node 一样是必要组件，已有可用版本直接复用；安装失败保留已装好的组件并等待重试。Windows x64 取 `win-x64` 或 `win`，检查 RapidOCR 可执行文件和中文 ONNX 模型。Apple 芯片取 `darwin-arm64` 或 `mac`，Intel 只取 `darwin-x64`。Mac 由系统 Vision 识别，检查可执行权限，不依赖 Windows 模型。系统级 VC++ 修复仍由 Windows 安装程序处理。
 
 BOSS 的 `detail_mode=ai` 仍表示截图通道。`internal/flow/greeting/detail.go` 对当前候选人完整截图后按原分段做 OCR，每段最多 15 秒。组件不可用、超时、报错或任一段有效文字不足时，关键词模式跳过该候选人，不上传截图，不转图片 AI。AI 模式才复用同次截图走图片 AI。未命中本身不会触发图片回退。AI 模式正常评分，本机识别成功时仅提交文字。其它平台仍读取页面文字。自动回复的服务器附件识别和手动导入保持原流程。
 
@@ -37,7 +37,7 @@ Node 和 Camoufox 使用免安装压缩包，不调用系统安装器。安装�
 
 Camoufox 的 `version.json` 写在实际组件根目录；Worker 的 `CAMOUFOX_INSTALL_DIR`、`CAMOUFOX_BINARY_PATH`、UBO、语言包、字体与浏览器原生资源补丁统一使用这个目录。Mac 中组件根目录是 `Camoufox.app` 的父目录，不能设成 `Contents/MacOS`。显式 `CAMOUFOX_BINARY_PATH` 仍优先，根目录按对应系统的应用结构解析。浏览器文件检查通过只能说明文件已安装，不能代表系统一定允许启动；真正的系统执行策略问题仍需启动日志确认。
 
-本地 OCR 客户端延迟构造，启动时按登记的路径查找。组件更新不关闭用户正在使用的浏览器，也不触碰历史 OCR 目录。
+本地 OCR 客户端延迟构造，启动时按登记的路径查找。只补装 Node 或 OCR 不关闭浏览器，也不触碰历史 OCR 目录。启动时确需更新浏览器，先通过空间检查、确认无任务，再正常关闭旧浏览器和 Worker。
 
 Windows 的 `rename ... Access is denied` 只能确认目录移动被拒绝，不能单凭报错断言安全中心拦截；文件或目录占用、访问权限和安全软件都可能涉及。新流程减少对目录重命名权限及文件占用时机的依赖。若可执行文件本身仍被禁止启动，安装应在版本检查阶段明确失败，不能登记为可用。安装失败日志保留系统、组件、阶段、路径和原始错误，便于进一步区分原因。
 
@@ -367,18 +367,22 @@ StopTask
 ## 12. 运行组件安装流程
 
 ```text
-手动重试时控制台提交强类型 manifest
-  -> 校验当前系统资源、HTTPS 地址和完整 SHA256
-  -> 按 Node、Camoufox 顺序处理，OCR 只从首次账号连接获取的云端清单补装
+账号连接触发安装或控制台手动重试，OCR 资源只从已认证的云端清单选择
+  -> 按 Camoufox、Node、OCR 顺序列出本次需要安装的组件
+  -> 预检安装卷总空间；失败时不关闭浏览器、不下载
+  -> 每个组件下载前检查 HTTPS 地址、完整 SHA256 和剩余空间
   -> 下载到临时文件并报告进度
-  -> 校验 SHA256
+  -> 校验 SHA256 后复查解压空间
   -> 安全解压到临时目录
-  -> 原子替换目标目录，失败时恢复旧目录
-  -> 保存组件版本
+  -> 验证组件并登记新目录和版本，失败清理本次临时文件，保留旧记录
   -> 更新 Worker 的 Node 和 Camoufox 路径
 ```
 
-Node 必须为 22 或更高。Worker 就绪检查同时验证编译入口和 `cloakbrowser` Node 依赖。安装包有额外单层目录时，运行管理器递归查找可执行文件；OCR 是可选组件，失败不影响必要组件就绪。
+Node 必须为 22 或更高。Worker 就绪检查同时验证编译入口和 `camoufox-js` Node 依赖。安装列表和组件信息页均读取 `ocr_installed`。启动期间 `camoufox_verified` 只说明浏览器单项已安装，不能代替全部组件完成的判断。
+
+空间预算在 `internal/runtime/disk_space.go`，按 1024 进制计算。浏览器预留 2048 MB，Node 256 MB，Windows OCR 256 MB，Mac OCR 64 MB。只累计本次需要的组件，全部缺失时 Windows 需 2560 MB，Mac 需 2368 MB。ZIP 解压前按包内文件展开大小再加 32 MB 检查；tar.gz 按组件预算扣除已下载大小，至少保留半份预算。预算不足或无法读取时停止，用户清理后点「重试安装」。不自动删除用户文件。
+
+Windows x64 在 `disk_space_windows.go` 对实际组件目录调用 GetDiskFreeSpaceEx；Apple 芯片和 Intel Mac 在 `disk_space_unix.go` 使用 Statfs 的普通用户可用块数。用 `go test ./internal/runtime -run 'TestInstallSpaceBeforeStop|TestOCRSpaceAndRetry|TestRuntimeDiskProbe|TestStartupMissingComponents'` 模拟不足、重试和解压前空间变化。三端分别编译，并在对应系统用独立数据目录验证实际空间、下载及执行权限；Windows 还需测试非系统盘和模型完整性。Mac 可指定全新的绝对路径为 `GOODHR_TEST_VISION_INSTALL` 运行 `TestMacVisionInstallation`。交叉编译不能代替真机安装验证。
 
 ## 13. 本地程序更新流程
 

@@ -97,7 +97,7 @@ async function mockPersonalAI(
     } else if (path === "/api/tenants/invitations/pending") data = { invitations: [] };
     else if (path === "/api/config/notification-profile") data = { profile: { completed: true } };
     else if (path === "/api/v1/runtime/status")
-      data = { version: "test-only", node_installed: true, camoufox_installed: true, system_runtime: { ready: true } };
+      data = { version: "test-only", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { ready: true } };
     else if (path === "/api/v1/app-update/status") data = { stage: "idle", current_version: "test-only" };
     else if (path === "/health") data = { ok: true, version: "test-only" };
     return route.fulfill({ status: 200, headers, json: data });

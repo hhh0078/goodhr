@@ -37,7 +37,7 @@ async function cloudRequest(path, body, token = state.token, method = "POST") {
 
 /** runtimeStatus 返回组件安装、Windows 运行库和安装进度，不触碰实际运行组件。 */
 function runtimeStatus() {
-  return { version: state.version, platform: "win-x64", node_installed: state.runtimeReady, camoufox_installed: state.runtimeReady, ocr_installed: false, system_runtime: { required: true, ready: state.systemReady, name: "Microsoft Visual C++ x64 运行库", download_url: "https://example.invalid/test-only-runtime.exe" }, install_progress: state.installProgress };
+  return { version: state.version, platform: "win-x64", node_installed: state.runtimeReady, camoufox_installed: state.runtimeReady, ocr_installed: state.runtimeReady, system_runtime: { required: true, ready: state.systemReady, name: "Microsoft Visual C++ x64 运行库", download_url: "https://example.invalid/test-only-runtime.exe" }, install_progress: state.installProgress };
 }
 
 /** applyControl 支持测试模拟连接与任务；发布列表默认补测试版本，null 透传真实配置，数组模拟后台发布修复。 */

@@ -1,7 +1,7 @@
 /** 本文件负责整理新版后台运行组件安装配置和状态。 */
 
 export type RequiredRuntimeComponent = {
-	key: "system_runtime" | "node_runtime" | "camoufox";
+	key: "system_runtime" | "node_runtime" | "camoufox" | "ocr";
 	name: string;
 	installed: boolean;
 };
@@ -36,7 +36,7 @@ export function buildRuntimeInstallPayload(config: any) {
 	const aliases: Record<string, string[]> = {
 		node_runtime: ["node_runtime", "nodeRuntime", "node"],
 		camoufox: ["camoufox", "camofox", "camou_fox", "camouFox"],
-		// OCR历史配置保留在服务器，当前安装请求不再携带该组件。
+		// OCR 必装，但下载地址只由本地程序从已认证的云端清单读取。
 	};
 	const manifest: Record<string, any> = {};
 	for (const [component, componentAliases] of Object.entries(aliases)) {
@@ -56,6 +56,7 @@ export function requiredRuntimeComponents(runtime: any): RequiredRuntimeComponen
 	const components: RequiredRuntimeComponent[] = [
 		{ key: "node_runtime", name: "Node 运行环境", installed: Boolean(runtime?.node_installed || runtime?.runtime?.node_installed) },
 		{ key: "camoufox", name: "Camoufox 浏览器", installed: browserInstalled },
+		{ key: "ocr", name: "本地文字识别（OCR）", installed: (runtime?.ocr_installed ?? runtime?.runtime?.ocr_installed) === true },
 	];
 	const systemRuntime = runtime?.system_runtime || runtime?.runtime?.system_runtime;
 	if (systemRuntime?.required) {
@@ -73,7 +74,7 @@ export function hasMissingRequiredRuntime(runtime: any) {
 	return requiredRuntimeComponents(runtime).some((item) => !item.installed);
 }
 
-/** hasMissingDownloadableRuntime 判断是否还缺少由 GoodHR 自己下载的 Node 或浏览器组件。 */
+/** hasMissingDownloadableRuntime 判断 Node、浏览器或 OCR 是否还需要下载安装。 */
 export function hasMissingDownloadableRuntime(runtime: any) {
 	return requiredRuntimeComponents(runtime).some((item) => item.key !== "system_runtime" && !item.installed);
 }
@@ -95,7 +96,7 @@ export async function waitForRuntimeInstall(
 			if (progress.stage === "failed") throw new Error(String(progress.message || "组件安装没成功，请重试一次"));
 			if (progress.stage === "installed" || progress.stage === "skipped") {
 				const missing = requiredRuntimeComponents(status).filter((item) => item.key !== "system_runtime" && !item.installed);
-				if (missing.length) throw new Error(`还差${missing.map((item) => item.name).join("、")}，点击“安装必要组件”继续。`);
+				if (missing.length) throw new Error(`还差${missing.map((item) => item.name).join("、")}，请重试安装。`);
 				return status;
 			}
 		}

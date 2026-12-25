@@ -150,6 +150,7 @@ async function mockUpdate(page: Page, options: Partial<UpdateMock> = {}) {
           version: emptyVersion ? "" : state.version,
           node_installed: true,
           camoufox_installed: true,
+          ocr_installed: true,
           system_runtime: { ready: true, required: false },
         };
       } else if (

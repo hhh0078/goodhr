@@ -1,4 +1,4 @@
-// Package runtime 文件作用：下载、校验并安装 Node 和 Camoufox；OCR 由首次账号连接同步补装。
+// Package runtime 文件作用：预检磁盘并下载、校验、安装 Camoufox、Node 和本地 OCR。
 package runtime
 
 import (
@@ -57,43 +57,69 @@ func (m *Manager) StartInstall(manifest Manifest) (Status, error) {
 	return m.Status(), nil
 }
 
-// install 手动修复必要组件，OCR 使用首次连接时从云端取得的清单。
+// install 手动修复沿用本次账号连接取得的 OCR 配置，不接受网页指定的 OCR 下载地址。
 func (m *Manager) install(ctx context.Context, manifest Manifest) error {
-	platform := platformKey()
-	steps := []struct {
-		component string
-		label     string
-		target    string
-		asset     Asset
-		optional  bool
-	}{
-		{component: "node_runtime", label: "Node 运行环境", target: "node", asset: manifest.NodeRuntime[platform]},
-		{component: "camoufox", label: "Camoufox 浏览器", target: "camoufox", asset: manifest.Camoufox[platform]},
+	return m.installRequired(ctx, manifest.Camoufox[platformKey()], manifest.NodeRuntime[platformKey()], false, nil)
+}
+
+type installStep struct {
+	component, label, target string
+	asset                    Asset
+}
+
+// installRequired 汇总本轮真正缺少的组件。启动更新和手动修复都先查空间，再关闭旧浏览器或下载。
+func (m *Manager) installRequired(ctx context.Context, browser, node Asset, startup bool, beforeInstall func(context.Context) error) error {
+	browserVerified := m.startupCamoufoxMatches(browser)
+	m.startupMu.Lock()
+	ocr := m.startupOCR
+	m.startupBrowserVerified = browserVerified
+	m.startupMu.Unlock()
+	var steps []installStep
+	if !browserVerified {
+		steps = append(steps, installStep{"camoufox", "Camoufox 浏览器", "camoufox", browser})
 	}
-	for index, step := range steps {
-		if step.component == "node_runtime" && m.CheckNode() == nil {
-			m.setInstallProgress(InstallProgress{
-				Running: true, Component: step.component, Stage: "skipped",
-				Message: "本机 Node.js 已可用，跳过重复下载", Percent: (index + 1) * 30,
-			})
-			continue
-		}
+	if m.CheckNode() != nil {
+		steps = append(steps, installStep{"node_runtime", "Node 运行环境", "node", node})
+	}
+	if !m.OCRInstalled() {
+		steps = append(steps, installStep{"ocr", "本地文字识别（OCR）", "ocr", ocr})
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	var required uint64
+	for _, step := range steps {
 		if strings.TrimSpace(step.asset.URL) == "" {
-			if step.optional {
-				continue
+			m.setInstallProgress(InstallProgress{Running: true, Component: step.component, Stage: "check"})
+			return fmt.Errorf("%s缺少当前系统 %s 的下载配置，请检查云端组件设置后重试", step.label, platformKey())
+		}
+		required += installBudget(step.component, platformKey())
+	}
+	m.setInstallProgress(InstallProgress{Running: true, Stage: "space", Message: "正在检查安装目录的可用空间"})
+	if err := m.checkRuntimeSpace(required); err != nil {
+		return err
+	}
+	for _, step := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m.setInstallProgress(InstallProgress{Running: true, Component: step.component, Stage: "check", Message: "正在检查" + step.label})
+		if startup && step.component == "camoufox" {
+			if beforeInstall == nil {
+				return fmt.Errorf("还缺少安全关闭旧浏览器的步骤，请重新连接本地程序")
 			}
-			return fmt.Errorf("%s没有当前系统 %s 的下载地址", step.label, platform)
+			if err := beforeInstall(ctx); err != nil {
+				return err
+			}
 		}
 		if err := m.installAsset(ctx, step.component, step.label, step.target, step.asset); err != nil {
 			return err
 		}
-	}
-	// 手动修复也仅使用启动阶段由云端下发的识别器，不信任页面传入的 OCR 地址。
-	m.startupMu.Lock()
-	ocrTarget := m.startupOCR
-	m.startupMu.Unlock()
-	if ocrTarget.URL != "" && !m.OCRInstalled() {
-		return m.installAsset(ctx, "ocr", "本地文字识别", "ocr", ocrTarget)
+		if step.component == "camoufox" {
+			m.startupMu.Lock()
+			m.startupBrowserVerified = true
+			m.startupMu.Unlock()
+		}
 	}
 	return nil
 }
@@ -124,6 +150,9 @@ func (m *Manager) installAsset(ctx context.Context, component string, label stri
 	if err := validateSHA256(asset.SHA256); err != nil {
 		return fmt.Errorf("%s校验值不正确：%w", label, err)
 	}
+	if err := m.checkRuntimeSpace(installBudget(component, platformKey())); err != nil {
+		return err
+	}
 	downloadsDir := filepath.Join(m.runtimeDir, "downloads")
 	if err := os.MkdirAll(downloadsDir, 0o755); err != nil {
 		return fmt.Errorf("创建运行组件下载目录失败：%w", err)
@@ -143,6 +172,9 @@ func (m *Manager) installAsset(ctx context.Context, component string, label stri
 	})
 	if err := verifySHA256(archivePath, asset.SHA256); err != nil {
 		return fmt.Errorf("%s校验失败：%w", label, err)
+	}
+	if err := m.checkExtractionSpace(archivePath, component); err != nil {
+		return fmt.Errorf("%s解压前检查失败：%w", label, err)
 	}
 	m.setInstallProgress(InstallProgress{
 		Running: true, Component: component, Stage: "extract",

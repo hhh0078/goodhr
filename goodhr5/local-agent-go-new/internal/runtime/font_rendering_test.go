@@ -144,6 +144,7 @@ func TestEnsureWorkerFontRenderingFailure(t *testing.T) {
 		t.Run(configState, func(t *testing.T) {
 			root := t.TempDir()
 			nodePath := writeLegacyTestNode(t, root, nodeTestExecutable(t))
+			writeComponentTestFiles(t, filepath.Join(root, "ocr"), componentTestFiles("ocr", "vision"))
 			workerRoot := filepath.Join(root, "worker")
 			entryPath := filepath.Join(workerRoot, "dist", "main.js")
 			dependencyPath := filepath.Join(workerRoot, "node_modules", "camoufox-js", "package.json")

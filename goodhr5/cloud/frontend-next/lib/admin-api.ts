@@ -281,6 +281,7 @@ export async function ensureLocalAgentReady(baseURL: string) {
     if (!progress?.running) {
       if (progress?.stage === "failed") throw new Error(String(progress.message || "浏览器检查没完成，请再试一次"));
       // installed 已由 Agent 按启动门闩过滤；ready 依赖在线 Worker，不能用它阻止尚未启动的浏览器。
+      if (status?.ocr_installed === false) throw new Error("本地文字识别（OCR）还没装好，请先完成组件安装");
       if (status?.camoufox_installed === true) return;
       throw new Error("浏览器组件还没准备好，请先完成组件安装，再试一次");
     }

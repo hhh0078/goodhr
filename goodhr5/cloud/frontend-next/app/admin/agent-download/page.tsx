@@ -9,6 +9,7 @@ import {
 import styles from "./page.module.css";
 import { useEffect, useState } from "react";
 import { cloudRequest, getToken, localRequest, startRuntimeInstall } from "@/lib/admin-api";
+import { subscribeOnboardingEvents } from "@/lib/onboarding-events";
 import {
   buildRuntimeInstallPayload,
   missingRequiredRuntimeURLs,
@@ -25,7 +26,6 @@ type UnknownRecord = Record<string, unknown>;
 type RuntimeComponentView = {
   key: string;
   name: string;
-  required: boolean;
   bundled: boolean;
   installed: boolean;
   configVersion: string;
@@ -67,6 +67,11 @@ export default function AgentDownloadPage() {
   }
   useEffect(() => {
     void load();
+    return subscribeOnboardingEvents((event) => {
+      if (event.type === "runtime-status-changed" && agentBase && event.agentBase === agentBase && event.runtimeStatus) {
+        setRuntime(asRecord(event.runtimeStatus));
+      }
+    });
   }, [agentBase]);
   /** updateRuntime 下载并安装缺失或版本不符的运行组件。 */
   async function updateRuntime() {
@@ -96,15 +101,12 @@ export default function AgentDownloadPage() {
         );
       }
       await startRuntimeInstall(agentBase, buildRuntimeInstallPayload(config), token);
-      await waitForRuntimeInstall(
+      const status = await waitForRuntimeInstall(
         () => localRequest(agentBase, "/api/v1/runtime/status"),
         (status) => setRuntime(status),
       );
-      const status = asRecord(await localRequest(agentBase, "/api/v1/runtime/status"));
       setRuntime(status);
-      if (status.ocr_installed === false) {
-        notify("本地文字识别还没装好，请重启本地程序再试。其他组件可以正常使用。", "warning");
-      } else notify("组件更新完成，可以继续搬砖了", "success");
+      notify("组件更新完成，可以继续搬砖了", "success");
     } catch (error) {
       notify(error instanceof Error ? error.message : "组件更新失败", "error");
     } finally {
@@ -321,20 +323,8 @@ export default function AgentDownloadPage() {
                       {item.note || "暂无版本说明"}
                     </Typography.Text>
                   </div>
-                  <Tag
-                    color={
-                      item.installed
-                        ? "success"
-                        : item.required
-                          ? "error"
-                          : undefined
-                    }
-                  >
-                    {item.installed
-                      ? "已安装"
-                      : item.required
-                        ? "未安装"
-                        : "可选"}
+                  <Tag color={item.installed ? "success" : "error"}>
+                    {item.installed ? "已安装" : "未安装"}
                   </Tag>
                 </Flex>
                 <Descriptions
@@ -411,7 +401,6 @@ function buildComponents(
     return {
       key,
       name: componentNames[key],
-      required: key !== "ocr",
       bundled: key === "node_worker",
       installed: key === "ocr" ? Boolean(runtime.ocr_installed ?? nestedRuntime.ocr_installed) : Boolean(
         textValue(local.version) ||

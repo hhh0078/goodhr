@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// TestStartupMissingComponents 验证可选 OCR 失败不影响浏览器，重启后自动补装且不重复下载。
+// TestStartupMissingComponents 验证 OCR 失败时不放行，同进程重试及重启均复用已装好的组件。
 func TestStartupMissingComponents(t *testing.T) {
 	browser, requests := serveNodeTestArchive(t, makeComponentTestArchive(t, componentTestFiles("camoufox", string(startupTestExecutable(false)))))
 	browser.Version = "browser"
@@ -19,12 +19,22 @@ func TestStartupMissingComponents(t *testing.T) {
 	node, nodeRequests := serveNodeTestArchive(t, makeNodeTestArchive(t, nodeTestExecutable(t)))
 	manifest := Manifest{NodeRuntime: map[string]Asset{platformKey(): node}, Camoufox: map[string]Asset{platformKey(): browser}, OCR: map[string]Asset{platformKey(): {URL: "bad"}}}
 	for i := 0; i < 3; i++ {
-		manager = &Manager{runtimeDir: manager.runtimeDir}
+		if i != 1 {
+			manager = &Manager{runtimeDir: manager.runtimeDir}
+		}
 		manager.EnableStartupCamoufoxSync()
-		if err := manager.SyncStartupCamoufox(context.Background(), manifest, nil); err != nil {
+		err := manager.SyncStartupCamoufox(context.Background(), manifest, nil)
+		if i == 0 {
+			if status := manager.Status(); !status.CamoufoxVerified || status.CamoufoxInstalled {
+				t.Fatal("OCR 失败时应保留浏览器单项已校验状态，但不能提前放行")
+			}
+			if err == nil || manager.InstallProgress().Stage != "failed" || manager.InstallProgress().Component != "ocr" {
+				t.Fatalf("OCR 失败未正确提示：%+v", manager.InstallProgress())
+			}
+		} else if err != nil {
 			t.Fatal(err)
 		}
-		if manager.CheckNode() != nil || manager.InstallProgress().Running || manager.StartupCamoufoxSyncPending() || manager.OCRInstalled() != (i > 0) {
+		if manager.CheckNode() != nil || manager.InstallProgress().Running || manager.StartupCamoufoxSyncPending() != (i == 0) || manager.OCRInstalled() != (i > 0) {
 			t.Fatalf("第 %d 次状态不符：%+v", i, manager.InstallProgress())
 		}
 		manifest.OCR[platformKey()] = asset
@@ -48,7 +58,9 @@ func TestMacVisionInstallation(t *testing.T) {
 	}
 	manager := &Manager{runtimeDir: root}
 	asset := Asset{URL: "https://oss2.58it.cn/goodhr-ocr-vision-v1.0.0-darwin-universal.zip", Version: "1.0.0", SHA256: "6a1afd55ce506659b15dc2c88d601e8947a5a20f153959f1c81c8a2e063099e3"}
-	manager.installOptionalOCR(context.Background(), Manifest{OCR: map[string]Asset{"mac": asset, "darwin-x64": asset}})
+	if err := manager.installAsset(context.Background(), "ocr", "本地文字识别（OCR）", "ocr", asset); err != nil {
+		t.Fatal(err)
+	}
 	if !manager.OCRInstalled() {
 		t.Fatal("Mac OCR 文件未就绪")
 	}

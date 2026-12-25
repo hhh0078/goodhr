@@ -32,7 +32,7 @@ async function mockResumeSession(page: Page): Promise<State> {
       // 离线场景也完全拦截端口探测，绝不连接电脑上正在运行的真实本地程序。
       if (state.agentOffline) return route.abort("connectionrefused");
       if (url.pathname === "/health") data = { ok: true, version: "6.2.10.1" };
-      else if (url.pathname === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, system_runtime: { ready: true, required: false } };
+      else if (url.pathname === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { ready: true, required: false } };
       else if (url.pathname === "/api/v1/app-update/status") data = { stage: "idle", current_version: "6.2.10.1" };
       else if (url.pathname === "/api/v1/extensions/pair/approve" && method === "POST") {
         // 每次请求独立捕获回包，旧配对可以晚于新配对结束，且不触达真实本地授权。

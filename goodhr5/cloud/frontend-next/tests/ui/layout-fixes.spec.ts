@@ -150,6 +150,7 @@ async function mockLayoutSession(page: Page) {
           version: "6.2.10.1",
           node_installed: true,
           camoufox_installed: true,
+          ocr_installed: true,
           system_runtime: { ready: true, required: false },
         };
       else if (url.pathname === "/api/v1/app-update/status")

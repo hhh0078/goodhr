@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -99,7 +100,7 @@ func (s *startupCamoufoxSync) start(token string) {
 		if err != nil {
 			// 云端错误即使意外包含原凭证，也不能进入组件状态或落入日志。
 			safeError := strings.ReplaceAll(err.Error(), token, "[登录凭证已隐藏]")
-			s.runtime.FailStartupCamoufoxSync(fmt.Errorf("浏览器更新还没完成，请刷新后台重试：%s", safeError))
+			s.runtime.FailStartupCamoufoxSync(errors.New(safeError))
 		}
 	}()
 }

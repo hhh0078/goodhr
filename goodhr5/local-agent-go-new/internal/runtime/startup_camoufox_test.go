@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -61,6 +60,8 @@ func startupTestManager(t *testing.T, previous Asset) (*Manager, string, []byte)
 	}
 	t.Setenv("CAMOUFOX_BINARY_PATH", "")
 	manager := &Manager{runtimeDir: filepath.Join(t.TempDir(), "runtime")}
+	t.Setenv("GOODHR_TEST_NODE_VERSION", "v22.19.0")
+	manager.nodePath = writeLegacyTestNode(t, t.TempDir(), nodeTestExecutable(t))
 	root := filepath.Join(manager.runtimeDir, "camoufox")
 	writeComponentTestFiles(t, root, componentTestFiles("camoufox", string(startupTestExecutable(false))))
 	path := manager.CamoufoxPath()
@@ -171,6 +172,7 @@ func TestStartupCamoufoxSyncUpgrade(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			writeComponentTestFiles(t, filepath.Join(manager.runtimeDir, "ocr"), componentTestFiles("ocr", "vision"))
 			manager.EnableStartupCamoufoxSync()
 			if !manager.StartupCamoufoxSyncPending() || manager.Status().CamoufoxInstalled || manager.EnsureWorker(context.Background()) == nil {
 				t.Fatal("首次检查前旧浏览器不能被报告已就绪或启动 Worker")
@@ -258,6 +260,7 @@ func TestStartupCamoufoxFailurePreservesPrevious(t *testing.T) {
 				asset.SHA256 = strings.Repeat("f", 64)
 			}
 			manager, oldPath, before := startupTestManager(t, Asset{Version: "previous"})
+			writeComponentTestFiles(t, filepath.Join(manager.runtimeDir, "ocr"), componentTestFiles("ocr", "vision"))
 			oldContent, _ := os.ReadFile(oldPath)
 			profile := filepath.Join(filepath.Dir(manager.runtimeDir), "profiles", "login.cookie")
 			writeComponentTestFiles(t, filepath.Dir(profile), map[string][]byte{filepath.Base(profile): []byte("keep-login")})
@@ -289,7 +292,7 @@ func TestStartupCamoufoxFailurePreservesPrevious(t *testing.T) {
 func TestStartupCamoufoxConcurrentAndManualRetry(t *testing.T) {
 	asset, downloads := serveNodeTestArchive(t, makeComponentTestArchive(t, componentTestFiles("camoufox", string(startupTestExecutable(false)))))
 	manager, _, _ := startupTestManager(t, Asset{Version: "previous"})
-	manager.nodePath, _ = exec.LookPath("node")
+	writeComponentTestFiles(t, filepath.Join(manager.runtimeDir, "ocr"), componentTestFiles("ocr", "vision"))
 	manager.EnableStartupCamoufoxSync()
 	manifest := Manifest{Camoufox: map[string]Asset{platformKey(): asset}}
 	started, release, finished := make(chan struct{}), make(chan struct{}), make(chan error, 1)
@@ -332,6 +335,7 @@ func TestStartupCamoufoxConcurrentAndManualRetry(t *testing.T) {
 // TestStartupCamoufoxCancelDownload 验证网络读取中取消可及时返回，且不会登记半个安装结果。
 func TestStartupCamoufoxCancelDownload(t *testing.T) {
 	manager, _, before := startupTestManager(t, Asset{Version: "previous"})
+	writeComponentTestFiles(t, filepath.Join(manager.runtimeDir, "ocr"), componentTestFiles("ocr", "test"))
 	started := make(chan struct{})
 	var count atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

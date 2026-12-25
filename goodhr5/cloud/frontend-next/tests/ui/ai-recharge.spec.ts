@@ -57,7 +57,7 @@ async function mockRecharge(page: Page, options: { trial?: boolean; noActivities
     else if (path === "/api/subscription/plans") data = { plans: [] };
     else if (path === "/api/positions") data = { positions: [] };
     else if (path === "/api/candidates") data = { candidates: [], total: 0 };
-    else if (path === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, system_runtime: { ready: true } };
+    else if (path === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { ready: true } };
     else if (path === "/api/v1/app-update/status") data = { stage: "idle", current_version: "6.2.10.1" };
     else if (path === "/health") data = { ok: true, version: "6.2.10.1" };
     else if (path === "/api/payment/orders" || path === "/api/admin/payment/orders") data = { orders: [{ order_no: "test-paid", order_type: "ai_balance", plan_name: "AI 余额充值", amount_cents: 10000, bonus_amount_cents: 2000, status: "paid" }] };

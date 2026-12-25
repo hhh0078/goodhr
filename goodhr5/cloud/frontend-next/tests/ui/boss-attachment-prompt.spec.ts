@@ -26,7 +26,7 @@ async function mockPromptConfig(page: Page, options: { defaultPromptFailure?: bo
     else if (path === "/api/user-flow") data = { flow: { version: 2, state: "completed", stage: "completed", steps: {} } };
     else if (path === "/api/user-flow/state") data = { state: "completed", steps: {} };
     else if (path === "/api/config/user-ai") data = { config: { model: "qwen-test", enabled: true } };
-    else if (path === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, system_runtime: { ready: true } };
+    else if (path === "/api/v1/runtime/status") data = { version: "6.2.10.1", node_installed: true, camoufox_installed: true, ocr_installed: true, system_runtime: { ready: true } };
     else if (path === "/api/v1/app-update/status") data = { stage: "idle", current_version: "6.2.10.1" };
     else if (path === "/health") data = { ok: true, version: "6.2.10.1" };
     else if (path === "/api/system/default-prompts") data = { prompts: { ...state.config, boss_attachment_basic_prompt: state.config.boss_attachment_basic_prompt || defaultPrompt } };

@@ -126,6 +126,7 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
           data = {
             node_installed: true,
             camoufox_installed: true,
+            ocr_installed: true,
             version: "6.2.10.1",
             platform: "win-x64",
           };
