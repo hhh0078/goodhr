@@ -7,7 +7,7 @@ import {
 
 import { DownloadOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Flex, Progress, Tag, Typography } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudRequest, getToken, localRequest, startRuntimeInstall } from "@/lib/admin-api";
 import { subscribeOnboardingEvents } from "@/lib/onboarding-events";
 import {
@@ -16,6 +16,7 @@ import {
   hasMissingDownloadableRuntime,
   missingRequiredRuntimeURLs,
   requiredRuntimeComponents,
+  runtimeDiskFull,
   waitForRuntimeInstall,
 } from "@/lib/admin-runtime";
 import { reportUserFlow } from "@/lib/user-flow";
@@ -23,6 +24,7 @@ import { reportUserFlow } from "@/lib/user-flow";
 type RequiredRuntimeInstallerProps = {
   /** 首次邀请和其他必要操作先处理，暂缓弹框但不跳过组件检查。 */
   deferred?: boolean;
+  onInstallViewChange: (active: boolean) => void;
   agentBase: string;
   onboardingConfig: any;
   notify: (
@@ -36,6 +38,7 @@ export default function RequiredRuntimeInstaller({
   agentBase,
   onboardingConfig,
   notify,
+  onInstallViewChange,
   deferred = false,
 }: RequiredRuntimeInstallerProps) {
   const [runtime, setRuntime] = useState<any>({});
@@ -75,7 +78,15 @@ export default function RequiredRuntimeInstaller({
   const checkingBrowser = browserCheck && progress.running;
   const browserLabel = checkingBrowser ? "检查中" : "等账号连接";
   useAdminOverlay(visible || (!deferred && (running || checkingSystem)));
+  // 自动安装和失败重试都要露出整个弹框；只缺 Windows 运行库时保留手动操作引导。
+  const installView = visible && (missingDownloadable || running || progress.stage === "failed");
+  useLayoutEffect(() => {
+    if (!installView) return;
+    onInstallViewChange(true);
+    return () => onInstallViewChange(false);
+  }, [installView, onInstallViewChange]);
   const percent = clampPercent(progress?.percent);
+  const diskFull = runtimeDiskFull(error);
   const progressBytes = progress?.received
     ? progress.total > 0
       ? `${formatRuntimeBytes(Number(progress.received))} / ${formatRuntimeBytes(Number(progress.total))}`
@@ -332,10 +343,16 @@ export default function RequiredRuntimeInstaller({
           <Typography.Text strong>
             {browserCheck ? "检查浏览器组件" : runtimeProgressTitle(progress?.stage)}
           </Typography.Text>
-          <Progress percent={percent} />
-          <Typography.Paragraph type="secondary">
-            {progress?.message || "正在准备安装"}
-          </Typography.Paragraph>
+          <Progress
+            percent={percent}
+            status={progress.stage === "failed" ? "exception" : undefined}
+            format={() => `${percent}%`}
+          />
+          {!error || progress.message !== error ? (
+            <Typography.Paragraph type="secondary" style={{ overflowWrap: "anywhere" }}>
+              {progress?.message || "正在准备安装"}
+            </Typography.Paragraph>
+          ) : null}
           {progressBytes ? (
             <Typography.Text type="secondary">{progressBytes}</Typography.Text>
           ) : null}
@@ -344,10 +361,10 @@ export default function RequiredRuntimeInstaller({
       {error ? (
         <Alert
           type="error"
-          title={error}
+          title={diskFull ? "磁盘空间不足，请清理 GoodHR 数据目录所在盘，再点「重试安装」。" : error}
           showIcon
-          style={{ marginTop: 16 }}
-          description={browserCheck && !running ? (
+          style={{ marginTop: 16, overflowWrap: "anywhere" }}
+          description={diskFull ? error : browserCheck && !running ? (
             <Typography.Link href="/download" target="_blank" rel="noreferrer">
               下载新版 GoodHR 本地程序
             </Typography.Link>

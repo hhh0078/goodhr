@@ -2,7 +2,16 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildRuntimeInstallPayload, missingRequiredRuntimeURLs, waitForRuntimeInstall } from "./admin-runtime.ts";
+import { buildRuntimeInstallPayload, missingRequiredRuntimeURLs, runtimeDiskFull, waitForRuntimeInstall } from "./admin-runtime.ts";
+
+test("解压时仅对明确的磁盘空间错误给出清理建议", () => {
+	for (const message of ["解压 Camoufox 失败：There is not enough space on the disk.", "磁盘空间不足。", "write: no space left on device"]) {
+		assert.equal(runtimeDiskFull(message), true);
+	}
+	for (const message of ["", "Failed to fetch", "解压失败：Access is denied.", "The file is not on the disk."]) {
+		assert.equal(runtimeDiskFull(message), false);
+	}
+});
 
 const macArmAsset = { version: "arm", url: "https://example.test/mac-arm.zip", sha256: "a".repeat(64), note: "Apple 芯片" };
 const macIntelAsset = { version: "intel", url: "https://example.test/mac-intel.zip", sha256: "b".repeat(64), note: "Intel 芯片" };

@@ -10,7 +10,7 @@ export function onboardingTargetSelector(step: OnboardingStep, positionId: strin
     "agent-menu": "[data-onboarding='menu-agent-download']",
     "agent-download": "[data-onboarding='onboarding-agent-options']",
     "agent-connect": "[data-onboarding='onboarding-agent-connect']",
-    "runtime-install": "[data-onboarding='runtime-install']",
+    "runtime-install": "",
     "runtime-system": "[data-onboarding='runtime-system-actions']",
     "platform-select": "[data-onboarding='menu-positions']",
     "platform-open": `[data-onboarding='position-start'][data-position-id='${position}']`,

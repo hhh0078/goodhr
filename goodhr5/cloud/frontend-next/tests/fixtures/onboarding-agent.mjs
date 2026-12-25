@@ -43,7 +43,7 @@ function runtimeStatus() {
 /** applyControl 支持测试模拟连接与任务；发布列表默认补测试版本，null 透传真实配置，数组模拟后台发布修复。 */
 async function applyControl(payload) {
   if (payload.reset) state = initialState();
-  for (const key of ["available", "runtimeReady", "systemReady", "loggedIn", "opened", "autoResult", "version", "targetVersion", "pageURL"]) if (Object.hasOwn(payload, key)) state[key] = payload[key];
+  for (const key of ["available", "runtimeReady", "systemReady", "holdInstall", "installProgress", "loggedIn", "opened", "autoResult", "version", "targetVersion", "pageURL"]) if (Object.hasOwn(payload, key)) state[key] = payload[key];
   if (Object.hasOwn(payload, "runtimeAgentReleases")) {
     if (payload.runtimeAgentReleases !== null && payload.runtimeAgentReleases !== "fixture" && !Array.isArray(payload.runtimeAgentReleases)) throw new Error("测试发布列表只接受数组、null 或 fixture");
     state.runtimeAgentReleases = payload.runtimeAgentReleases;
@@ -82,6 +82,12 @@ async function proxyCloud(request, response, url, payload) {
   const text = await upstream.text();
   if (url.pathname === "/api/runtime/config" && upstream.ok) {
     const result = JSON.parse(text);
+    if (state.holdInstall) {
+      result.config.runtime_components = {
+        node_runtime: { "win-x64": { url: "https://example.invalid/node.zip", sha256: "a".repeat(64) } },
+        camoufox: { "win-x64": { url: "https://example.invalid/browser.zip", sha256: "b".repeat(64) } },
+      };
+    }
     if (state.runtimeAgentReleases !== null) {
       result.config.local_agent = Array.isArray(state.runtimeAgentReleases) ? state.runtimeAgentReleases : [{ version: "6.2.10.8", url_win: "https://example.invalid/test-only-agent.exe", url_mac: "https://example.invalid/test-only-agent.pkg", sha256: "a".repeat(64), note: "仅本机协议模拟的测试版本" }];
     }
@@ -111,7 +117,8 @@ async function handleRequest(request, response) {
   }
   if (url.pathname === "/api/v1/runtime/status") return json(response, 200, runtimeStatus());
   if (url.pathname === "/api/v1/runtime/install") {
-    state.installProgress = { running: true, stage: "downloading", percent: 25, message: "教程测试：模拟组件下载", received: 25, total: 100 };
+    state.installProgress = { running: true, stage: "download", percent: 45, message: "教程测试：模拟组件下载", received: 45, total: 100 };
+    if (state.holdInstall) return json(response, 202, { queued: true });
     setTimeout(() => { state.installProgress = { running: true, stage: "installing", percent: 75, message: "教程测试：模拟组件安装" }; }, 600);
     setTimeout(() => { state.runtimeReady = true; state.installProgress = { running: false, stage: "installed", percent: 100, message: "教程测试：组件已准备好" }; }, 1300);
     return json(response, 202, { queued: true });

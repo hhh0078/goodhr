@@ -573,9 +573,22 @@ test("打开平台请求未返回时上一步不提前高亮背后的开始按�
   await expectStep(page, "platform-filter");
 });
 
+/** expectUncoveredDownload 核对组件已自动下载，进度可见且没有遮罩拦截点击。 */
+async function expectUncoveredDownload(page: Page, installer: Locator) {
+  await expect(installer.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "45");
+  await expect(page.getByTestId("onboarding-experience")).toHaveCount(0);
+  await expect(page.locator(".ant-tour-mask:visible")).toHaveCount(0);
+  await installer.getByText("教程测试：模拟组件下载").click({ trial: true });
+}
+
+/** finishInstall 在验证完下载和重试交互后让模拟组件进入就绪状态。 */
+async function finishInstall(request: APIRequestContext) {
+  await agentControl(request, { runtimeReady: true, installProgress: { running: false, stage: "installed", percent: 100 } });
+}
+
 test("本地连接和组件安装只占一个必要弹框，公告更新不盖住教程", async ({ scenario, request }) => {
   const { page } = scenario;
-  await agentControl(request, { available: false, runtimeReady: false });
+  await agentControl(request, { available: false, runtimeReady: false, holdInstall: true });
   await openAdmin(page);
   await expect(page.getByTestId("onboarding-welcome")).toBeVisible();
   await page.getByRole("button", { name: "好，带我跑一遍", exact: true }).click();
@@ -593,8 +606,8 @@ test("本地连接和组件安装只占一个必要弹框，公告更新不盖�
   await expect(installer).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(1);
   await expect(page.getByRole("dialog", { name: /系统公告|更新本地程序|安装本地程序/ })).toHaveCount(0);
-  await expectMaskAround(page, '[data-onboarding="runtime-install"]');
-  await installer.getByRole("button", { name: /安装必要组件$/ }).click();
+  await expectUncoveredDownload(page, installer);
+  await finishInstall(request);
   await expect(installer).not.toBeVisible({ timeout: 15_000 });
   await expectPositionEntry(page);
   const agent = await readAgentState(request);
@@ -603,8 +616,9 @@ test("本地连接和组件安装只占一个必要弹框，公告更新不盖�
 });
 
 for (const changeDuring of ["welcome", "active"] as const) {
-  test(`${changeDuring === "welcome" ? "欢迎阶段" : "教程活动中"}组件从就绪变为缺失，无需刷新就能高亮安装并恢复原进度`, async ({ scenario, request }) => {
+  test(`${changeDuring === "welcome" ? "欢迎阶段" : "教程活动中"}自动安装失败时不遮挡进度和错误，重试后恢复原进度`, async ({ scenario, request }) => {
     const { page, user } = scenario;
+    await page.setViewportSize(changeDuring === "welcome" ? { width: 390, height: 844 } : { width: 1280, height: 720 });
     await openAdmin(page);
     await expect(page.getByTestId("onboarding-welcome")).toBeVisible();
     await expect.poll(async () => (await readAgentState(request)).calls.filter((call: { path: string }) => call.path === "/api/v1/runtime/status").length).toBeGreaterThanOrEqual(3);
@@ -613,28 +627,37 @@ for (const changeDuring of ["welcome", "active"] as const) {
       await expectPositionEntry(page);
     }
     const currentURL = page.url();
-    await agentControl(request, { runtimeReady: false });
+    await agentControl(request, { runtimeReady: false, holdInstall: true });
     if (changeDuring === "welcome") await page.getByRole("button", { name: "好，带我跑一遍", exact: true }).click();
-    await expectStep(page, "runtime-install");
     const installer = page.getByRole("dialog", { name: "准备必要组件", exact: true });
     await expect(installer).toBeVisible();
-    await expectMaskAround(page, '[data-onboarding="runtime-install"]');
-    await expect(page.getByTestId("onboarding-target-loading")).toHaveCount(0);
+    await expectUncoveredDownload(page, installer);
     await expectNoCompletion(page, request, user);
+    const message = "解压 Camoufox 失败：write camoufox-runtime-2600000000/browser/omni.ja: There is not enough space on the disk.";
+    await agentControl(request, { installProgress: { running: false, stage: "failed", percent: 75, message } });
+    await expect(installer.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "75");
+    await expect(installer.getByText("75%", { exact: true })).toBeVisible();
+    await expect(installer.getByText(/磁盘空间不足/)).toBeVisible();
+    await installer.getByText(message, { exact: true }).click({ trial: true });
+    await expect(page.getByTestId("onboarding-experience")).toHaveCount(0);
+    const retry = installer.getByRole("button", { name: "重试安装" });
+    await expect(retry).toBeEnabled();
     await page.screenshot({ path: test.info().outputPath(`runtime-became-missing-${changeDuring}.png`), fullPage: true });
-    await installer.getByRole("button", { name: /安装必要组件$/ }).click();
+    await retry.click();
+    await expectUncoveredDownload(page, installer);
+    await finishInstall(request);
     await expectPositionEntry(page);
     await expect(installer).not.toBeVisible();
     expect(page.url(), "组件修复和恢复教程不能依赖刷新页面").toBe(currentURL);
     const calls = (await readAgentState(request)).calls as { path: string }[];
-    expect(calls.filter((call) => call.path === "/api/v1/runtime/install")).toHaveLength(1);
+    expect(calls.filter((call) => call.path === "/api/v1/runtime/install")).toHaveLength(2);
     expect(calls.filter((call) => call.path === "/api/v1/page/open")).toHaveLength(0);
   });
 }
 
-test("微软运行库缺失时先圈下载和重新检查，再引导安装浏览器组件", async ({ scenario, request }) => {
+test("只缺微软运行库时仍然引导下载和重新检查", async ({ scenario, request }) => {
   const { page, context, user } = scenario;
-  await agentControl(request, { systemReady: false, runtimeReady: false });
+  await agentControl(request, { systemReady: false });
   const attemptedDownloads: string[] = [];
   await context.route("https://example.invalid/test-only-runtime.exe", async (route) => {
     attemptedDownloads.push(route.request().url());
@@ -661,15 +684,11 @@ test("微软运行库缺失时先圈下载和重新检查，再引导安装浏�
   expect((await readAgentState(request)).calls.filter((call: { path: string }) => call.path === "/api/v1/runtime/install")).toHaveLength(0);
   await expectNoCompletion(page, request, user);
   await actions.getByRole("button", { name: "安装或修复后重新检查", exact: true }).click();
-  await expectStep(page, "runtime-install");
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await expectMaskAround(page, '[data-onboarding="runtime-install"]');
-  await installer.getByRole("button", { name: /安装必要组件$/ }).click();
+  await expect(installer).not.toBeVisible();
   await expectPositionEntry(page);
   const calls = (await readAgentState(request)).calls as { path: string }[];
   expect(calls.filter((call) => call.path === "/api/v1/runtime/system-check")).toHaveLength(1);
-  expect(calls.filter((call) => call.path === "/api/v1/runtime/install")).toHaveLength(1);
-  expect(calls.findIndex((call) => call.path === "/api/v1/runtime/system-check")).toBeLessThan(calls.findIndex((call) => call.path === "/api/v1/runtime/install"));
+  expect(calls.filter((call) => call.path === "/api/v1/runtime/install")).toHaveLength(0);
 });
 
 test("关闭的平台不可选，缓存平台关闭后必须重新选择且不能偷换平台", async ({ scenario, request }) => {
@@ -1163,7 +1182,7 @@ test("有公告和可选更新时，欢迎弹框与教程遮罩仍然独占引�
 test("必要升级优先完成，组件安装与教程不会叠加弹框", async ({ scenario, request }) => {
   const { page } = scenario;
   await page.setViewportSize({ width: 390, height: 844 });
-  await agentControl(request, { runtimeReady: false, targetVersion: "6.2.11.0" });
+  await agentControl(request, { runtimeReady: false, holdInstall: true, targetVersion: "6.2.11.0" });
   await page.route("**/api/runtime/config", async (route) => {
     const response = await route.fetch();
     const payload = await response.json();
@@ -1185,8 +1204,8 @@ test("必要升级优先完成，组件安装与教程不会叠加弹框", async
   const installer = page.getByRole("dialog", { name: "准备必要组件", exact: true });
   await expect(installer).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(1);
-  await expectMaskAround(page, '[data-onboarding="runtime-install"]');
-  await installer.getByRole("button", { name: /安装必要组件$/ }).click();
+  await expectUncoveredDownload(page, installer);
+  await finishInstall(request);
   await expectPositionEntry(page);
   const state = await readAgentState(request);
   expect(state.calls.filter((item: { path: string }) => item.path === "/api/v1/app-update/start")).toHaveLength(1);

@@ -267,6 +267,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
     useState(false);
   const [onboardingActivity, setOnboardingActivity] = useState<OnboardingActivity>({ engaged: true, awaitingChoice: true });
   const [criticalUpdateOpen, setCriticalUpdateOpen] = useState(false);
+  const [runtimeInstallerActive, setRuntimeInstallerActive] = useState(false);
   /** handleOnboardingActivity 统一协调教程与非必要弹框，邀请读取期间也避免抢先弹出公告。 */
   const handleOnboardingActivity = useCallback((activity: OnboardingActivity) => {
     setOnboardingActivity((current) => current.engaged === activity.engaged && current.awaitingChoice === activity.awaitingChoice ? current : activity);
@@ -1048,6 +1049,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
           </AdminDialog>
           <RequiredRuntimeInstaller
             agentBase={agentBase}
+            onInstallViewChange={setRuntimeInstallerActive}
             onboardingConfig={onboardingConfig}
             notify={notify}
             deferred={onboardingActivity.awaitingChoice || passwordSetupRequired || teamInvitations.length > 0 || criticalUpdateOpen}
@@ -1079,6 +1081,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
             agentBase={agentBase}
             agentDetected={agentDetected}
             refreshAgent={refreshAgent}
+            installerActive={runtimeInstallerActive}
             blocked={passwordSetupRequired || teamInvitations.length > 0 || confirmState.open || themeOpen || criticalUpdateOpen}
             onActivityChange={handleOnboardingActivity}
           /> : null}

@@ -104,6 +104,11 @@ export async function waitForRuntimeInstall(
 	throw new Error("组件安装等太久了，请查看本地程序日志后重试");
 }
 
+/** runtimeDiskFull 只在系统明确报告空间不足时提示清理磁盘，其他解压错误保留原文。 */
+export function runtimeDiskFull(message: string) {
+	return /there is not enough space on the disk|no space left on device|磁盘空间不足|磁盘已满/i.test(message);
+}
+
 /** formatRuntimeBytes 格式化运行组件下载进度字节数。 */
 export function formatRuntimeBytes(bytes: number) {
 	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
