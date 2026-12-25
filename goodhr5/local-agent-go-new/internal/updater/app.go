@@ -45,21 +45,23 @@ type Progress struct {
 
 // Manager 管理当前唯一应用更新任务。
 type Manager struct {
-	mu              sync.Mutex
-	dataDir         string
-	currentVersion  string
-	requestShutdown func()
-	progress        Progress
-	http            *http.Client
+	mu                sync.Mutex
+	dataDir           string
+	currentVersion    string
+	requestShutdown   func()
+	checkInstallSpace func() error
+	progress          Progress
+	http              *http.Client
 }
 
 // New 创建本地程序更新管理器。
 func New(dataDir string, currentVersion string, requestShutdown func()) *Manager {
 	return &Manager{
-		dataDir:         dataDir,
-		currentVersion:  strings.TrimSpace(currentVersion),
-		requestShutdown: requestShutdown,
-		http:            &http.Client{Timeout: 30 * time.Minute},
+		dataDir:           dataDir,
+		currentVersion:    strings.TrimSpace(currentVersion),
+		requestShutdown:   requestShutdown,
+		checkInstallSpace: checkInstallSpace,
+		http:              &http.Client{Timeout: 30 * time.Minute},
 		progress: Progress{
 			Stage:          "idle",
 			Message:        "等待更新",
@@ -113,6 +115,10 @@ func (m *Manager) Start(request Request) (Progress, error) {
 
 // run 下载更新包并启动系统安装器。
 func (m *Manager) run(ctx context.Context, request Request) {
+	if err := m.checkInstallSpace(); err != nil {
+		m.fail(err)
+		return
+	}
 	packagePath, err := m.download(ctx, request)
 	if err != nil {
 		m.fail(err)
@@ -124,6 +130,16 @@ func (m *Manager) run(ctx context.Context, request Request) {
 	}
 	installerPath, err := prepareInstaller(packagePath)
 	if err != nil {
+		m.fail(err)
+		return
+	}
+	// 下载和解压也会占用安装盘空间；此处失败不能先关闭正在使用的小助手。
+	if err = m.checkInstallSpace(); err != nil {
+		// 只清理本次更新新生成的文件，不触碰程序目录和用户数据。
+		if goruntime.GOOS == "windows" && strings.EqualFold(filepath.Ext(packagePath), ".zip") {
+			_ = os.RemoveAll(strings.TrimSuffix(packagePath, filepath.Ext(packagePath)))
+		}
+		_ = os.Remove(packagePath)
 		m.fail(err)
 		return
 	}
@@ -143,6 +159,16 @@ func (m *Manager) run(ctx context.Context, request Request) {
 		return
 	}
 	m.requestShutdown()
+}
+
+// checkWindowsInstallBytes 以整 MB 向下取整，空间差一个字节也要提醒清理后再更新。
+func checkWindowsInstallBytes(volume string, available uint64) error {
+	const minimumMB = 2048
+	freeMB := available >> 20
+	if freeMB < minimumMB {
+		return fmt.Errorf("%s 盘空间不足。当前可用 %d MB，更新至少需要 2 GB，请再清理 %d MB 后重试。", strings.TrimSuffix(volume, ":"), freeMB, minimumMB-freeMB)
+	}
+	return nil
 }
 
 // download 把更新包保存到本地数据目录，并持续更新下载进度。
@@ -352,21 +378,26 @@ func startInstaller(packagePath string) error {
 		// 等安装器收到打开请求后再退出 Agent，避免 ZIP 仅被解压或启动请求尚未送达。
 		return exec.Command("/usr/bin/open", packagePath).Run()
 	case "windows":
-		script := windowsInstallerScript(packagePath, os.Getpid())
+		executable, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("没能确认原安装目录，请重试更新：%w", err)
+		}
+		script := windowsInstallerScript(packagePath, filepath.Dir(executable), os.Getpid())
 		return exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script).Start()
 	default:
 		return fmt.Errorf("当前系统暂不支持自动启动本地程序安装器")
 	}
 }
 
-// windowsInstallerScript 等待当前主程序完整退出后再安装，避免 Worker 的原生模块仍被占用。
-func windowsInstallerScript(packagePath string, parentPID int) string {
+// windowsInstallerScript 等待主程序完整退出后再原位升级，注册表缺少旧记录时也不能自动改盘。
+func windowsInstallerScript(packagePath, installDir string, parentPID int) string {
 	escapedPath := strings.ReplaceAll(packagePath, "'", "''")
+	escapedDir := strings.ReplaceAll(installDir, "'", "''")
 	return fmt.Sprintf(
 		"$deadline=(Get-Date).AddSeconds(180); "+
 			"while (Get-Process -Id %d -ErrorAction SilentlyContinue) { "+
 			"if ((Get-Date) -ge $deadline) { exit 1 }; Start-Sleep -Milliseconds 200 }; "+
-			"Start-Process -FilePath '%s' -ArgumentList '/SILENT','/NORESTART'",
-		parentPID, escapedPath,
+			"Start-Process -FilePath '%s' -ArgumentList '/SILENT','/NORESTART','/DIR=\"%s\"'",
+		parentPID, escapedPath, escapedDir,
 	)
 }

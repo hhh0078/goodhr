@@ -386,6 +386,12 @@ Windows x64 在 `disk_space_windows.go` 对实际组件目录调用 GetDiskFreeS
 
 ## 13. 本地程序更新流程
 
+**Windows x64 安装盘**：`packaging/GoodHRLocalAgent.iss` 在首次安装时先查 D、B、E，再按字母顺序查其余本地固定盘，最后查 C（沿用用户目录下的 Programs）。逐个检查可用空间和目标目录写入权限，优先第一个至少 3 GB 的盘，否则使用第一个至少 2 GB 的盘。都不符合时提示清理或检查权限。这里的 1 GB 按 1024 MB 计算。此门槛只针对程序本体，第 12 节的组件下载另行预检。
+
+Windows 手动升级保留原位置，不跨盘迁移 `data`。新版小助手通过 `internal/updater/space_windows.go` 在下载前和准备好安装文件后检查当前 exe 所在盘，使用与组件共用的 `internal/system/files/space_windows.go`。静默更新通过 `/DIR` 传入当前程序路径，优先于旧安装记录。安装器在停止进程前复查最终路径，用户更改目录也不能跳过检查。旧版小助手本身不具备退出前预检能力。macOS Apple 芯片和 Intel 由 `space_other.go` 保持原生 pkg 流程，不附加 Windows 的选盘和空间规则。
+
+验证：`go test ./internal/updater ./internal/runtime ./internal/system/files` 检查阈值、下载与退出顺序及安装器规则。Windows 真机另用 `scripts/package-windows.ps1` 编译安装器，在隔离环境验证首选盘不足、无权限、只剩 2 GB、所有盘不足、手动改目录和原位升级，确认未写入其他盘、旧账号数据保留。三端 Go 交叉编译和模拟磁盘不能替代 Windows 安装测试。
+
 ```text
 控制台提交下载地址和目标版本
   -> 比较当前版本
@@ -393,7 +399,7 @@ Windows x64 在 `disk_space_windows.go` 对实际组件目录调用 GetDiskFreeS
   -> 下载更新包并报告进度
   -> 校验下载文件 SHA256
   -> 安全准备 pkg 或 zip 安装器
-  -> 用 macOS 默认安装方式打开
+  -> Windows 复查空间后退出小助手并原位安装，macOS 用系统默认安装方式打开
 ```
 
 本地程序更新与 Node/Camoufox 运行组件更新分开，不能放进同一个管理器。
