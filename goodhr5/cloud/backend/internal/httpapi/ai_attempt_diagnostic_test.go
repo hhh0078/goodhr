@@ -231,6 +231,7 @@ func TestAttemptDetailsCancellationAndLegacyNegotiation(t *testing.T) {
 
 // TestServerFallbackKeepsFourAttemptBudget 验证第二至第四次均使用同一完整备用，且总次数和失败分类保持原规则。
 func TestServerFallbackKeepsFourAttemptBudget(t *testing.T) {
+	logger := testAIRetryLog(t, 4)
 	calls := 0
 	var ended []serverAIAttemptEvent
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -255,6 +256,14 @@ func TestServerFallbackKeepsFourAttemptBudget(t *testing.T) {
 	var failure *serverAIRequestError
 	if !errors.As(err, &failure) || failure.Attempts != 4 || failure.Reason != "model_json_invalid" || calls != 4 || len(ended) != 4 || ended[3].WillRetry || ended[3].BackoffMS != 0 {
 		t.Fatalf("calls=%d ends=%d err=%v", calls, len(ended), err)
+	}
+	if len(logger.queue) != 3 {
+		t.Fatalf("四次失败只能产生三次重试，实际为 %d", len(logger.queue))
+	}
+	for _, from := range []string{"primary", "fallback", "fallback"} {
+		if key := <-logger.queue; key != (aiRetryKey{"model_json_invalid", 200, from, "fallback"}) {
+			t.Fatalf("重试来源不正确 %v", key)
+		}
 	}
 	for i, e := range ended {
 		if e.ServerAttempt != i+1 || e.Reason != "model_json_invalid" {

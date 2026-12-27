@@ -51,6 +51,7 @@ func main() {
 		closeReply = runtime.Close
 		log.Print("GoodHR 自动回复模块已随后台启动")
 	}
+	httpapi.StartAIRetryLog(ctx, httpapi.LoadConfigFromEnv().PostgresDSN)
 	server.StartDailyMaintenance(ctx)
 	httpServer := &http.Server{Addr: addr, Handler: server.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

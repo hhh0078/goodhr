@@ -40,6 +40,25 @@
 
 公共日志只记录尝试次数、状态和固定错误类别，不记录密钥、简历或完整模型原文。
 
+## 异步重试统计
+
+`ai_retry_stats` 从上线后开始累计。下一次请求通过取消检查、余额复核和主备选路，准备发送时才记一次。四次请求最多计三次。冷却期间第一次直接走备用、未发出的重试和最后一次失败均不计。这里的次数不能用来核算备用总费用。
+
+按下列查询查看备用 AI 的重试来源。`primary → fallback` 是主用失败转备用，`fallback → fallback` 是备用自身重试。删除筛选条件可同时查看主用重试。
+
+```sql
+SELECT reason, http_status, from_provider, to_provider, retry_count, last_retry_at
+FROM ai_retry_stats
+WHERE to_provider = 'fallback'
+ORDER BY retry_count DESC, last_retry_at DESC;
+```
+
+- `model_json_invalid` 表示模型正文未按要求输出 JSON，`response_json_invalid` 表示接口返回的 JSON 格式错误，`tool_json_invalid` 表示工具参数格式错误。
+- `timeout` 表示请求或读取超时，`http_status` 结合状态码判断，例如 408/504 超时、429 限流、503 服务不可用。状态码 0 表示未收到 HTTP 响应。
+- `response_empty` 表示空回复，`stream_incomplete` 表示流提前结束，`upstream_error` 表示接口返回错误对象，`upstream_arrearage` 表示上游明确返回欠费错误码，`model_unavailable` 表示主模型标识失效。
+
+请求只尝试投递到容量 1024 的内存队列。后台每秒合并相同原因、状态码和主备去向，用单独的数据库连接原子累加，整批写入限时一秒。队列满、写入失败或进程退出时可能少计。丢弃告警每分钟最多输出一次。统计表不存账号、密钥、简历、提示词或上游原文。
+
 ## 验证
 
 验证使用本地合成上游，未调用真实付费 AI、生产数据库或候选人聊天：

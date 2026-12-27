@@ -14,6 +14,7 @@ import (
 
 // TestCompatibleChatSharesPrimaryCooldown 验证一个账号触发切换后，另一账号的首请求直接走备用。
 func TestCompatibleChatSharesPrimaryCooldown(t *testing.T) {
+	logger := testAIRetryLog(t, 4)
 	var hosts []string
 	service, wallet := embeddingFixture(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		hosts = append(hosts, req.URL.Host)
@@ -37,6 +38,9 @@ func TestCompatibleChatSharesPrimaryCooldown(t *testing.T) {
 		if resp.Code != http.StatusOK || resp.Header().Get("X-GoodHR-AI-Attempts") != account.attempts || !strings.Contains(resp.Body.String(), "score") {
 			t.Fatalf("status=%d attempts=%s body=%s", resp.Code, resp.Header().Get("X-GoodHR-AI-Attempts"), resp.Body.String())
 		}
+	}
+	if len(logger.queue) != 1 || <-logger.queue != (aiRetryKey{"http_status", 400, "primary", "fallback"}) {
+		t.Fatal("冷却期间首次直接走备用不应额外计为重试")
 	}
 	if !slices.Equal(hosts, []string{"upstream.example.com", "fallback.example.com", "fallback.example.com"}) {
 		t.Fatalf("请求路由不正确：%v", hosts)

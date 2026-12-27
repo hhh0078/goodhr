@@ -283,6 +283,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 	route := option.Route
 	usePrimary := true
 	hasFallback := usableAIFallback(option.Fallback)
+	var previousFailure aiRetryKey
 	for attempt := 1; attempt <= serverAIMaxAttempts; attempt++ {
 		if err = request.Context().Err(); err != nil {
 			return nil, err
@@ -382,6 +383,11 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			primaryCtx, cancel := context.WithTimeoutCause(cloned.Context(), 90*time.Second, errDetailPrimaryDeadline)
 			defer cancel()
 			cloned = cloned.WithContext(primaryCtx)
+		}
+		// 退避、余额复核和主备选路全部通过才算重试。首次因冷却直接走备用不计入。
+		if attempt > 1 {
+			previousFailure.to = provider
+			recordAIRetry(previousFailure)
 		}
 		response, callErr := client.Do(timing.trace(cloned))
 		status := 0
@@ -506,6 +512,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			return nil, &serverAIRequestError{Attempts: attempt, Status: status, Reason: reason, Cause: callErr, Detail: event.ErrorDetail}
 		}
 		finish(response, observedReason, "", true, delay)
+		previousFailure = aiRetryKey{reason: observedReason, status: status, from: provider}
+		if invalid {
+			previousFailure.reason = "model_unavailable"
+		} else if strings.EqualFold(event.ErrorCode, "Arrearage") {
+			previousFailure.reason = "upstream_arrearage"
+		}
 		if delay == 0 {
 			continue
 		}
