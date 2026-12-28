@@ -762,11 +762,14 @@ for (const width of [1280, 390]) {
     await expect(retry).toBeInViewport();
     await expect(dialog.getByRole("progressbar")).toHaveCount(0);
     expect(attempts).toBe(0);
+    const authorQr = dialog.getByRole("img", { name: "GoodHR 作者微信二维码" });
+    await expect(authorQr).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`disk-${width}.png`), animations: "disabled" });
     await retry.click();
     await expect(dialog.getByText("45%", { exact: true })).toBeInViewport();
     await expect(page.getByTestId("onboarding-experience")).toBeHidden();
     await expect(dialog.getByText(message)).toHaveCount(0);
+    await expect(authorQr).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`ocr-${width}.png`), animations: "disabled" });
     progress = { stage: "extract", component: "ocr", running: true, percent: 75, message: "正在解压本地文字识别（OCR）" };
     await expect(dialog.getByText("75%", { exact: true })).toBeVisible();
@@ -790,6 +793,39 @@ test("必要组件缺失时不能用遮罩或 Escape 关闭弹窗", async ({ pag
 });
 
 for (const width of [1366, 390]) {
+  test(`浏览器解压失败时在报错下方展示可放大的作者微信 ${width}px`, async ({ page }, testInfo) => {
+    await mockSession(page, { missingRuntime: true, tutorialState: "completed" });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 768 });
+    const message = String.raw`浏览器修补包还没准备好，请重新检查：浏览器更新还没完成，请刷新后台重试：解压 Camoufox 浏览器失败：open D:\下载\GoodHRLocalAgent\data\runtime\camoufox-runtime-1234567890\concrt140.dll: Access is denied.`;
+    await page.route("**/api/v1/runtime/status", route => route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { ok: true, data: {
+        platform: "win-x64", system_runtime: { required: true, ready: true },
+        node_installed: false, camoufox_installed: false, ocr_installed: false,
+        install_progress: { stage: "failed", component: "camoufox", running: false, percent: 76, message },
+      } },
+    }));
+    await page.goto("/admin/accounts");
+    const dialog = page.getByRole("dialog", { name: "准备必要组件" });
+    const error = dialog.getByText(message, { exact: true });
+    const help = dialog.getByText("出现问题别慌", { exact: true });
+    await expect(dialog.getByText(/360、电脑管家.*重试后请立即恢复防护/)).toBeVisible();
+    await expect(dialog.getByText("如果还不行，请添加作者微信，我来免费处理。")).toBeVisible();
+    const qr = dialog.getByRole("img", { name: "GoodHR 作者微信二维码" });
+    const retry = dialog.getByRole("button", { name: "重试安装" });
+    for (const item of [error, help, qr, retry]) await expect(item).toBeInViewport({ ratio: 1 });
+    await expect(qr).toHaveAttribute("src", "/assets/contact/wechat-developer.jpg");
+    await expect(qr).not.toHaveJSProperty("naturalWidth", 0);
+    expect((await help.boundingBox())!.y).toBeGreaterThan((await error.boundingBox())!.y);
+    await page.screenshot({ path: testInfo.outputPath(`install-help-${width}.png`), animations: "disabled" });
+    await qr.click();
+    const preview = page.locator(".ant-image-preview-img");
+    await expect(preview).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+    await expect(retry).toBeEnabled();
+  });
+
   test(`浏览器补丁完成仍缺Node时准确提示并继续安装 ${width}px`, async ({ page }, testInfo) => {
     await mockSession(page, { missingRuntime: true, tutorialState: "completed" });
     await page.setViewportSize({ width, height: 960 });

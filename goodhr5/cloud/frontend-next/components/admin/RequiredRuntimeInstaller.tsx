@@ -6,7 +6,7 @@ import {
 } from "@/components/admin/AdminOverlay";
 
 import { DownloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Flex, Progress, Tag, Typography } from "antd";
+import { Alert, Button, Card, Flex, Image, Progress, Tag, Typography } from "antd";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cloudRequest, getToken, localRequest, startRuntimeInstall } from "@/lib/admin-api";
 import { publishOnboardingEvent, subscribeOnboardingEvents } from "@/lib/onboarding-events";
@@ -20,6 +20,7 @@ import {
   runtimeDiskFull,
   waitForRuntimeInstall,
 } from "@/lib/admin-runtime";
+import { AUTHOR_CONTACT } from "@/lib/author-contact";
 import { reportUserFlow } from "@/lib/user-flow";
 
 type RequiredRuntimeInstallerProps = {
@@ -358,17 +359,40 @@ export default function RequiredRuntimeInstaller({
         </Card>
       ) : null}
       {error ? (
-        <Alert
-          type="error"
-          title={diskFull ? "磁盘空间不足，请清理 GoodHR 数据目录所在盘，再点「重试安装」。" : error}
-          showIcon
-          style={{ marginTop: 16, overflowWrap: "anywhere" }}
-          description={diskFull ? error : browserCheck && !running ? (
-            <Typography.Link href="/download" target="_blank" rel="noreferrer">
-              下载新版 GoodHR 本地程序
-            </Typography.Link>
-          ) : null}
-        />
+        <Flex vertical gap={8} style={{ marginTop: 16 }}>
+          <Alert
+            type="error"
+            title={diskFull ? "磁盘空间不足，请清理 GoodHR 数据目录所在盘，再点「重试安装」。" : error}
+            showIcon
+            style={{ overflowWrap: "anywhere" }}
+            description={diskFull ? error : browserCheck && !running ? (
+              <Typography.Link href="/download" target="_blank" rel="noreferrer">
+                下载新版 GoodHR 本地程序
+              </Typography.Link>
+            ) : null}
+          />
+          <Flex align="center" justify="center" wrap gap={8}>
+            <Flex vertical gap={6} style={{ flex: "1 1 154px" }}>
+              <Typography.Text strong>出现问题别慌</Typography.Text>
+              <Typography.Text>
+                如果确认是 360、电脑管家等杀毒软件拦截了 GoodHR 官网安装包，可临时关闭防护再试。重试后请立即恢复防护。
+              </Typography.Text>
+              <Typography.Text strong>如果还不行，请添加作者微信，我来免费处理。</Typography.Text>
+            </Flex>
+            <Flex vertical align="center">
+              {/* 缩略图聚焦名片中的二维码，点开仍能看到完整微信名片。 */}
+              <Image
+                src={AUTHOR_CONTACT.wechatQrCode}
+                alt={AUTHOR_CONTACT.wechatQrCodeAlt}
+                width={150}
+                height={132}
+                style={{ objectFit: "cover", objectPosition: "center 59%" }}
+                preview={{ cover: false, zIndex: 1900 }}
+              />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>点图放大，微信扫码</Typography.Text>
+            </Flex>
+          </Flex>
+        </Flex>
       ) : null}
       {missingDownloadable ? (
         <Button
@@ -378,7 +402,7 @@ export default function RequiredRuntimeInstaller({
           icon={<DownloadOutlined />}
           loading={running}
           onClick={() => void installRuntime()}
-          style={{ marginTop: 20 }}
+          style={{ marginTop: error ? 8 : 20 }}
         >
           {checkingBrowser ? "正在检查..." : running ? "正在安装..." : error ? "重试安装" : browserCheck ? "连接后自动安装" : "安装必要组件"}
         </Button>
