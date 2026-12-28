@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -152,7 +153,7 @@ func TestScreeningSecondRoundReusesAttemptAndEarlyTime(t *testing.T) {
 	}
 	finished := make(chan error, 1)
 	go func() {
-		finished <- flow.processCandidateAttempt(context.Background(), prepared, &greetingSettingRuntime{}, candidate, &shared.Stats{}, preview.AttemptID)
+		finished <- flow.processCandidateAttempt(context.Background(), prepared, &greetingSettingRuntime{}, preview, &shared.Stats{})
 	}()
 	select {
 	case err := <-finished:
@@ -219,6 +220,123 @@ type screeningBatchRuntime struct {
 // FindCandidates 返回合成卡片，后续详情、关闭和招呼复用既有内存平台桩。
 func (r *screeningBatchRuntime) FindCandidates(context.Context, model.Browser, model.Config, model.CandidateListOptions) ([]model.Candidate, error) {
 	return r.candidates, nil
+}
+
+// cardGreetingRuntime 仅记录列表打招呼的候选人，详情相关调用由原有计数器核对。
+type cardGreetingRuntime struct {
+	screeningBatchRuntime
+	greeted []string
+}
+
+// GreetCandidate 记录实际触发招呼的卡片，测试不操作招聘网站。
+func (r *cardGreetingRuntime) GreetCandidate(_ context.Context, _ model.Browser, _ model.Config, c model.Candidate, _ model.GreetRequest) error {
+	r.greeted = append(r.greeted, c.Name)
+	return nil
+}
+
+// TestCardScoreOnly 通过真实预筛队列和模拟平台验证临界分、跳过、回执和旧岗位兼容性。
+func TestCardScoreOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, options, want   string
+		checkOnly, blocked    bool
+		calls, details, quota int
+	}{
+		{name: "首轮低于等于高于", options: `{"detail_score_threshold":82,"greet_score_threshold":0,"favorite_score_threshold":1}`, want: "等于,高于", calls: 3, quota: 4},
+		{name: "只检查", options: `{"detail_score_threshold":82,"greet_score_threshold":0}`, checkOnly: true, calls: 3},
+		{name: "名额不足", options: `{"detail_score_threshold":82,"greet_score_threshold":0}`, blocked: true, calls: 2, quota: 1},
+		{name: "旧岗位", options: `{"detail_score_threshold":82}`, want: "等于,高于", calls: 5, details: 2, quota: 4},
+		{name: "空值", options: `{"detail_score_threshold":82,"greet_score_threshold":null}`, want: "等于,高于", calls: 5, details: 2, quota: 4},
+		{name: "正常双轮", options: `{"detail_score_threshold":82,"greet_score_threshold":83}`, want: "高于", calls: 5, details: 2, quota: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls, quota atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/auth/me":
+					_, _ = w.Write([]byte(`{"user":{"id":"owner"}}`))
+				case r.URL.Path == "/api/positions/greeting-quota":
+					quota.Add(1)
+					_, _ = fmt.Fprintf(w, `{"ok":true,"allowed":%t,"message":"达到上限","remaining":10}`, !tc.blocked)
+				case strings.Contains(r.URL.Path, "chat/completions"):
+					calls.Add(1)
+					body, _ := io.ReadAll(r.Body)
+					score := 82.0
+					if strings.Contains(string(body), "低于") {
+						score = 81
+					}
+					if strings.Contains(string(body), "高于") {
+						score = 83
+					}
+					screeningJSONReply(w, score, "本地合成评分")
+				default:
+					_, _ = w.Write([]byte(`{"ok":true}`))
+				}
+			}))
+			defer server.Close()
+			flow, p := screeningFlowFixture(t, server.URL)
+			flow.Cloud = cloud.New(server.URL)
+			if err := json.Unmarshal([]byte(tc.options), &p.Position.AIOptions); err != nil {
+				t.Fatal(err)
+			}
+			p.Position.MaxBatches, p.Position.MatchLimit = 1, 3
+			p.Platform.Behavior.NeedsDetail = true
+			if tc.details == 0 {
+				p.Platform.ID = "boss"
+				p.Position.CommonConfig.OutputStructuredResume = true
+			}
+			if !tc.checkOnly {
+				p.Request.EnableGreet = nil
+			}
+			r := &cardGreetingRuntime{}
+			names := []string{"低于", "等于", "高于"}
+			if tc.blocked {
+				// 名额耗尽会取消后续并发预筛，只核对停止前已消费的卡片。
+				names = names[:2]
+			}
+			for i, name := range names {
+				r.candidates = append(r.candidates, model.Candidate{Index: i, Name: name, Fingerprint: fmt.Sprint("card-", i)})
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var stats shared.Stats
+			err := flow.processBatches(ctx, p, r, nil, &stats)
+			flow.finalizeScreeningTask(ctx, p, stats, err)
+			if err != nil || stats.Failed != 0 || stats.Succeeded != len(r.greeted) || strings.Join(r.greeted, ",") != tc.want || int(calls.Load()) != tc.calls || int(quota.Load()) != tc.quota || r.opens != tc.details || r.domReads != tc.details || r.closes != tc.details {
+				t.Fatalf("err=%v stats=%+v 招呼=%v AI=%d 名额=%d 详情打开/读取/关闭=%d/%d/%d", err, stats, r.greeted, calls.Load(), quota.Load(), r.opens, r.domReads, r.closes)
+			}
+			items, err := flow.Store.PendingScreeningRecords(ctx, "owner", 10)
+			if err != nil || len(items) != len(names) {
+				t.Fatalf("记录数=%d 错误=%v", len(items), err)
+			}
+			for _, row := range items {
+				s := row.Snapshot
+				if !s.Completed || s.First.Threshold == nil || *s.First.Threshold != 82 || (tc.details == 0 && (s.Second.Status != "not_executed" || s.Second.Score != nil || s.Second.StartedAt != nil)) {
+					t.Fatalf("首轮阈值或第二轮状态错误：%+v", s)
+				}
+			}
+		})
+	}
+}
+
+// TestCardScoreOnlyRequiresPreview 验证明确的零分、缺失首轮结果、关键词模式不会误发。
+func TestCardScoreOnlyRequiresPreview(t *testing.T) {
+	flow, p := screeningFlowFixture(t, "")
+	if err := json.Unmarshal([]byte(`{"detail_score_threshold":0,"greet_score_threshold":0}`), &p.Position.AIOptions); err != nil {
+		t.Fatal(err)
+	}
+	if !usesCardScoreOnly(p) || p.Position.AIOptions.PreviewThreshold() != 0 {
+		t.Fatal("未保留用户明确填写的 0")
+	}
+	p.Request.EnableGreet = nil
+	r := &cardGreetingRuntime{}
+	var stats shared.Stats
+	if err := flow.processCandidate(context.Background(), p, r, model.Candidate{Fingerprint: "missing"}, &stats); err != nil || stats.Skipped != 1 || len(r.greeted) != 0 || r.opens != 0 {
+		t.Fatalf("没有首轮结果应安全跳过，err=%v stats=%+v", err, stats)
+	}
+	p.Position.CommonConfig.ModeDefault = "keyword"
+	if usesCardScoreOnly(p) || !needsCandidateDetail(p) {
+		t.Fatal("关键词模式必须继续读取简历")
+	}
 }
 
 // TestScreeningGreetingLimitKeepsInFlightResults 验证真正达到招呼上限时，预先并发调用的五份第一轮仍全部保存。

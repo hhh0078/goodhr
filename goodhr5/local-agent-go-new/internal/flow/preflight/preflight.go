@@ -338,9 +338,7 @@ func (c *Checker) checkAI(ctx context.Context, prepared *shared.PreparedTask) er
 	if err != nil {
 		return err
 	}
-	if prepared.Position.AIOptions.GreetScoreThreshold > 0 {
-		config.ScoreThreshold = prepared.Position.AIOptions.GreetScoreThreshold
-	}
+	config.ScoreThreshold = prepared.Position.AIOptions.GreetThresholdOr(config.ScoreThreshold)
 	if strings.TrimSpace(prepared.Position.AIOptions.GreetPrompt) != "" {
 		config.SystemPrompt = prepared.Position.AIOptions.GreetPrompt
 	}

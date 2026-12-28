@@ -41,9 +41,10 @@ func TestKeywordDetailCannotBeSkipped(t *testing.T) {
 
 // TestRequestScoreThresholdFallback 验证索要阈值优先级和默认值。
 func TestRequestScoreThresholdFallback(t *testing.T) {
+	greetThreshold := 75.0
 	position := cloud.PositionSnapshot{
 		AIOptions: cloud.PositionAIOptions{
-			GreetScoreThreshold:   75,
+			GreetScoreThreshold:   &greetThreshold,
 			RequestScoreThreshold: 82,
 		},
 	}

@@ -155,21 +155,7 @@ func candidateDisplayName(candidate model.Candidate) string {
 	return "当前候选人"
 }
 
-// previewScoreThreshold 返回 AI 基础信息预判断的分数阈值。
-func previewScoreThreshold(position cloud.PositionSnapshot) float64 {
-	if position.AIOptions.DetailScoreThreshold > 0 {
-		return position.AIOptions.DetailScoreThreshold
-	}
-	return 60
-}
-
 // greetScoreThreshold 返回 AI 最终打招呼判断的分数阈值。
 func greetScoreThreshold(position cloud.PositionSnapshot) float64 {
-	if position.AIOptions.GreetScoreThreshold > 0 {
-		return position.AIOptions.GreetScoreThreshold
-	}
-	if position.AI.ScoreThreshold > 0 {
-		return position.AI.ScoreThreshold
-	}
-	return 70
+	return ai.DecisionThreshold(position.AI, position)
 }

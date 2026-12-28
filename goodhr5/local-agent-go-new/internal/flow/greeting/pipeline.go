@@ -92,7 +92,7 @@ func (f *Flow) candidatePreviewsWithDone(ctx context.Context, prepared shared.Pr
 							item.Decision = &decision
 							result = &decision
 						}
-						if saveErr := f.finishScreeningRound(ctx, prepared, item.Candidate, item.AttemptID, 1, "ai", started, result, previewScoreThreshold(prepared.Position), err); saveErr != nil {
+						if saveErr := f.finishScreeningRound(ctx, prepared, item.Candidate, item.AttemptID, 1, "ai", started, result, prepared.Position.AIOptions.PreviewThreshold(), err); saveErr != nil {
 							item.Err = saveErr
 							item.Decision = nil
 						}
@@ -190,6 +190,11 @@ func waitCandidatePreview(
 		case <-ticker.C:
 		}
 	}
+}
+
+// usesCardScoreOnly 限定在有首轮 AI 判断的岗位生效，关键词仍按简历正文筛选。
+func usesCardScoreOnly(prepared shared.PreparedTask) bool {
+	return usesCandidatePreview(prepared) && prepared.Position.AIOptions.CardOnly()
 }
 
 // usesCandidatePreview 判断当前岗位是否需要在打开详情前执行 AI 基础预判断。

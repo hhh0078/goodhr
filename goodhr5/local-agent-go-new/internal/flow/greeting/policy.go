@@ -46,10 +46,7 @@ func requestScoreThreshold(position cloud.PositionSnapshot) float64 {
 	if position.AIOptions.RequestScoreThreshold > 0 {
 		return position.AIOptions.RequestScoreThreshold
 	}
-	if position.AIOptions.GreetScoreThreshold > 0 {
-		return position.AIOptions.GreetScoreThreshold
-	}
-	return 70
+	return position.AIOptions.GreetThresholdOr(70)
 }
 
 // candidateInfoAllowed 判断最终 AI 分数是否存在且严格大于索要阈值。

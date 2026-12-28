@@ -2475,7 +2475,7 @@ export default function PositionsPage() {
                               label="打开详情提示词（一般不需要修改）"
                               value={form.open_detail_prompt}
                               defaultValue={defaults.open_detail_prompt}
-                              description="只用于第一次分析，判断候选人是否值得打开详情。普通岗位可以宽松一些，高级岗位可以更严格。"
+                              description="AI 会根据这段提示词和候选人卡片，给出首轮分数。"
                               onChange={(value) =>
                                 setForm({ ...form, open_detail_prompt: value })
                               }
@@ -2484,14 +2484,9 @@ export default function PositionsPage() {
                               layout="vertical"
                               htmlFor="positions-field-8"
                               label={"看详情阈值分"}
-                              extra={
-                                <>
-                                  {" "}
-                                  {
-                                    "首次评分大于等于该值时打开候选人详情。"
-                                  }{" "}
-                                </>
-                              }
+                              extra={form.greet_score_threshold === 0
+                                ? "首轮评分达到这个分数就直接打招呼，低于这个分数就跳过。"
+                                : "首轮评分达到这个分数才打开简历。"}
                               style={{ marginBottom: 0 }}
                             >
                               <InputNumber
@@ -2500,9 +2495,7 @@ export default function PositionsPage() {
                                 onChange={(value) =>
                                   setForm({
                                     ...form,
-                                    detail_score_threshold: Number(
-                                      String(value ?? ""),
-                                    ),
+                                    detail_score_threshold: Number(value ?? 60),
                                   })
                                 }
                                 id="positions-field-8"
@@ -2547,18 +2540,16 @@ export default function PositionsPage() {
                               layout="vertical"
                               htmlFor="positions-field-9"
                               label={"打招呼阈值分"}
-                              extra={
-                                <> {"详情评分大于等于该值时执行打招呼。"} </>
-                              }
+                              extra={form.greet_score_threshold === 0
+                                ? "只看首轮评分，不打开简历，也不收藏或生成简历。需本地程序 6.3.6.2 及以上版本。"
+                                : "详情评分达标就打招呼。填 0 可跳过简历详情，只看首轮评分。"}
                               style={{ marginBottom: 0 }}
                             >
                               <InputNumber
                                 precision={0}
                                 value={form.greet_score_threshold}
                                 onChange={(value) => {
-                                  const nextThreshold = Number(
-                                    String(value ?? ""),
-                                  );
+                                  const nextThreshold = Number(value ?? 70);
                                   setForm({
                                     ...form,
                                     greet_score_threshold: nextThreshold,

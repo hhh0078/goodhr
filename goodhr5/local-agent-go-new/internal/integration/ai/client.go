@@ -131,13 +131,13 @@ func (c *Client) evaluateCandidate(
 	content, err := c.chat(ctx, cfg, []chatMessage{
 		textChatMessage("system", system),
 		textChatMessage("user", user),
-	}, candidateChatOptions("候选人详情评分", position, decisionThreshold(cfg, position), earlyDecision, &completion))
+	}, candidateChatOptions("候选人详情评分", position, DecisionThreshold(cfg, position), earlyDecision, &completion))
 	if err != nil {
 		return Decision{}, err
 	}
 	decision, err := parseDecisionWithStructured(
 		content,
-		decisionThreshold(cfg, position),
+		DecisionThreshold(cfg, position),
 		position.CommonConfig.OutputStructuredResume,
 	)
 	return decision, completion.parseError(withResponseModel(err, cfg.Model))
@@ -154,11 +154,11 @@ func (c *Client) evaluateCandidatePreview(ctx context.Context, cfg cloud.AIConfi
 	content, err := c.chat(ctx, cfg, []chatMessage{
 		textChatMessage("system", candidatePreviewSystemPrompt(position)),
 		textChatMessage("user", candidatePreviewUserPrompt(position, candidate)),
-	}, candidateChatOptions("候选人基础预分析", position, detailDecisionThreshold(position), early, &completion))
+	}, candidateChatOptions("候选人基础预分析", position, position.AIOptions.PreviewThreshold(), early, &completion))
 	if err != nil {
 		return Decision{}, err
 	}
-	decision, err := parseDecision(content, detailDecisionThreshold(position))
+	decision, err := parseDecision(content, position.AIOptions.PreviewThreshold())
 	return decision, completion.parseError(withResponseModel(err, cfg.Model))
 }
 
@@ -197,13 +197,13 @@ func (c *Client) evaluateCandidateVision(
 	content, err := c.chat(ctx, cfg, []chatMessage{
 		textChatMessage("system", candidateSystemPrompt(cfg, position)),
 		{Role: "user", Content: messageContent{Parts: parts}},
-	}, candidateChatOptions("候选人图片评分", position, decisionThreshold(cfg, position), earlyDecision, &completion))
+	}, candidateChatOptions("候选人图片评分", position, DecisionThreshold(cfg, position), earlyDecision, &completion))
 	if err != nil {
 		return Decision{}, err
 	}
 	decision, err := parseDecisionWithStructured(
 		content,
-		decisionThreshold(cfg, position),
+		DecisionThreshold(cfg, position),
 		position.CommonConfig.OutputStructuredResume,
 	)
 	return decision, completion.parseError(withResponseModel(err, cfg.Model))
@@ -641,20 +641,9 @@ func positionRequirement(position cloud.PositionSnapshot) string {
 	return strings.Join(result, "\n")
 }
 
-// detailDecisionThreshold 返回是否打开候选人详情的岗位级分数阈值。
-func detailDecisionThreshold(position cloud.PositionSnapshot) float64 {
-	if position.AIOptions.DetailScoreThreshold > 0 {
-		return position.AIOptions.DetailScoreThreshold
-	}
-	return 60
-}
-
-// decisionThreshold 返回岗位级优先的打招呼分数阈值。
-func decisionThreshold(cfg cloud.AIConfig, position cloud.PositionSnapshot) float64 {
-	threshold := position.AIOptions.GreetScoreThreshold
-	if threshold <= 0 {
-		threshold = cfg.ScoreThreshold
-	}
+// DecisionThreshold 返回岗位级优先的打招呼分数阈值。
+func DecisionThreshold(cfg cloud.AIConfig, position cloud.PositionSnapshot) float64 {
+	threshold := position.AIOptions.GreetThresholdOr(cfg.ScoreThreshold)
 	if threshold <= 0 {
 		threshold = 70
 	}

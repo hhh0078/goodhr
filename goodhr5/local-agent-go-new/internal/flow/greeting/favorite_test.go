@@ -117,7 +117,9 @@ func TestFavoriteThresholdAndGreetingIndependence(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			flow, prepared := newFavoriteTestFlow(t, test.score)
 			prepared.Position.AIOptions.FavoriteScoreThreshold = test.threshold
-			prepared.Position.AIOptions.GreetScoreThreshold = test.greetScore
+			if test.greetScore > 0 {
+				prepared.Position.AIOptions.GreetScoreThreshold = &test.greetScore
+			}
 			prepared.Position.RequiresAI = !test.noAI
 			if test.keyword {
 				prepared.Position.CommonConfig.ModeDefault = "keyword"

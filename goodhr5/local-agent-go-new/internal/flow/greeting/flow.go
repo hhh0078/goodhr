@@ -257,9 +257,9 @@ func (f *Flow) processBatches(ctx context.Context, prepared shared.PreparedTask,
 					prepared.Request.TaskID,
 					candidate,
 					*item.Decision,
-					previewScoreThreshold(prepared.Position),
+					prepared.Position.AIOptions.PreviewThreshold(),
 					"preview",
-					!item.Decision.Accepted,
+					!item.Decision.Accepted || usesCardScoreOnly(prepared),
 				)
 				f.recordScreeningResult(ctx, prepared, stats, result)
 			} else if item.Err != nil {
@@ -301,7 +301,7 @@ func (f *Flow) processBatches(ctx context.Context, prepared shared.PreparedTask,
 						nil,
 					)
 				}
-				candidateErr = f.processCandidateAttempt(ctx, prepared, runtime, candidate, stats, item.AttemptID)
+				candidateErr = f.processCandidateAttempt(ctx, prepared, runtime, item, stats)
 			}
 			if err := resume.complete(ctx, candidate, candidateErr); err != nil {
 				cancelPreviews()
@@ -404,11 +404,13 @@ func candidateBatchLimitReached(maxBatches int, completedBatches int) bool {
 
 // processCandidate 平铺执行基础过滤、详情、OCR、AI、收藏、关闭详情、打招呼和保存结果。
 func (f *Flow) processCandidate(ctx context.Context, prepared shared.PreparedTask, runtime model.Runtime, candidate model.Candidate, stats *shared.Stats) (candidateErr error) {
-	return f.processCandidateAttempt(ctx, prepared, runtime, candidate, stats, "")
+	return f.processCandidateAttempt(ctx, prepared, runtime, candidatePreviewResult{Candidate: candidate}, stats)
 }
 
-// processCandidateAttempt 复用预筛时已持久化的编号执行后续步骤，所有提前退出都保留明确的未进行二轮原因。
-func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.PreparedTask, runtime model.Runtime, candidate model.Candidate, stats *shared.Stats, attemptID string) (candidateErr error) {
+// processCandidateAttempt 沿用卡片、首轮判定及其记录编号，单轮和双轮共用原有发送与回执流程。
+func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.PreparedTask, runtime model.Runtime, item candidatePreviewResult, stats *shared.Stats) (candidateErr error) {
+	candidate, attemptID := item.Candidate, item.AttemptID
+	cardOnly := usesCardScoreOnly(prepared)
 	candidateStartedAt := time.Now()
 	ctx, cancelCandidate := context.WithTimeoutCause(taskCtx, candidateTimeout, ErrCandidateProcessingTimeout)
 	defer cancelCandidate()
@@ -427,7 +429,9 @@ func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.
 		if !prepared.Position.RequiresAI {
 			reason = "当前筛选模式未启用第二轮AI评分"
 		}
-		if candidateErr != nil {
+		if cardOnly {
+			reason = "打招呼阈值为 0，仅按首轮评分筛选，未查看简历"
+		} else if candidateErr != nil {
 			reason = "未进入第二轮或判定未完成：" + candidateErr.Error()
 		}
 		if err := f.completeScreeningAttempt(ctx, attemptID, reason); err != nil {
@@ -443,7 +447,12 @@ func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.
 		return nil
 	}
 	detailMode := model.DetailRecognitionMode(prepared.Platform.ID)
-	needsDetail := needsCandidateDetail(prepared) // 读取旧配置前先保留原有是否查看详情的判断。
+	if cardOnly && (item.Decision == nil || !item.Decision.Accepted || item.Err != nil) {
+		stats.Skipped++
+		f.saveCandidate(ctx, prepared, candidate, "detail_precheck", "skipped", "首轮评分未通过或未完成，已跳过")
+		return nil
+	}
+	needsDetail := !cardOnly && needsCandidateDetail(prepared)
 	prepared.Position.CommonConfig.DetailMode = detailMode
 	prepared.Position.RequiresOCR = false
 	if detailMode == "ai" && !isKeywordMode(prepared.Position) {
@@ -605,7 +614,9 @@ func (f *Flow) processCandidateAttempt(taskCtx context.Context, prepared shared.
 			)
 		}
 	}()
-	if prepared.Position.RequiresAI {
+	if cardOnly {
+		score, hasScore, reason = item.Decision.Score, true, item.Decision.Reason
+	} else if prepared.Position.RequiresAI {
 		shared.ReportCandidateActivity(f.Logger, prepared.Request.TaskID, candidateDisplayName(candidate), "正在判断是否适合打招呼", "running", nil)
 		var decision ai.Decision
 		var decisionErr error
