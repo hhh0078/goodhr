@@ -6,6 +6,57 @@ test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, local
 const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
 
 for (const width of [1440, 390]) {
+  test(`${width}px 旧零值需重新填写才按首轮打招呼，改回正分恢复双轮`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 930 });
+    await mockUniformAdmin(page);
+    let item: Record<string, any> = {
+      id: "legacy-zero", name: "历史岗位", is_open: true, platform_id: "boss", status: "stopped",
+      common_config: { mode_default: "ai" }, keyword_config: { selection: "ai" },
+      ai_config: { detail_score_threshold: 0, greet_score_threshold: 0, position_requirement: "工艺工程师" },
+    };
+    await page.route(/\/api\/positions(?:\?|$)/, async route => {
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (route.request().method() === "POST") {
+        item = { ...item, ...route.request().postDataJSON() };
+        return route.fulfill({ headers, json: { ok: true, position: item } });
+      }
+      return route.fulfill({ headers, json: { positions: [item], total: 1 } });
+    });
+    await page.goto("/admin/positions");
+    const edit = page.locator('[data-position-id="legacy-zero"]').first().getByRole("button", { name: "编辑", exact: true });
+    const dialog = page.getByRole("dialog", { name: "编辑岗位模板", exact: true });
+    const advanced = dialog.getByText("高级设置", { exact: true });
+    const score = dialog.getByLabel("打招呼阈值分", { exact: true });
+    const save = dialog.getByRole("button", { name: /保存修改/ });
+    const active = dialog.getByText(/首轮达到 60 分就直接打招呼/);
+    await edit.click();
+    await advanced.click();
+    await expect(dialog.getByText(/这是旧设置，仍按两轮筛选/)).toBeVisible();
+    await dialog.getByLabel("岗位名称", { exact: true }).fill("只改名称");
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(item.ai_config).toMatchObject({ greet_score_threshold: 0, greet_from_card: false });
+    await edit.click();
+    await advanced.click();
+    await score.clear();
+    await score.blur();
+    await expect(active).toHaveCount(0);
+    await score.fill("0");
+    await score.blur();
+    await expect(active).toBeVisible();
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(item.ai_config).toMatchObject({ greet_score_threshold: 0, greet_from_card: true });
+    await edit.click();
+    await advanced.click();
+    await expect(active).toBeVisible();
+    await score.fill("81");
+    await score.blur();
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(item.ai_config).toMatchObject({ greet_score_threshold: 81, greet_from_card: false });
+  });
+
   test(`${width}px 自动规则回显、增删和手动保存`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 930 });
     const state = await mockUniformAdmin(page);
@@ -78,15 +129,15 @@ for (const width of [1440, 390]) {
     await expect(threshold).toHaveValue("70");
     await threshold.fill("0");
     await threshold.blur();
-    await expect(dialog.getByText(/首轮评分达到这个分数就直接打招呼/)).toBeVisible();
-    const hint = dialog.getByText(/只看首轮评分，不打开简历/);
+    await expect(dialog.getByText(/首轮评分达标就直接打招呼/)).toBeVisible();
+    const hint = dialog.getByText(/首轮达到 60 分就直接打招呼/);
     await expect(hint).toBeVisible();
     await hint.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath(`card-score-${width}.png`), animations: "disabled" });
     await threshold.fill("70");
     await threshold.blur();
     await expect(hint).toHaveCount(0);
-    await expect(dialog.getByText(/填 0 可跳过简历详情/)).toBeVisible();
+    await expect(dialog.getByText(/主动填 0 后，首轮达标就直接打招呼/)).toBeVisible();
     await advanced.click();
     await expect(optimize).toBeVisible();
     await expect(boss).toHaveAccessibleName(/仅 AI 模式可用 AI 识图/);

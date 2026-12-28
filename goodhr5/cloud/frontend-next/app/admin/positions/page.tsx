@@ -725,6 +725,7 @@ export default function PositionsPage() {
             review_prompt: normalizePrompt(form.review_prompt),
             detail_score_threshold: Number(form.detail_score_threshold ?? 60),
             greet_score_threshold: Number(form.greet_score_threshold ?? 70),
+            greet_from_card: form.greet_from_card && form.greet_score_threshold === 0,
             request_score_threshold: Number(
               form.request_score_threshold ?? form.greet_score_threshold ?? 70,
             ),
@@ -2484,9 +2485,9 @@ export default function PositionsPage() {
                               layout="vertical"
                               htmlFor="positions-field-8"
                               label={"看详情阈值分"}
-                              extra={form.greet_score_threshold === 0
-                                ? "首轮评分达到这个分数就直接打招呼，低于这个分数就跳过。"
-                                : "首轮评分达到这个分数才打开简历。"}
+                              extra={form.greet_from_card
+                                ? "首轮评分达标就直接打招呼，低于门槛就跳过。填 0 仍按默认 60 分算。"
+                                : "首轮评分达标才打开简历。填 0 仍按默认 60 分算。"}
                               style={{ marginBottom: 0 }}
                             >
                               <InputNumber
@@ -2540,9 +2541,11 @@ export default function PositionsPage() {
                               layout="vertical"
                               htmlFor="positions-field-9"
                               label={"打招呼阈值分"}
-                              extra={form.greet_score_threshold === 0
-                                ? "只看首轮评分，不打开简历，也不收藏或生成简历。需本地程序 6.3.6.2 及以上版本。"
-                                : "详情评分达标就打招呼。填 0 可跳过简历详情，只看首轮评分。"}
+                              extra={form.greet_from_card
+                                ? `首轮达到 ${form.detail_score_threshold || 60} 分就直接打招呼，不打开简历，也不收藏或生成简历。需本地程序 6.3.6.2 及以上版本。`
+                                : form.greet_score_threshold === 0
+                                  ? "这是旧设置，仍按两轮筛选。想跳过简历详情，请清空后重新填 0。"
+                                  : "默认 70 分。主动填 0 后，首轮达标就直接打招呼，不打开简历。"}
                               style={{ marginBottom: 0 }}
                             >
                               <InputNumber
@@ -2553,6 +2556,7 @@ export default function PositionsPage() {
                                   setForm({
                                     ...form,
                                     greet_score_threshold: nextThreshold,
+                                    greet_from_card: value === 0,
                                     request_score_threshold:
                                       form.request_score_threshold ===
                                       form.greet_score_threshold
@@ -2978,6 +2982,7 @@ function createEmptyForm() {
     review_prompt: "",
     detail_score_threshold: 60,
     greet_score_threshold: 70,
+    greet_from_card: false,
     request_score_threshold: 70,
     favorite_score_threshold: 0,
     output_structured_resume: false,
@@ -3036,6 +3041,7 @@ function formFromItem(
       review_prompt: normalizePrompt(ai.review_prompt),
       detail_score_threshold: Number(ai.detail_score_threshold ?? 60),
       greet_score_threshold: Number(ai.greet_score_threshold ?? 70),
+      greet_from_card: ai.greet_from_card === true && ai.greet_score_threshold === 0,
       request_score_threshold: Number(
         ai.request_score_threshold ?? ai.greet_score_threshold ?? 70,
       ),

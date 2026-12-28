@@ -241,9 +241,11 @@ func TestCardScoreOnly(t *testing.T) {
 		checkOnly, blocked    bool
 		calls, details, quota int
 	}{
-		{name: "首轮低于等于高于", options: `{"detail_score_threshold":82,"greet_score_threshold":0,"favorite_score_threshold":1}`, want: "等于,高于", calls: 3, quota: 4},
-		{name: "只检查", options: `{"detail_score_threshold":82,"greet_score_threshold":0}`, checkOnly: true, calls: 3},
-		{name: "名额不足", options: `{"detail_score_threshold":82,"greet_score_threshold":0}`, blocked: true, calls: 2, quota: 1},
+		{name: "首轮低于等于高于", options: `{"detail_score_threshold":82,"greet_score_threshold":0,"greet_from_card":true,"favorite_score_threshold":1}`, want: "等于,高于", calls: 3, quota: 4},
+		{name: "只检查", options: `{"detail_score_threshold":82,"greet_score_threshold":0,"greet_from_card":true}`, checkOnly: true, calls: 3},
+		{name: "名额不足", options: `{"detail_score_threshold":82,"greet_score_threshold":0,"greet_from_card":true}`, blocked: true, calls: 2, quota: 1},
+		{name: "未主动开启的历史零值", options: `{"detail_score_threshold":82,"greet_score_threshold":0}`, want: "等于,高于", calls: 5, details: 2, quota: 4},
+		{name: "已改回非零", options: `{"detail_score_threshold":82,"greet_score_threshold":83,"greet_from_card":true}`, want: "高于", calls: 5, details: 2, quota: 2},
 		{name: "旧岗位", options: `{"detail_score_threshold":82}`, want: "等于,高于", calls: 5, details: 2, quota: 4},
 		{name: "空值", options: `{"detail_score_threshold":82,"greet_score_threshold":null}`, want: "等于,高于", calls: 5, details: 2, quota: 4},
 		{name: "正常双轮", options: `{"detail_score_threshold":82,"greet_score_threshold":83}`, want: "高于", calls: 5, details: 2, quota: 2},
@@ -321,11 +323,17 @@ func TestCardScoreOnly(t *testing.T) {
 // TestCardScoreOnlyRequiresPreview 验证明确的零分、缺失首轮结果、关键词模式不会误发。
 func TestCardScoreOnlyRequiresPreview(t *testing.T) {
 	flow, p := screeningFlowFixture(t, "")
-	if err := json.Unmarshal([]byte(`{"detail_score_threshold":0,"greet_score_threshold":0}`), &p.Position.AIOptions); err != nil {
+	if err := json.Unmarshal([]byte(`{"detail_score_threshold":0,"greet_score_threshold":0,"greet_from_card":true}`), &p.Position.AIOptions); err != nil {
 		t.Fatal(err)
 	}
-	if !usesCardScoreOnly(p) || p.Position.AIOptions.PreviewThreshold() != 0 {
-		t.Fatal("未保留用户明确填写的 0")
+	if !usesCardScoreOnly(p) || p.Position.AIOptions.PreviewThreshold() != 60 {
+		t.Fatal("仅主动开启单轮时跳过详情，首轮 0 分仍使用原来的 60 分")
+	}
+	for _, raw := range []string{`{"detail_score_threshold":0,"greet_score_threshold":0}`, `{"greet_from_card":true}`, `{"greet_from_card":true,"greet_score_threshold":null}`} {
+		var old cloud.PositionAIOptions
+		if err := json.Unmarshal([]byte(raw), &old); err != nil || old.CardOnly() || old.PreviewThreshold() != 60 || old.GreetThresholdOr(70) != 70 {
+			t.Fatalf("旧岗位或不完整的单轮配置应保留原有双轮默认值：%s", raw)
+		}
 	}
 	p.Request.EnableGreet = nil
 	r := &cardGreetingRuntime{}

@@ -82,23 +82,24 @@ type PositionCommonConfig struct {
 type PositionAIOptions struct {
 	PositionRequirement    string   `json:"position_requirement"`
 	OpenDetailPrompt       string   `json:"open_detail_prompt"`
-	DetailScoreThreshold   *float64 `json:"detail_score_threshold"`
+	DetailScoreThreshold   float64  `json:"detail_score_threshold"`
 	GreetScoreThreshold    *float64 `json:"greet_score_threshold"`
+	GreetFromCard          bool     `json:"greet_from_card,omitempty"`
 	RequestScoreThreshold  float64  `json:"request_score_threshold"`
 	FavoriteScoreThreshold float64  `json:"favorite_score_threshold"` // 默认 0 不收藏；详情 AI 分数严格大于此值时收藏。
 	GreetPrompt            string   `json:"greet_prompt"`
 	ReplyPrompt            string   `json:"reply_prompt"`
 }
 
-// CardOnly 仅在明确填写零分时关闭详情评分，缺少字段或 null 的旧岗位沿用双轮筛选。
+// CardOnly 只有新版表单主动填 0 且保留了零分值时才跳过详情，历史零值不生效。
 func (o PositionAIOptions) CardOnly() bool {
-	return o.GreetScoreThreshold != nil && *o.GreetScoreThreshold == 0
+	return o.GreetFromCard && o.GreetScoreThreshold != nil && *o.GreetScoreThreshold == 0
 }
 
-// PreviewThreshold 统一首轮判定和记录所用分数。单轮允许明确填写 0，双轮保留原有默认值。
+// PreviewThreshold 统一首轮判定和记录所用分数，单轮和双轮都保留原有的 60 分默认值。
 func (o PositionAIOptions) PreviewThreshold() float64 {
-	if n := o.DetailScoreThreshold; n != nil && (*n > 0 || (*n == 0 && o.CardOnly())) {
-		return *n
+	if o.DetailScoreThreshold > 0 {
+		return o.DetailScoreThreshold
 	}
 	return 60
 }
