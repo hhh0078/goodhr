@@ -7,16 +7,20 @@ export type RegistrationDay = {
   download_clicks: number | null;
   registered: number;
   connected: number;
+  runtime_downloads: number | null;
+  runtime_failures: number | null;
   created: number;
   started: number;
   greeted: number;
 };
 export const registrationSeries = [
-  { key: "download_clicks", label: "下载点击", unit: "次", color: "#a7620b" },
+  { key: "download_clicks", label: "安装包点击", unit: "次", color: "#a7620b" },
   { key: "registered", label: "注册账号", unit: "人", color: "#296bbc" },
   { key: "connected", label: "绑定本地程序", unit: "人", color: "#0c8993" },
+  { key: "runtime_downloads", label: "开始下载组件", unit: "人", color: "#4e6992" },
+  { key: "runtime_failures", label: "下载或安装失败", unit: "人", color: "#c12644" },
   { key: "created", label: "创建岗位", unit: "人", color: "#8054a9" },
-  { key: "started", label: "开始打招呼", unit: "人", color: "#d1554d" },
+  { key: "started", label: "开始打招呼", unit: "人", color: "#cd661b" },
   { key: "greeted", label: "打招呼成功", unit: "人", color: "#15834b" },
 ] as const;
 export type SystemStatistics = {
@@ -26,6 +30,7 @@ export type SystemStatistics = {
   funnel: FunnelStep[]; curve: ConsumptionDay[];
   registration_week?: RegistrationDay[];
   download_since?: string;
+  runtime_since?: string;
   platforms: StatisticGroup[]; models: StatisticGroup[]; sources: StatisticGroup[];
   versions: StatisticGroup[]; errors: StatisticGroup[]; blocked: StatisticGroup[];
   warnings: string[];
@@ -98,7 +103,8 @@ export function statisticsCSV(stats: SystemStatistics): string {
     for (const day of stats.registration_week) {
       rows.push([day.date, ...registrationSeries.map(({ key }) => day[key] ?? "未采集")]);
     }
-    if (stats.download_since) rows.push(["下载点击开始采集（北京时间）", shanghaiMinute(stats.download_since)]);
+    if (stats.download_since) rows.push(["安装包点击开始采集（北京时间）", shanghaiMinute(stats.download_since)]);
+    if (stats.runtime_since) rows.push(["组件下载与失败开始采集（北京时间）", shanghaiMinute(stats.runtime_since), "自动下载和手动重试均计入，失败后成功仍保留失败人数"]);
   }
   for (const step of stats.funnel) rows.push(["所选注册批次漏斗", step.label, step.count]);
   rows.push(["消费曲线日期", "金额（元）", "扣费笔数"]);

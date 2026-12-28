@@ -730,6 +730,13 @@ for (const width of [1280, 390]) {
     const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
     const asset = { version: "fixture", url: "https://example.invalid/runtime.zip", sha256: "a".repeat(64) };
     let attempts = 0;
+    const reports: string[][] = [];
+    await page.route("**/api/statistics/runtime-install", (route) => {
+      if (route.request().method() === "OPTIONS") return route.fulfill({ headers, status: 204 });
+      reports.push(Object.keys(route.request().postDataJSON()));
+      // 模拟统计服务暂时不可用，原始报错、手动重试及新手引导都要继续工作。
+      return route.fulfill({ headers, status: width === 390 ? 503 : 204 });
+    });
     const message = "D 盘空间不足。当前可用 85 MB，安装需要 256 MB，请再清理至少 171 MB 后重试安装。";
     let progress = { stage: "failed", component: "", running: false, percent: 0, message };
     await page.route("**/api/runtime/config", route => route.fulfill({ headers, json: { config: { runtime_components: {
@@ -764,9 +771,11 @@ for (const width of [1280, 390]) {
     expect(attempts).toBe(0);
     const authorQr = dialog.getByRole("img", { name: "GoodHR 作者微信二维码" });
     await expect(authorQr).toBeVisible();
+    await expect.poll(() => reports).toEqual([["failure_at"]]);
     await page.screenshot({ path: testInfo.outputPath(`disk-${width}.png`), animations: "disabled" });
     await retry.click();
     await expect(dialog.getByText("45%", { exact: true })).toBeInViewport();
+    await expect.poll(() => reports).toEqual([["failure_at"], ["download_at"]]);
     await expect(page.getByTestId("onboarding-experience")).toBeHidden();
     await expect(dialog.getByText(message)).toHaveCount(0);
     await expect(authorQr).toHaveCount(0);

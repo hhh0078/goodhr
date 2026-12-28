@@ -122,3 +122,28 @@ export function formatRuntimeBytes(bytes: number) {
 	}
 	return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
 }
+
+/** runtimeMilestones 只提取真实下载和失败的时间，不把启动检查、跳过或旧安装误计为新下载。 */
+export function runtimeMilestones(status: any, now = Date.now()) {
+	const progress = status?.install_progress;
+	const stage = progress?.stage;
+	const percent = Number(progress?.percent || 0);
+	const updated = progress?.updated_at ? Date.parse(progress.updated_at) : now;
+	// 下载从 5% 开始。失败会覆盖阶段名，但保留原进度，能识别两次轮询间立即失败的下载。
+	const failed = stage === "failed" && !progress.running;
+	const downloading = ["download", "verify", "extract", "register"].includes(stage)
+		|| (stage === "check" && percent >= 95)
+		|| (failed && (percent >= 5 || Number(progress.received) > 0));
+	// 文件在两次轮询之间装好时，使用本地程序写入的安装时间，不能把每次启动的 installed 当成下载。
+	const installed = Math.max(0, ...["node_runtime", "camoufox", "ocr"].map((key) =>
+		Date.parse(status?.installed_versions?.[key]?.installed_at || "") || 0));
+	const downloadAt = downloading ? updated : installed;
+	// 旧版可能刚装完浏览器、尚未开始补装 Node，缺组件本身不能证明安装失败。
+	const day = Math.floor((now + 8 * 3600000) / 86400000);
+	/** currentStamp 忽略跨北京日的旧进度，服务端还会核对注册和上线时间。 */
+	function currentStamp(value: number) {
+		return value > 0 && Math.floor((value + 8 * 3600000) / 86400000) === day
+			? new Date(value).toISOString() : undefined;
+	}
+	return { download_at: currentStamp(downloadAt), failure_at: failed ? currentStamp(updated) : undefined };
+}

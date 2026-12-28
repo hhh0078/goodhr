@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildRuntimeInstallPayload, hasMissingRequiredRuntime, missingRequiredRuntimeURLs, requiredRuntimeComponents, runtimeDiskFull, waitForRuntimeInstall } from "./admin-runtime.ts";
+import { buildRuntimeInstallPayload, hasMissingRequiredRuntime, missingRequiredRuntimeURLs, requiredRuntimeComponents, runtimeDiskFull, runtimeMilestones, waitForRuntimeInstall } from "./admin-runtime.ts";
 
 test("解压时仅对明确的磁盘空间错误给出清理建议", () => {
 	for (const message of ["解压 Camoufox 失败：There is not enough space on the disk.", "磁盘空间不足。", "write: no space left on device"]) {
@@ -77,4 +77,29 @@ test("只缺 OCR 时安装和教学都不能提前完成，失败原因按原样
 	const failure = { ...status, install_progress: { stage: "failed", component: "ocr", message: "D 盘空间不足，请清理 100 MB" } };
 	await assert.rejects(waitForRuntimeInstall(async () => failure, () => {}), /D 盘空间不足，请清理 100 MB/);
 	assert.equal(hasMissingRequiredRuntime({ ...status, ocr_installed: true }), false);
+});
+
+// 组件轮询可能跨过下载阶段，校验、解压和即时下载失败也能证明已开始。
+test("组件下载统计识别自动安装和失败进度，排除检查、跳过、跨日旧状态", () => {
+	const now = Date.parse("2026-12-28T16:00:01.000Z");
+	const at = new Date(now).toISOString();
+	const before = "2026-12-28T15:59:59.000Z";
+	const empty = { download_at: undefined, failure_at: undefined };
+	for (const stage of ["queued", "idle", "skipped", "check", "space", "installed"]) {
+		assert.deepEqual(runtimeMilestones({ install_progress: { stage, percent: 1 } }, now), empty);
+	}
+	for (const stage of ["download", "verify", "extract", "register"]) {
+		assert.deepEqual(runtimeMilestones({ install_progress: { stage, running: true } }, now), { ...empty, download_at: at });
+	}
+	assert.deepEqual(runtimeMilestones({ install_progress: { stage: "failed", percent: 0 } }, now), { ...empty, failure_at: at });
+	for (const percent of [5, 76]) {
+		assert.deepEqual(runtimeMilestones({ install_progress: { stage: "failed", percent } }, now), { download_at: at, failure_at: at });
+	}
+	assert.deepEqual(runtimeMilestones({ install_progress: { stage: "failed", updated_at: before, percent: 5 } }, now), empty);
+	assert.deepEqual(runtimeMilestones({ installed_versions: { ocr: { installed_at: before } } }, now), empty);
+	assert.deepEqual(runtimeMilestones({
+		install_progress: { stage: "installed", running: false }, node_installed: false,
+		installed_versions: { camoufox: { installed_at: at } },
+	}, now), { ...empty, download_at: at });
+	assert.deepEqual(runtimeMilestones({ installed_versions: { node_runtime: { installed_at: at } } }, now), { ...empty, download_at: at });
 });

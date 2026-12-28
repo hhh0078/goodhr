@@ -324,6 +324,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/agents/ws-status", s.agentWS.Status)
 	mux.HandleFunc("/api/user-flow", s.userFlow.Current)
 	mux.HandleFunc("/api/statistics/download-click", s.systemStatistics.DownloadClick)
+	mux.HandleFunc("/api/statistics/runtime-install", s.systemStatistics.RuntimeInstall)
 	// 注册 AI 配置接口，用于读取用户自定义和最终生效配置。
 	mux.HandleFunc("/api/config/user-ai", s.ai.User)
 	mux.HandleFunc("/api/config/effective-ai", s.ai.Effective)

@@ -197,6 +197,8 @@ function uniformSystemStatistics(empty: boolean, url: URL) {
   const curve = Array.from({ length: curveDays }, (_, index) => ({ date: shanghaiDate(new Date(new Date(`${end}T00:00:00+08:00`).getTime() - (curveDays - index - 1) * 86400000)), amount: empty ? "0.0000" : index === curveDays - 1 ? "12.3456" : (index * 1.2345).toFixed(4), calls: count }));
   const registrationWeek = Array.from({ length: 7 }, (_, index) => ({
     date: shanghaiDate(new Date(new Date(`${end}T00:00:00+08:00`).getTime() - (6 - index) * 86400000)),
+    runtime_downloads: index < 3 ? null : empty ? 0 : [0, 0, 0, 11, 12, 7, 15][index],
+    runtime_failures: index < 3 ? null : empty ? 0 : [0, 0, 0, 2, 1, 0, 3][index],
     download_clicks: index < 2 ? null : empty ? 0 : [0, 0, 4, 10, 8, 17, 12][index],
     registered: empty ? 0 : [8, 15, 11, 18, 20, 16, 29][index],
     connected: empty ? 0 : [5, 12, 7, 12, 16, 11, 17][index],
@@ -206,6 +208,7 @@ function uniformSystemStatistics(empty: boolean, url: URL) {
   }));
   if (start === end) metrics.registered = registrationWeek[6].registered;
   return { ok: true, stats: {
+    runtime_since: `${registrationWeek[3].date}T16:00:00+08:00`,
     registration_week: registrationWeek, download_since: `${registrationWeek[2]?.date ?? end}T14:31:00+08:00`,
     start_date: start, end_date: end, as_of: new Date().toISOString(), metrics, amounts,
     current: { users: empty ? 0 : 1280, positions: empty ? 0 : 832, running_positions: empty ? 0 : 16, resumes: empty ? 0 : 12568, teams: empty ? 0 : 89, bound_users: empty ? 0 : 736 },

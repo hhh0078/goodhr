@@ -17,6 +17,14 @@ type syntheticStatisticsStore struct {
 	clicks *[]string
 }
 
+// RecordRuntime 用合成数据核对上报身份与访问权限。
+func (s syntheticStatisticsStore) RecordRuntime(_ context.Context, email string, _ time.Time, _ runtimeMilestones) error {
+	if s.clicks != nil {
+		*s.clicks = append(*s.clicks, email)
+	}
+	return s.err
+}
+
 // RecordDownload 只记录合成登录身份，用于验证外部参数无法指定其他账号。
 func (s syntheticStatisticsStore) RecordDownload(_ context.Context, email string, _ time.Time) error {
 	if s.clicks != nil {
@@ -137,5 +145,36 @@ func TestSystemStatisticsDownloadClick(t *testing.T) {
 	}
 	if len(clicks) != 2 || clicks[0] != email || clicks[1] != email {
 		t.Fatalf("unexpected click attribution: %v", clicks)
+	}
+}
+
+// TestSystemStatisticsRuntimeAuth 组件统计只归属于网页登录账号，拒绝空记录、非法时间、插件和匿名请求。
+func TestSystemStatisticsRuntimeAuth(t *testing.T) {
+	server := mustNewServer(t)
+	routes := server.Routes()
+	const email = "runtime-stats@example.com"
+	token := loginForTest(t, routes, email)
+	var reports []string
+	server.systemStatistics.store = syntheticStatisticsStore{clicks: &reports}
+	if err := server.auth.store.SaveSession("runtime-extension", Session{Kind: extensionSessionKind, Email: email, ExpiresAt: time.Now().Add(time.Hour)}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	const good = `{"download_at":"2026-12-28T13:00:00Z","email":"other@example.test"}`
+	for _, tc := range []struct {
+		token, body string
+		want        int
+	}{
+		{"", good, 401}, {"runtime-extension", good, 403}, {token, "{}", 400}, {token, `{"failure_at":"bad"}`, 400}, {token, good, 204},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/statistics/runtime-install", strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("status=%d want=%d", rec.Code, tc.want)
+		}
+	}
+	if len(reports) != 1 || reports[0] != email {
+		t.Fatalf("unexpected accepted reports: %v", reports)
 	}
 }

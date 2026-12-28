@@ -1,7 +1,8 @@
 /** 本文件负责新版后台统一访问云端和本地程序接口。 */
 "use client";
 
-import { TOKEN_KEY } from "./api";
+import { apiRequest, TOKEN_KEY } from "./api";
+import { runtimeMilestones } from "./admin-runtime";
 
 const DEFAULT_CLOUD_API_BASE =
   process.env.NODE_ENV === "production"
@@ -126,12 +127,60 @@ export async function fetchCandidateReplyAttachment(candidateID: string, threadI
   return blob;
 }
 
+// 只在本页内合并重复的进度轮询；刷新、多标签页及手动重试由服务端按账号去重。
+let runtimeReport = { token: "", seen: new Map<string, number>() };
+
+/** runtimeObserverToken 在请求前固定身份，存储不可用时仍允许读取本地组件进度。 */
+function runtimeObserverToken(path: string) {
+  if (path !== "/api/v1/runtime/status" && path !== "/api/v1/runtime/install") return "";
+  try { return getToken(); } catch { return ""; }
+}
+
+/** reportRuntimeProgress 异步记录自动安装和手动重试。统计异常时不改变会话，不打断本地安装。 */
+async function reportRuntimeProgress(token: string, status: unknown) {
+  if (!token || token !== getToken()) return;
+  const events = runtimeMilestones(status);
+  if (!events.download_at && !events.failure_at) return;
+  if (token !== runtimeReport.token) runtimeReport = { token, seen: new Map() };
+  const { seen } = runtimeReport;
+  const sent: string[] = [];
+  // 同一次下载可能上报几百个不同的时间，只发送第一次。旧安装时间不应拦截后来的真实下载。
+  const progress = (status as { install_progress?: { stage?: string; updated_at?: string } })?.install_progress;
+  const downloaded = ["installed", "skipped", "idle", "queued"].includes(progress?.stage || "") || !progress;
+  const keys = {
+    download_at: downloaded ? `installed:${events.download_at}` : "downloading",
+    failure_at: `failed:${progress?.updated_at || "legacy"}`,
+  };
+  for (const field of ["download_at", "failure_at"] as const) {
+    if (!events[field]) continue;
+    const key = keys[field];
+    if ((seen.get(key) ?? 0) > Date.now()) {
+      delete events[field];
+      continue;
+    }
+    seen.set(key, Infinity);
+    sent.push(key);
+  }
+  if (!sent.length) return;
+  try {
+    await apiRequest("/api/statistics/runtime-install", {
+      method: "POST", keepalive: true,
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(events),
+    });
+  } catch {
+    // 暂时失败只限制同一事件，不耽误后续失败或重试成功的上报。
+    for (const key of sent) seen.set(key, Date.now() + 10000);
+  }
+}
+
 /** localRequest 统一请求本地程序接口。 */
 export async function localRequest(
   baseURL: string,
   path: string,
   options: RequestOptions = {},
 ) {
+  const reportToken = runtimeObserverToken(path);
   const { body, headers, timeoutMS = 45000, ...rest } = options;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMS);
@@ -149,7 +198,9 @@ export async function localRequest(
             : JSON.stringify(body),
     });
     const data = await parseResponse(response, "本地程序请求失败", false);
-    return data?.data ?? data;
+    const result = data?.data ?? data;
+    if (reportToken) void reportRuntimeProgress(reportToken, result).catch(() => {});
+    return result;
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError")
       throw new Error("本地程序请求超时，请稍后重试");

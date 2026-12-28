@@ -24,9 +24,10 @@ test("导出精度、缺失值及公式安全", () => {
     amounts: { consumption: "90071992547409.1234", net_receipts: "-0.01" }, metrics: { registered: 0 },
     current: {}, current_amounts: {}, funnel: [], curve: [{ date: "2026-11-10", amount: "0.0001", calls: 1 }],
     registration_week: [
-      { date: "2026-11-09", download_clicks: null, registered: 5, connected: 4, created: 3, started: 2, greeted: 1 },
-      { date: "2026-11-10", download_clicks: 0, registered: 0, connected: 0, created: 0, started: 0, greeted: 0 },
+      { date: "2026-11-09", download_clicks: null, registered: 5, connected: 4, runtime_downloads: null, runtime_failures: null, created: 3, started: 2, greeted: 1 },
+      { date: "2026-11-10", download_clicks: 0, registered: 0, connected: 0, runtime_downloads: 0, runtime_failures: 0, created: 0, started: 0, greeted: 0 },
     ],
+    runtime_since: "2026-11-10T02:20:00Z",
     download_since: "2026-11-09T16:01:00Z",
     platforms: [], sources: [], versions: [], errors: [], blocked: [], warnings: ["合成说明"],
     models: [{ name: '=HYPERLINK("https://example.invalid")', count: 1, amount: "0.0001" }],
@@ -37,8 +38,10 @@ test("导出精度、缺失值及公式安全", () => {
   assert.ok(csv.includes("'=HYPERLINK"));
   assert.ok(csv.includes("暂无完整记录"));
   assert.ok(csv.includes('"新注册用户","0"'));
-  assert.ok(csv.includes('"2026-11-09","未采集","5","4","3","2","1"'));
-  assert.ok(csv.includes('"2026-11-10","0","0","0","0","0","0"'));
+  assert.ok(csv.includes('"2026-11-09","未采集","5","4","未采集","未采集","3","2","1"'));
+  assert.ok(csv.includes('"2026-11-10","0","0","0","0","0","0","0","0"'));
   assert.ok(csv.includes("2026-11-10 00:01"));
+  assert.ok(csv.includes("2026-11-10 10:20"));
+  assert.ok(csv.includes("下载或安装失败（人）"));
   assert.ok(!csv.includes("undefined"));
 });

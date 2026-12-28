@@ -20,6 +20,7 @@ type SystemStatistics struct {
 	CurrentAmounts   map[string]string      `json:"current_amounts"`
 	Funnel           []SystemFunnelStep     `json:"funnel"`
 	RegistrationWeek []RegistrationDay      `json:"registration_week,omitempty"`
+	RuntimeSince     *time.Time             `json:"runtime_since,omitempty"`
 	DownloadSince    *time.Time             `json:"download_since,omitempty"`
 	Curve            []SystemConsumptionDay `json:"curve"`
 	Platforms        []SystemStatisticGroup `json:"platforms"`
@@ -47,13 +48,15 @@ type SystemConsumptionDay struct {
 
 // RegistrationDay 统计北京注册日内各自完成动作的账号数，安装包按点击次数计，未采集时返回空值。
 type RegistrationDay struct {
-	Date           string `json:"date"`
-	DownloadClicks *int64 `json:"download_clicks"`
-	Registered     int64  `json:"registered"`
-	Connected      int64  `json:"connected"`
-	Created        int64  `json:"created"`
-	Started        int64  `json:"started"`
-	Greeted        int64  `json:"greeted"`
+	Date             string `json:"date"`
+	DownloadClicks   *int64 `json:"download_clicks"`
+	RuntimeDownloads *int64 `json:"runtime_downloads"`
+	RuntimeFailures  *int64 `json:"runtime_failures"`
+	Registered       int64  `json:"registered"`
+	Connected        int64  `json:"connected"`
+	Created          int64  `json:"created"`
+	Started          int64  `json:"started"`
+	Greeted          int64  `json:"greeted"`
 }
 
 // SystemStatisticGroup 只包含平台、模型或来源等汇总维度，不包含用户邮箱或业务正文。
@@ -64,8 +67,9 @@ type SystemStatisticGroup struct {
 	Metrics map[string]int64 `json:"metrics,omitempty"`
 }
 
-// systemStatisticsStore 分开提供只读统计和单次下载计数，测试可以注入合成数据。
+// systemStatisticsStore 分开提供只读统计和注册日事件计数，测试可以注入合成数据。
 type systemStatisticsStore interface {
+	RecordRuntime(context.Context, string, time.Time, runtimeMilestones) error
 	RecordDownload(context.Context, string, time.Time) error
 	Summary(context.Context, time.Time, time.Time, time.Time) (SystemStatistics, error)
 }

@@ -73,7 +73,7 @@ export default function SystemStatisticsPage() {
             ]} />
           </SectionPanel>
           {!!stats.registration_week?.length && <SectionPanel className={styles.summary}>
-            <RegistrationChart days={stats.registration_week} since={stats.download_since} today={shanghaiDate()} />
+            <RegistrationChart days={stats.registration_week} since={stats.download_since} runtimeSince={stats.runtime_since} today={shanghaiDate()} />
           </SectionPanel>}
           <div className={styles.charts}>
             <SectionPanel><ConsumptionChart days={stats.curve} today={shanghaiDate()} /></SectionPanel>

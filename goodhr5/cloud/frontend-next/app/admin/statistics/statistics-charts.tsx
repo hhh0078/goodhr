@@ -87,8 +87,8 @@ export function StatisticsGroups({ title, groups, money = false }: { title: stri
   </div>;
 }
 
-/** RegistrationChart 按注册日独立展示六项指标，选择日期可对照准确数值，关闭重叠线可单独查看。 */
-export function RegistrationChart({ days, since, today }: { days: RegistrationDay[]; since?: string; today: string }) {
+/** RegistrationChart 按注册日独立展示八项指标，选择日期可对照准确数值，关闭重叠线可单独查看。 */
+export function RegistrationChart({ days, since, runtimeSince, today }: { days: RegistrationDay[]; since?: string; runtimeSince?: string; today: string }) {
   const { svgRef, width } = useChartWidth();
   const [selected, setSelected] = useState(days.length - 1);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -99,7 +99,10 @@ export function RegistrationChart({ days, since, today }: { days: RegistrationDa
   const height = width < 480 ? 200 : 220;
   const left = 16 + String(tick * 4).length * 8, right = 20, top = 15, bottom = height - 32;
   const gap = (width - left - right) / Math.max(1, days.length - 1);
-  const sinceLabel = since ? shanghaiMinute(since) : "";
+  const coverage = [
+    { label: "安装包点击", time: since },
+    { label: "组件下载与失败", time: runtimeSince },
+  ].filter(({ time }) => time && shanghaiMinute(time).slice(0, 10) >= days[0].date);
   /** x 根据日期下标均匀排布七个自然日。 */
   const x = (index: number) => left + index * gap;
   /** y 统一使用从零开始的整数刻度。 */
@@ -118,7 +121,7 @@ export function RegistrationChart({ days, since, today }: { days: RegistrationDa
     </figcaption>
     <div className={styles.weekIntro}>
       <strong>{day.date}{day.date === today ? "（截至现在）" : ""}</strong>
-      <span>只看注册当天。下载按次，其余按账号去重。</span>
+      <span>仅统计注册当天。安装包点击按次，其余按账号去重。</span>
     </div>
     <div className={styles.legend} aria-label="点击指标显示或隐藏折线">
       {registrationSeries.map(({ key, color, label, unit }) => <button key={key} type="button"
@@ -151,7 +154,8 @@ export function RegistrationChart({ days, since, today }: { days: RegistrationDa
     </svg>
     <div className={styles.weekHints}>
       <span>点日期看当天数据，点指标可隐藏或显示折线。</span>
-      {sinceLabel && sinceLabel.slice(0, 10) >= days[0].date && <span>下载点击从 {sinceLabel} 开始记录，此前用“—”表示。</span>}
+      <span>组件自动下载和手动重试都算，重试成功仍保留失败人数。</span>
+      {!!coverage.length && <span>{coverage.map(({ label, time }) => `${label}从 ${shanghaiMinute(time!)} 起统计`).join("，")}，此前显示“—”。</span>}
     </div>
   </figure>;
 }

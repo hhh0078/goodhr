@@ -64,7 +64,7 @@
 .weekIntro { margin: 6px 0 12px; }
 .weekIntro strong { color: var(--goodhr-text); font-weight: 600; }
 .weekHints { margin-top: 8px; justify-content: space-between; }
-.legend { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.legend { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
 .legend button { appearance: none; border: none; text-align: left; padding: 6px 8px; background: transparent; border-radius: 6px; font: inherit; color: var(--goodhr-text); cursor: pointer; }
 .legend button:hover { background: var(--goodhr-primary-soft); }
 .legend button[aria-pressed="false"] { opacity: .55; }
@@ -74,5 +74,5 @@
 .legend b { display: flex; align-items: baseline; gap: 4px; margin: 2px 0 0 15px; font-size: 20px; font-variant-numeric: tabular-nums; font-weight: 600; }
 .dayTarget { cursor: pointer; }
 .dayTarget:focus-visible, .legend button:focus-visible { outline: 2px solid var(--goodhr-primary); outline-offset: -2px; }
-@media (max-width: 960px) { .legend { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 599px) { .legend button { padding: 2px 0; } .legend b { font-size: 17px; } }
+@media (max-width: 1320px) { .legend { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 599px) { .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); } .legend button { padding: 2px 0; } .legend b { font-size: 17px; } }

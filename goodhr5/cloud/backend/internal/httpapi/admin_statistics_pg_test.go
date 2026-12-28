@@ -343,6 +343,7 @@ func TestSystemStatisticsRegistrationWeek(t *testing.T) {
 	start := aiUsageDay(time.Date(2026, 12, 27, 16, 0, 0, 0, time.UTC))
 	now := start.Add(12 * time.Hour)
 	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0140_registration_download_clicks.sql'`, start.Add(-time.Hour))
+	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0141_registration_runtime_events.sql'`, start.AddDate(0, 0, 1))
 	statisticsTestExec(t, db, `INSERT INTO system_daily_stats(stat_date,processed_resume_count) VALUES('2026-12-28',17)`)
 	for email, created := range map[string]time.Time{
 		"active@example.test": start, "blocked@example.test": start, "receipt@example.test": start,
@@ -423,5 +424,69 @@ func TestSystemStatisticsDownloadUpgrade(t *testing.T) {
 	}
 	if oldCoverage != newCoverage || oldDaily != newDaily {
 		t.Fatal("下载统计改变了已有的统计记录")
+	}
+}
+
+// TestSystemStatisticsRuntime 验证注册日归属、并发去重、失败后成功保留、切换账号旧状态以及采集时间边界。
+func TestSystemStatisticsRuntime(t *testing.T) {
+	db := statisticsPostgresFixture(t)
+	ctx := context.Background()
+	store := postgresSystemStatistics{db: db}
+	day := aiUsageDay(time.Date(2026, 12, 28, 16, 0, 0, 0, time.UTC))
+	now := day.Add(3 * time.Hour)
+	since := day.Add(time.Hour)
+	prev := day.Add(-time.Second)
+	early := day.Add(30 * time.Minute)
+	future := now.Add(time.Hour)
+	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0141_registration_runtime_events.sql'`, since)
+	for email, registered := range map[string]time.Time{
+		"first@example.test": day, "second@example.test": day, "old@example.test": prev, "switch@example.test": now,
+	} {
+		statisticsTestExec(t, db, `INSERT INTO users(email,created_at) VALUES($1,$2)`, email, registered)
+	}
+	results := make(chan error, 6)
+	for i := 0; i < 6; i++ {
+		go func() {
+			results <- store.RecordRuntime(ctx, "first@example.test", now, runtimeMilestones{Download: &since, Failure: &now})
+		}()
+	}
+	for i := 0; i < 6; i++ {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		email            string
+		download, failed *time.Time
+	}{
+		{"old@example.test", &now, &now}, {"switch@example.test", &since, &since},
+		{"second@example.test", &early, &future}, {"second@example.test", &now, nil},
+		{"first@example.test", &now, nil},
+	} {
+		if err := store.RecordRuntime(ctx, tc.email, now, runtimeMilestones{tc.download, tc.failed}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	statisticsTestExec(t, db, `INSERT INTO user_flow_events(user_id,event_key,source,status)
+		SELECT id,'runtime_ready','runtime_installer','completed' FROM users WHERE email='first@example.test'`)
+	var events int
+	if err := db.QueryRow(`SELECT count(*) FROM user_flow_events WHERE source='registration_runtime'`).Scan(&events); err != nil || events != 3 {
+		t.Fatalf("reports=%d err=%v", events, err)
+	}
+	r, err := store.Summary(ctx, day, day.AddDate(0, 0, 1), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := r.RegistrationWeek[6]
+	if r.RuntimeSince == nil || !r.RuntimeSince.Equal(since) || d.RuntimeDownloads == nil || *d.RuntimeDownloads != 2 || d.RuntimeFailures == nil || *d.RuntimeFailures != 1 || r.RegistrationWeek[5].RuntimeFailures != nil || r.RegistrationWeek[5].RuntimeDownloads != nil {
+		t.Fatalf("runtime statistics %+v", r.RegistrationWeek)
+	}
+	next, err := store.Summary(ctx, day, day.AddDate(0, 0, 2), now.AddDate(0, 0, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := next.RegistrationWeek[6]
+	if zero.RuntimeFailures == nil || *zero.RuntimeFailures != 0 || zero.RuntimeDownloads == nil || *zero.RuntimeDownloads != 0 {
+		t.Fatal("missing real zeros")
 	}
 }

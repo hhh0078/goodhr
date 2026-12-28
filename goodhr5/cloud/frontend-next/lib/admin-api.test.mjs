@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import ts from "typescript";
 
 const source = await readFile(new URL("./admin-api.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText.replace('from "./api"', `from ${JSON.stringify(new URL("./api.ts", import.meta.url).href)}`);
+const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText.replace('from "./api"', `from ${JSON.stringify(new URL("./api.ts", import.meta.url).href)}`).replace('from "./admin-runtime"', `from ${JSON.stringify(new URL("./admin-runtime.ts", import.meta.url).href)}`);
 let moduleSequence = 0;
 const detectCacheKey = "goodhr5_local_agent_detect_cache";
 const portCacheKey = "goodhr5_local_agent_port";
@@ -257,7 +257,9 @@ test("会话同步失败或启动检查未完成时禁止继续打开，在线�
       };
       await assert.rejects(api.openLocalPage("http://127.0.0.1:43139", {}));
       assert.equal(paths.includes("/api/v1/page/open"), false);
-      assert.equal(paths.length, mode === "unauthorized" ? 1 : 2);
+      const runtimeReports = paths.filter((path) => path === "/api/statistics/runtime-install");
+      assert.equal(runtimeReports.length, mode === "failed" ? 1 : 0);
+      assert.equal(paths.length - runtimeReports.length, mode === "unauthorized" ? 1 : 2);
     });
   }
 });
@@ -275,4 +277,38 @@ test("组件等待期间退出或切换账号不会继续打开浏览器", async
       assert.deepEqual(paths, ["/api/v1/cloud/session", "/api/v1/runtime/status"]);
     });
   }
+});
+
+// 高并发进度读取不重复上报，不泄漏安装信息，也不等待云端统计响应。
+test("自动下载和手动重试都按账号上报，统计失败不影响本地请求，切换账号时丢弃旧响应", async () => {
+  await withFakeAgent("43139", { storage: { goodhr5_access_token: "first" } }, async (api, _calls, values) => {
+    let progress = { stage: "download", running: true, percent: 30 };
+    const reports = [];
+    let switchUser = false;
+    globalThis.fetch = async (url, options) => {
+      if (new URL(url).pathname === "/api/statistics/runtime-install") {
+        reports.push({ token: options.headers.Authorization, keys: Object.keys(JSON.parse(options.body)) });
+        if (reports.length === 1) return new Promise(() => {});
+        throw new Error("synthetic offline");
+      }
+      if (switchUser) values.set("goodhr5_access_token", "second");
+      return Response.json({ ok: true, data: { install_progress: { ...progress, message: "private path" } } });
+    };
+    const base = "http://127.0.0.1:43139";
+    const endpoint = "/api/v1/runtime/status";
+    await Promise.all(Array.from({ length: 8 }, () => api.localRequest(base, endpoint)));
+    progress = { stage: "failed", running: false, percent: 76 };
+    await api.localRequest(base, endpoint);
+    await api.localRequest(base, endpoint);
+    switchUser = true;
+    await api.localRequest(base, endpoint);
+    assert.deepEqual(reports, [
+      { token: "Bearer first", keys: ["download_at"] },
+      { token: "Bearer first", keys: ["failure_at"] },
+    ]);
+    switchUser = false;
+    progress = { stage: "download", running: true, percent: 10 };
+    await api.localRequest(base, "/api/v1/runtime/install", { method: "POST" });
+    assert.deepEqual(reports.at(-1), { token: "Bearer second", keys: ["download_at"] });
+  });
 });
