@@ -12,7 +12,18 @@ import (
 )
 
 // syntheticStatisticsStore 返回合成汇总或合成错误，不提供用户明细。
-type syntheticStatisticsStore struct{ err error }
+type syntheticStatisticsStore struct {
+	err    error
+	clicks *[]string
+}
+
+// RecordDownload 只记录合成登录身份，用于验证外部参数无法指定其他账号。
+func (s syntheticStatisticsStore) RecordDownload(_ context.Context, email string, _ time.Time) error {
+	if s.clicks != nil {
+		*s.clicks = append(*s.clicks, email)
+	}
+	return s.err
+}
 
 // Summary 实现隔离测试存储并返回精确金额。
 func (s syntheticStatisticsStore) Summary(_ context.Context, start, end, now time.Time) (SystemStatistics, error) {
@@ -95,5 +106,36 @@ func TestSystemStatisticsAuthorization(t *testing.T) {
 		if resp.Code < 500 || strings.Contains(resp.Body.String(), `"stats"`) {
 			t.Fatalf("read failure became zero statistics: %s", resp.Body)
 		}
+	}
+}
+
+// TestSystemStatisticsDownloadClick 验证只接受网页登录态，重复点击逐次计数且不信任外部账号、日期或次数。
+func TestSystemStatisticsDownloadClick(t *testing.T) {
+	server := mustNewServer(t)
+	routes := server.Routes()
+	const email = "registered@example.com"
+	token := loginForTest(t, routes, email)
+	var clicks []string
+	server.systemStatistics.store = syntheticStatisticsStore{clicks: &clicks}
+	if err := server.auth.store.SaveSession("ext-download", Session{Kind: extensionSessionKind, Email: email, ExpiresAt: time.Now().Add(time.Hour)}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, token string
+		status        int
+	}{
+		{"GET", token, 405}, {"POST", "", 401}, {"POST", "ext-download", 403},
+		{"POST", token, 204}, {"POST", token, 204},
+	} {
+		req := httptest.NewRequest(tc.method, "/api/statistics/download-click", strings.NewReader(`{"email":"wrong@example.test","count":1000,"date":"2025-01-01"}`))
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Fatalf("download click status %d want %d", rec.Code, tc.status)
+		}
+	}
+	if len(clicks) != 2 || clicks[0] != email || clicks[1] != email {
+		t.Fatalf("unexpected click attribution: %v", clicks)
 	}
 }

@@ -7,7 +7,7 @@ import { useAdmin } from "@/components/admin/AdminApp";
 import { EmptyState, PageHeader, SectionPanel } from "@/components/admin/AdminUI";
 import { cloudRequest } from "@/lib/admin-api";
 import { amountLabels, currentAmountLabels, currentLabels, metricLabels, periodOptions, shanghaiDate, statisticRate, statisticsCSV, type SystemStatistics } from "@/lib/system-statistics";
-import { ConsumptionChart, StatisticsFunnel, StatisticsGroups, StatisticsMetrics } from "./statistics-charts";
+import { ConsumptionChart, RegistrationChart, StatisticsFunnel, StatisticsGroups, StatisticsMetrics } from "./statistics-charts";
 import styles from "./page.module.css";
 
 /** SystemStatisticsPage 以今天为默认范围读取全站数据，筛选变更时丢弃过期响应。 */
@@ -72,6 +72,9 @@ export default function SystemStatisticsPage() {
               { label: "成功打招呼", value: stats.metrics.greeted, note: "岗位上报的成功次数" },
             ]} />
           </SectionPanel>
+          {!!stats.registration_week?.length && <SectionPanel className={styles.summary}>
+            <RegistrationChart days={stats.registration_week} since={stats.download_since} today={shanghaiDate()} />
+          </SectionPanel>}
           <div className={styles.charts}>
             <SectionPanel><ConsumptionChart days={stats.curve} today={shanghaiDate()} /></SectionPanel>
             <SectionPanel><StatisticsFunnel steps={stats.funnel} start={stats.start_date} end={stats.end_date} /></SectionPanel>

@@ -10,7 +10,7 @@ import (
 	"github.com/lib/pq"
 )
 
-// postgresSystemStatistics 仅查询云端业务表，不访问本地浏览器或招聘平台。
+// postgresSystemStatistics 只访问云端统计和业务记录，不访问本地浏览器或招聘平台。
 type postgresSystemStatistics struct {
 	db      *sql.DB
 	runtime *RedisPositionLogStore
@@ -37,6 +37,9 @@ func (s *postgresSystemStatistics) Summary(ctx context.Context, start, end, now 
 		return r, err
 	}
 	if err = statisticsFunnel(ctx, tx, &r, start, end); err != nil {
+		return r, err
+	}
+	if err = statisticsRegistrationWeek(ctx, tx, &r, end, now); err != nil {
 		return r, err
 	}
 	curveStart := start
@@ -338,7 +341,7 @@ func statisticsCoverage(ctx context.Context, tx *sql.Tx, r *SystemStatistics, st
 		return nil
 	}
 	var since time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT MAX(complete_from) FROM system_stat_coverage`).Scan(&since); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT MAX(complete_from) FROM system_stat_coverage WHERE kind<>'registration_download'`).Scan(&since); err != nil {
 		return err
 	}
 	if start.Before(since) {

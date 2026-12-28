@@ -327,3 +327,71 @@ func TestSystemStatisticsPostgresRetireFacts(t *testing.T) {
 		t.Fatal("normal runtime events were copied into statistics")
 	}
 }
+
+// TestSystemStatisticsRegistrationWeek 验证按注册当日独立去重、跨日、失败、已取消招呼以及下载缺失和真实零值。
+func TestSystemStatisticsRegistrationWeek(t *testing.T) {
+	db := statisticsPostgresFixture(t)
+	ctx := context.Background()
+	store := postgresSystemStatistics{db: db}
+	start := aiUsageDay(time.Date(2026, 12, 27, 16, 0, 0, 0, time.UTC))
+	now := start.Add(12 * time.Hour)
+	statisticsTestExec(t, db, `UPDATE system_stat_coverage SET complete_from=$1 WHERE kind='registration_download'`, start.Add(-time.Hour))
+	statisticsTestExec(t, db, `INSERT INTO system_daily_stats(stat_date,processed_resume_count) VALUES('2026-12-28',17)`)
+	for email, created := range map[string]time.Time{
+		"active@example.test": start, "blocked@example.test": start, "receipt@example.test": start,
+		"old@example.test": start.Add(-time.Second), "future@example.test": now.Add(time.Hour),
+	} {
+		statisticsTestExec(t, db, `INSERT INTO users(email,created_at) VALUES($1,$2)`, email, created)
+		if err := store.RecordDownload(ctx, email, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.RecordDownload(ctx, "active@example.test", now); err != nil {
+		t.Fatal(err)
+	}
+	statisticsTestExec(t, db, `
+		INSERT INTO user_flow_events(user_id,event_key,source,status,metadata,created_at)
+		SELECT u.id,f.key,f.source,f.status,f.metadata::jsonb,$1::timestamptz
+		FROM users u CROSS JOIN (VALUES
+		 ('active','agent_detected','frontend_agent_probe','completed','{}'),
+		 ('active','agent_detected','frontend_agent_probe','completed','{}'),
+		 ('active','position_created','cloud_backend','completed','{}'),
+		 ('active','position_created','cloud_backend','completed','{"is_new":true}'),
+		 ('active','position_started','position_start','completed','{}'),
+		 ('active','position_started','local_agent','completed','{"greeting":true}'),
+		 ('active','first_greet_success','local_agent','completed','{}'),
+		 ('active','first_greet_success','local_agent','completed','{}'),
+		 ('blocked','agent_detected','frontend_agent_probe','blocked','{}'),
+		 ('blocked','position_created','cloud_backend','completed','{"is_new":false}'),
+		 ('blocked','position_started','position_start','blocked','{}'),
+		 ('blocked','position_started','local_agent','completed','{"greeting":false}'),
+		 ('blocked','first_greet_success','local_agent','blocked','{}'),
+		 ('old','position_started','position_start','completed','{}'),
+		 ('old','agent_detected','frontend_agent_probe','completed','{}'),
+		 ('receipt','position_started','local_agent','completed','{"greeting":true}')
+		) f(account,key,source,status,metadata) WHERE u.email=f.account||'@example.test'`, start)
+	statisticsTestExec(t, db, `
+		INSERT INTO greeting_quota_entries(user_id,attempt_id,position_id,business_day,state)
+		SELECT id, n::text,'test','2026-12-28',CASE WHEN email='blocked@example.test' THEN 'cancel' ELSE 'sent' END
+		FROM users CROSS JOIN generate_series(1,2) n`)
+	statisticsTestExec(t, db, `INSERT INTO greeting_quota_entries(user_id,attempt_id,position_id,business_day,state)
+		SELECT id,'pending','test','2026-12-28','reserved' FROM users WHERE email='blocked@example.test'`)
+	r, err := store.Summary(ctx, start, start.AddDate(0, 0, 1), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := r.RegistrationWeek
+	if len(days) != 7 || days[0].Date != "2026-12-22" || days[4].DownloadClicks != nil ||
+		days[5].Registered != 1 || days[5].Connected != 0 || days[5].Started != 0 || days[5].Greeted != 0 || days[5].DownloadClicks == nil || *days[5].DownloadClicks != 0 {
+		t.Fatalf("wrong week or missing coverage: %+v", days)
+	}
+	clicks := int64(4)
+	want := RegistrationDay{Date: "2026-12-28", DownloadClicks: &clicks, Registered: 3, Connected: 1, Created: 1, Started: 2, Greeted: 2}
+	if !reflect.DeepEqual(days[6], want) || r.Metrics["processed_resumes"] != 17 {
+		t.Fatalf("wrong daily counts: %+v", days[6])
+	}
+	previous, err := store.Summary(ctx, start.AddDate(0, 0, -30), start, now)
+	if err != nil || len(previous.RegistrationWeek) != 7 || previous.RegistrationWeek[6].Date != "2026-12-27" {
+		t.Fatalf("wrong week after date change: %v", err)
+	}
+}

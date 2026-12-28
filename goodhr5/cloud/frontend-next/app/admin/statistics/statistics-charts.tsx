@@ -2,7 +2,7 @@
 "use client";
 import { Empty, Tooltip, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { dimensionLabel, statisticRate, type ConsumptionDay, type FunnelStep, type StatisticGroup } from "@/lib/system-statistics";
+import { dimensionLabel, registrationSeries, shanghaiMinute, statisticRate, type RegistrationDay, type ConsumptionDay, type FunnelStep, type StatisticGroup } from "@/lib/system-statistics";
 import styles from "./page.module.css";
 
 /** StatisticsMetrics 展示紧凑汇总数字，未知与实际零严格区分。 */
@@ -14,8 +14,8 @@ export function StatisticsMetrics({ items }: { items: Array<{ label: string; val
   </div>)}</div>;
 }
 
-/** ConsumptionChart 按真实日消费金额绘制折线，包含零值与单点，精确金额通过提示和下方数字展示。 */
-export function ConsumptionChart({ days, today }: { days: ConsumptionDay[]; today: string }) {
+/** useChartWidth 通过容器宽度调整折线图刻度，兼容手机和折叠侧栏。 */
+function useChartWidth() {
   const svgRef = useRef<SVGSVGElement>(null);
   const [width, setWidth] = useState(720);
   useEffect(() => {
@@ -24,6 +24,12 @@ export function ConsumptionChart({ days, today }: { days: ConsumptionDay[]; toda
     observer.observe(svgRef.current);
     return () => observer.disconnect();
   }, []);
+  return { svgRef, width };
+}
+
+/** ConsumptionChart 按真实日消费金额绘制折线，包含零值与单点，精确金额通过提示和下方数字展示。 */
+export function ConsumptionChart({ days, today }: { days: ConsumptionDay[]; today: string }) {
+  const { svgRef, width } = useChartWidth();
   const height = width < 400 ? 220 : 250, left = 62, right = 22, top = 20, bottom = 40;
   const values = days.map((day) => Number(day.amount));
   const max = Math.max(...values, 0) || 1;
@@ -79,4 +85,73 @@ export function StatisticsGroups({ title, groups, money = false }: { title: stri
       <div className={styles.groupTrack}><div style={{ width: `${(money ? Number(group.amount || 0) : group.count) / max * 100}%` }} /></div>
     </li>)}</ul>}
   </div>;
+}
+
+/** RegistrationChart 按注册日独立展示六项指标，选择日期可对照准确数值，关闭重叠线可单独查看。 */
+export function RegistrationChart({ days, since, today }: { days: RegistrationDay[]; since?: string; today: string }) {
+  const { svgRef, width } = useChartWidth();
+  const [selected, setSelected] = useState(days.length - 1);
+  const [hidden, setHidden] = useState<string[]>([]);
+  const day = days[selected];
+  const visible = registrationSeries.filter(({ key }) => !hidden.includes(key));
+  const peak = Math.max(0, ...visible.flatMap(({ key }) => days.map((item) => item[key] ?? 0)));
+  const tick = Math.max(1, Math.ceil(peak / 4));
+  const height = width < 480 ? 200 : 220;
+  const left = 16 + String(tick * 4).length * 8, right = 20, top = 15, bottom = height - 32;
+  const gap = (width - left - right) / Math.max(1, days.length - 1);
+  const sinceLabel = since ? shanghaiMinute(since) : "";
+  /** x 根据日期下标均匀排布七个自然日。 */
+  const x = (index: number) => left + index * gap;
+  /** y 统一使用从零开始的整数刻度。 */
+  const y = (value: number) => bottom - (value / (tick * 4)) * (bottom - top);
+
+  /** toggle 切换某条线，点击最后一条可见线时恢复全部指标。 */
+  function toggle(key: string) {
+    if (hidden.includes(key)) setHidden(hidden.filter((item) => item !== key));
+    else setHidden(visible.length > 1 ? [...hidden, key] : []);
+  }
+
+  return <figure className={styles.figure} data-testid="registration-week">
+    <figcaption className={styles.chartHeading}>
+      <Typography.Title level={5}>新用户注册当天表现</Typography.Title>
+      <Typography.Text type="secondary">{days[0].date} 至 {days.at(-1)?.date} · 北京时间</Typography.Text>
+    </figcaption>
+    <div className={styles.weekIntro}>
+      <strong>{day.date}{day.date === today ? "（截至现在）" : ""}</strong>
+      <span>只看注册当天。下载按次，其余按账号去重。</span>
+    </div>
+    <div className={styles.legend} aria-label="点击指标显示或隐藏折线">
+      {registrationSeries.map(({ key, color, label, unit }) => <button key={key} type="button"
+        aria-pressed={!hidden.includes(key)} onClick={() => toggle(key)} title={hidden.includes(key) ? "显示这条线" : "隐藏这条线"}>
+        <span><i style={{ backgroundColor: color }} />{label}</span>
+        <b>{day[key]?.toLocaleString("zh-CN") ?? "—"}{day[key] != null && <small>{unit}</small>}</b>
+      </button>)}
+    </div>
+    <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className={styles.lineChart} role="group" aria-label="七天新账号注册当日折线图">
+      {[0, 1, 2, 3, 4].map((i) => <g key={i}>
+        <line x1={left} x2={width - right} y1={y(i * tick)} y2={y(i * tick)} className={styles.gridLine} />
+        <text x={left - 9} y={y(i * tick) + 4} textAnchor="end" className={styles.axis}>{i * tick}</text>
+      </g>)}
+      <line x1={x(selected)} x2={x(selected)} y1={top} y2={bottom} stroke="#7ca492" strokeDasharray="4 4" />
+      {visible.map(({ key, color }) => <g key={key} data-series={key}>
+        <path stroke={color} strokeWidth={2.2} strokeLinejoin="round" fill="none"
+          d={days.map((item, i) => item[key] == null ? "" : `${days[i - 1]?.[key] == null ? "M" : "L"}${x(i)} ${y(item[key])}`).join(" ")} />
+        {days.map((item, i) => item[key] == null ? null : <circle key={item.date} cx={x(i)} cy={y(item[key])}
+          r={i === selected ? 4.8 : 3.2} fill={color} stroke="white" strokeWidth={1.5} />)}
+      </g>)}
+      {days.map((item, i) => <g key={item.date}>
+        <text x={x(i)} y={height - 9} textAnchor="middle" className={styles.axis}
+          style={i === selected ? { fill: "var(--goodhr-primary)", fontWeight: 650 } : undefined}>{item.date.slice(5).replace("-", "/")}</text>
+        <rect x={i === 0 ? 0 : x(i) - gap / 2} width={gap / 2 + (i === 0 ? left : i === days.length - 1 ? right : gap / 2)}
+          height={height} fill="transparent" role="button" tabIndex={0} aria-pressed={i === selected}
+          aria-label={`${item.date} ${registrationSeries.map(({ label, key }) => label + (item[key] ?? "未采集")).join("，")}`}
+          className={styles.dayTarget} onMouseEnter={() => setSelected(i)} onFocus={() => setSelected(i)} onClick={() => setSelected(i)}
+          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelected(i); } }} />
+      </g>)}
+    </svg>
+    <div className={styles.weekHints}>
+      <span>点日期看当天数据，点指标可隐藏或显示折线。</span>
+      {sinceLabel && sinceLabel.slice(0, 10) >= days[0].date && <span>下载点击从 {sinceLabel} 开始记录，此前用“—”表示。</span>}
+    </div>
+  </figure>;
 }

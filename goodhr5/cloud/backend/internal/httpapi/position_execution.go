@@ -109,7 +109,7 @@ func (s *PositionExecutionService) Start(w http.ResponseWriter, r *http.Request)
 		writePositionStartError(w, failure.status, failure.code, failure.message)
 		return
 	}
-	s.recordUserFlow(position.UserEmail, UserFlowUpdate{Step: userFlowPositionStarted, Status: "completed", Source: "local_agent", PositionID: position.ID})
+	s.recordPositionStart(position, payload.TaskType)
 	_ = s.positionLogs.WriteLog(position.ID, position.UserEmail, "info", "岗位启动检查通过，已经开始运行")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "running"})
 }
@@ -205,7 +205,7 @@ func (s *PositionExecutionService) SyncStatus(w http.ResponseWriter, r *http.Req
 			writePositionStartError(w, failure.status, failure.code, failure.message)
 			return
 		}
-		s.recordUserFlow(position.UserEmail, UserFlowUpdate{Step: userFlowPositionStarted, Status: "completed", Source: "local_agent", PositionID: position.ID})
+		s.recordPositionStart(position, payload.TaskType)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": status, "notice_sent": false})
 		return
 	}
@@ -247,6 +247,14 @@ func (s *PositionExecutionService) SyncStatus(w http.ResponseWriter, r *http.Req
 		s.recordUserFlow(position.UserEmail, UserFlowUpdate{Step: userFlowFirstGreetSuccess, Status: "completed", Source: "local_agent", PositionID: position.ID})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": status, "notice_sent": noticeSent})
+}
+
+// recordPositionStart 标记启动成功的任务类型，统计主动打招呼时排除自动回复。
+func (s *PositionExecutionService) recordPositionStart(position Position, taskType string) {
+	s.recordUserFlow(position.UserEmail, UserFlowUpdate{
+		Step: userFlowPositionStarted, Status: "completed", Source: "local_agent", PositionID: position.ID,
+		Metadata: map[string]any{"greeting": strings.EqualFold(strings.TrimSpace(taskType), "greeting")},
+	})
 }
 
 // claimPositionStart 完成所有云端启动条件检查，并原子占用当前账号的运行岗位名额。

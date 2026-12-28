@@ -226,7 +226,10 @@ func (s *PositionService) Save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.userFlow != nil {
-		_, _ = s.userFlow.Record(session.Email, UserFlowUpdate{Step: userFlowPositionCreated, Status: "completed", Source: "cloud_backend"})
+		_, _ = s.userFlow.Record(session.Email, UserFlowUpdate{
+			Step: userFlowPositionCreated, Status: "completed", Source: "cloud_backend",
+			Metadata: map[string]any{"is_new": position.ID == ""},
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,

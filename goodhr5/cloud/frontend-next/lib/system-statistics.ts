@@ -2,11 +2,30 @@
 export type StatisticGroup = { name: string; count: number; amount?: string };
 export type FunnelStep = { key: string; label: string; count: number };
 export type ConsumptionDay = { date: string; amount: string; calls: number };
+export type RegistrationDay = {
+  date: string;
+  download_clicks: number | null;
+  registered: number;
+  connected: number;
+  created: number;
+  started: number;
+  greeted: number;
+};
+export const registrationSeries = [
+  { key: "download_clicks", label: "下载点击", unit: "次", color: "#a7620b" },
+  { key: "registered", label: "注册账号", unit: "人", color: "#296bbc" },
+  { key: "connected", label: "绑定本地程序", unit: "人", color: "#0c8993" },
+  { key: "created", label: "创建岗位", unit: "人", color: "#8054a9" },
+  { key: "started", label: "开始打招呼", unit: "人", color: "#d1554d" },
+  { key: "greeted", label: "打招呼成功", unit: "人", color: "#15834b" },
+] as const;
 export type SystemStatistics = {
   start_date: string; end_date: string; as_of: string;
   metrics: Record<string, number>; amounts: Record<string, string>;
   current: Record<string, number>; current_amounts: Record<string, string>;
   funnel: FunnelStep[]; curve: ConsumptionDay[];
+  registration_week?: RegistrationDay[];
+  download_since?: string;
   platforms: StatisticGroup[]; models: StatisticGroup[]; sources: StatisticGroup[];
   versions: StatisticGroup[]; errors: StatisticGroup[]; blocked: StatisticGroup[];
   warnings: string[];
@@ -60,6 +79,13 @@ export function shanghaiDate(date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
+/** shanghaiMinute 展示下载点击采集起点，提醒首日只覆盖部分时段。 */
+export function shanghaiMinute(timestamp: string): string {
+  const date = new Date(timestamp);
+  const time = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+  return `${shanghaiDate(date)} ${time}`;
+}
+
 /** statisticsCSV 导出全站汇总及图表数字，明确区分期间、当前快照和缺失值，并防止单元格公式注入。 */
 export function statisticsCSV(stats: SystemStatistics): string {
   const rows: Array<Array<string | number>> = [["统计范围", stats.start_date, stats.end_date], ["数据截至", stats.as_of], ["时区", "Asia/Shanghai"], ["分类", "指标", "数值"]];
@@ -67,6 +93,13 @@ export function statisticsCSV(stats: SystemStatistics): string {
   for (const [key, label] of Object.entries(amountLabels)) rows.push(["期间金额（元）", label, stats.amounts[key] ?? "暂无完整记录"]);
   for (const [key, label] of Object.entries(currentLabels)) rows.push(["当前快照", label, stats.current[key] ?? "暂无记录"]);
   for (const [key, label] of Object.entries(currentAmountLabels)) rows.push(["当前余额（元）", label, stats.current_amounts[key] ?? "暂无记录"]);
+  if (stats.registration_week?.length) {
+    rows.push(["注册当日（北京时间）", ...registrationSeries.map(({ label, unit }) => `${label}（${unit}）`)]);
+    for (const day of stats.registration_week) {
+      rows.push([day.date, ...registrationSeries.map(({ key }) => day[key] ?? "未采集")]);
+    }
+    if (stats.download_since) rows.push(["下载点击开始采集（北京时间）", shanghaiMinute(stats.download_since)]);
+  }
   for (const step of stats.funnel) rows.push(["所选注册批次漏斗", step.label, step.count]);
   rows.push(["消费曲线日期", "金额（元）", "扣费笔数"]);
   for (const day of stats.curve) rows.push([day.date, day.amount, day.calls]);

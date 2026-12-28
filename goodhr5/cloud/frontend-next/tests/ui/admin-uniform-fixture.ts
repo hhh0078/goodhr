@@ -195,7 +195,18 @@ function uniformSystemStatistics(empty: boolean, url: URL) {
   Object.assign(metrics, { first_done: empty ? 0 : 120, first_pass: empty ? 0 : 80, second_done: empty ? 0 : 80, second_pass: empty ? 0 : 32, average_screening_ms: empty ? undefined : 2350, retention_1_eligible: 0, retention_1_returned: 0, retention_7_eligible: 0, retention_7_returned: 0 });
   const amounts = Object.fromEntries(["consumption", "principal_consumption", "bonus_consumption", "receipts", "ai_recharge", "refunds", "net_receipts", "gift", "admin_increase", "admin_decrease"].map((key) => [key, empty ? "0.0000" : key === "consumption" ? "12.3456" : key === "receipts" ? "200.00" : "1.2345"]));
   const curve = Array.from({ length: curveDays }, (_, index) => ({ date: shanghaiDate(new Date(new Date(`${end}T00:00:00+08:00`).getTime() - (curveDays - index - 1) * 86400000)), amount: empty ? "0.0000" : index === curveDays - 1 ? "12.3456" : (index * 1.2345).toFixed(4), calls: count }));
+  const registrationWeek = Array.from({ length: 7 }, (_, index) => ({
+    date: shanghaiDate(new Date(new Date(`${end}T00:00:00+08:00`).getTime() - (6 - index) * 86400000)),
+    download_clicks: index < 2 ? null : empty ? 0 : [0, 0, 4, 10, 8, 17, 12][index],
+    registered: empty ? 0 : [8, 15, 11, 18, 20, 16, 29][index],
+    connected: empty ? 0 : [5, 12, 7, 12, 16, 11, 17][index],
+    created: empty ? 0 : [4, 7, 6, 9, 14, 9, 12][index],
+    started: empty ? 0 : [1, 4, 2, 6, 9, 4, 10][index],
+    greeted: empty ? 0 : [1, 3, 1, 4, 7, 3, 7][index],
+  }));
+  if (start === end) metrics.registered = registrationWeek[6].registered;
   return { ok: true, stats: {
+    registration_week: registrationWeek, download_since: `${registrationWeek[2]?.date ?? end}T14:31:00+08:00`,
     start_date: start, end_date: end, as_of: new Date().toISOString(), metrics, amounts,
     current: { users: empty ? 0 : 1280, positions: empty ? 0 : 832, running_positions: empty ? 0 : 16, resumes: empty ? 0 : 12568, teams: empty ? 0 : 89, bound_users: empty ? 0 : 736 },
     current_amounts: { balance: empty ? "0.0000" : "3456.7890", principal: empty ? "0.0000" : "3000.0000", bonus: empty ? "0.0000" : "456.7890" },

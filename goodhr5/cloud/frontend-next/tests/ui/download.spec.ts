@@ -194,3 +194,48 @@ test("最新 Firefox 清单失效时明确停用下载，不退回旧签名版�
     await setFirefoxReleaseMode("signed");
   }
 });
+
+// 使用空文件响应拦截合成下载，验证未登录、取消、重复点击以及统计失败时仍会下载。
+for (const loggedIn of [true, false]) {
+  test.describe(loggedIn ? "已登录" : "访客", () => {
+    if (loggedIn) test.use({ storageState: { cookies: [], origins: [{
+      origin: new URL(process.env.UI_TEST_BASE_URL || "http://127.0.0.1:5190").origin,
+      localStorage: [{ name: "goodhr5_access_token", value: "download-synthetic" }],
+    }] } });
+    test("只在确认下载桌面安装包时按次上报", async ({ page }) => {
+      let clicks = 0;
+      await page.route("**/api/statistics/download-click", async (route) => {
+        const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "POST,OPTIONS" };
+        if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().headers().authorization).toBe("Bearer download-synthetic");
+        clicks++;
+        await route.fulfill({ status: clicks === 1 ? 503 : 204, headers });
+      });
+      await page.route("https://example.invalid/**", (route) => route.fulfill({
+        status: 200, headers: { "content-disposition": "attachment; filename=test.zip" }, body: "test",
+      }));
+      await page.goto("/download");
+      const buttons = page.locator("#local-agent").getByRole("link", { name: "下载安装程序" });
+      await buttons.first().click();
+      await page.getByRole("button", { name: "先不下载" }).click();
+      await expect(page.getByRole("dialog")).not.toBeVisible();
+      expect(clicks).toBe(0);
+      for (const platform of ["Windows", "macOS"]) {
+        await buttons.nth(platform === "Windows" ? 0 : 1).click();
+        const confirm = page.getByRole("link", { name: `下载 ${platform} 版` });
+        await expect(confirm).toBeVisible();
+        const before = clicks;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const download = page.waitForEvent("download");
+          await confirm.click();
+          await (await download).delete();
+          await expect.poll(() => clicks).toBe(loggedIn ? before + attempt : 0);
+        }
+        await page.getByRole("button", { name: "先不下载" }).click();
+        await expect(page.getByRole("dialog")).not.toBeVisible();
+      }
+      expect(clicks).toBe(loggedIn ? 4 : 0);
+    });
+  });
+}

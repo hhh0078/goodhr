@@ -1,6 +1,7 @@
 /** 本文件负责在 Windows 或 macOS 本地程序下载前展示对应的安装提醒。 */
 "use client";
 
+import { apiRequest, TOKEN_KEY } from "@/lib/api";
 import DownloadOutlined from "@ant-design/icons/lib/icons/DownloadOutlined";
 import { Alert, Button, Flex, Modal, Typography } from "antd";
 import { useState, type MouseEvent } from "react";
@@ -13,6 +14,21 @@ type LocalAgentInstallGuideProps = {
   platform: LocalAgentPlatform;
   className?: string;
 };
+
+/** trackInstallerClick 只在最终点击安装包时上报，登录失效、网络异常或页面跳转均不阻塞原下载链接。 */
+async function trackInstallerClick() {
+  try {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    await apiRequest("/api/statistics/download-click", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      keepalive: true,
+    });
+  } catch {
+    // 下载优先，统计失败不弹窗、不重试，避免重复计数。
+  }
+}
 
 /** LocalAgentInstallGuide 保留真实下载链接，并在正常点击时先展示对应系统的安装步骤。 */
 export default function LocalAgentInstallGuide({
@@ -53,6 +69,7 @@ export default function LocalAgentInstallGuide({
             <Button
               type="primary"
               href={href}
+              onClick={trackInstallerClick}
               icon={<DownloadOutlined aria-hidden="true" />}
             >
               下载 {platform} 版
