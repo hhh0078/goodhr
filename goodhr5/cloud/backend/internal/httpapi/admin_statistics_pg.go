@@ -341,7 +341,7 @@ func statisticsCoverage(ctx context.Context, tx *sql.Tx, r *SystemStatistics, st
 		return nil
 	}
 	var since time.Time
-	if err := tx.QueryRowContext(ctx, `SELECT MAX(complete_from) FROM system_stat_coverage WHERE kind<>'registration_download'`).Scan(&since); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT MAX(complete_from) FROM system_stat_coverage`).Scan(&since); err != nil {
 		return err
 	}
 	if start.Before(since) {

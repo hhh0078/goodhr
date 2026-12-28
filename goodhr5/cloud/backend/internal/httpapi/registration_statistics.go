@@ -51,7 +51,8 @@ func (s *postgresSystemStatistics) RecordDownload(ctx context.Context, email str
 // 旧版保存岗位时未区分新增和编辑，同一新账号当日多次保存只计一次，删除岗位也保留成功记录。
 func statisticsRegistrationWeek(ctx context.Context, tx *sql.Tx, r *SystemStatistics, end, now time.Time) error {
 	var since time.Time
-	err := tx.QueryRowContext(ctx, `SELECT complete_from FROM system_stat_coverage WHERE kind='registration_download'`).Scan(&since)
+	// 直接使用云端自动迁移的实际生效时间，升级时不向既有统计表写入标记行。
+	err := tx.QueryRowContext(ctx, `SELECT applied_at FROM schema_migrations WHERE filename='0140_registration_download_clicks.sql'`).Scan(&since)
 	if errors.Is(err, sql.ErrNoRows) {
 		// 兼容升级前的数据库，不能因新字段不存在影响旧统计。
 		return nil

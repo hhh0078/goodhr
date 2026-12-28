@@ -56,6 +56,10 @@ func statisticsPostgresFixtureBefore(t *testing.T, stopBefore string) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
+	// 使用正式服务的迁移账本，按实际执行的文件界定各版统计可读范围。
+	if err = ensureMigrationTable(db); err != nil {
+		t.Fatal(err)
+	}
 	files, err := os.ReadDir(filepath.Join("..", "..", "db", "migrations"))
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +70,9 @@ func statisticsPostgresFixtureBefore(t *testing.T, stopBefore string) *sql.DB {
 		}
 		if strings.HasSuffix(file.Name(), ".sql") && !strings.HasSuffix(file.Name(), ".down.sql") {
 			aiRechargeApplyMigration(t, db, file.Name())
+			if err = markMigrationApplied(db, file.Name()); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	return db
@@ -335,7 +342,7 @@ func TestSystemStatisticsRegistrationWeek(t *testing.T) {
 	store := postgresSystemStatistics{db: db}
 	start := aiUsageDay(time.Date(2026, 12, 27, 16, 0, 0, 0, time.UTC))
 	now := start.Add(12 * time.Hour)
-	statisticsTestExec(t, db, `UPDATE system_stat_coverage SET complete_from=$1 WHERE kind='registration_download'`, start.Add(-time.Hour))
+	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0140_registration_download_clicks.sql'`, start.Add(-time.Hour))
 	statisticsTestExec(t, db, `INSERT INTO system_daily_stats(stat_date,processed_resume_count) VALUES('2026-12-28',17)`)
 	for email, created := range map[string]time.Time{
 		"active@example.test": start, "blocked@example.test": start, "receipt@example.test": start,
@@ -393,5 +400,28 @@ func TestSystemStatisticsRegistrationWeek(t *testing.T) {
 	previous, err := store.Summary(ctx, start.AddDate(0, 0, -30), start, now)
 	if err != nil || len(previous.RegistrationWeek) != 7 || previous.RegistrationWeek[6].Date != "2026-12-27" {
 		t.Fatalf("wrong week after date change: %v", err)
+	}
+}
+
+// TestSystemStatisticsDownloadUpgrade 验证新增下载列后旧数据保持不变，旧日期的零次不冒充已采集。
+func TestSystemStatisticsDownloadUpgrade(t *testing.T) {
+	const migration = "0140_registration_download_clicks.sql"
+	db := statisticsPostgresFixtureBefore(t, migration)
+	statisticsTestExec(t, db, `INSERT INTO system_daily_stats(stat_date,processed_resume_count) VALUES('2026-01-01',123)`)
+	const snapshot = `SELECT (SELECT jsonb_agg(c ORDER BY kind) FROM system_stat_coverage c),
+	 (SELECT jsonb_agg(to_jsonb(s)-'registration_download_clicks' ORDER BY stat_date) FROM system_daily_stats s)`
+	var oldCoverage, oldDaily, newCoverage, newDaily string
+	if err := db.QueryRow(snapshot).Scan(&oldCoverage, &oldDaily); err != nil {
+		t.Fatal(err)
+	}
+	aiRechargeApplyMigration(t, db, migration)
+	if err := markMigrationApplied(db, migration); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(snapshot).Scan(&newCoverage, &newDaily); err != nil {
+		t.Fatal(err)
+	}
+	if oldCoverage != newCoverage || oldDaily != newDaily {
+		t.Fatal("下载统计改变了已有的统计记录")
 	}
 }
