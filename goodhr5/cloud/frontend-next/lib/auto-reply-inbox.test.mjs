@@ -1,4 +1,4 @@
-/** 文件作用说明：验证待确认接口边界拒绝坏计数、错账号迟到结果及不完整问题，分页只提交当前岗位游标。 */
+/** 文件作用说明：验证待确认接口边界拒绝坏计数、错账号迟到结果及不完整问题，分页使用统一列表游标。 */
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
@@ -42,17 +42,19 @@ test("旧账号晚到响应不能进入新账号页面", async () => {
   });
 });
 
-test("分页只携带当前岗位范围，缺失正文安全显示而缺失版本必须拒绝", async () => {
+test("分页不区分岗位，缺失正文安全显示而缺失岗位或版本必须拒绝", async () => {
   const calls = [];
-  await withInbox(async path => { calls.push(path); return { pending_count: 2, next_cursor: "next", questions: [{ id: "q", question: "薪资范围？", version: 1, source_messages: null }] }; }, async api => {
-    const page = await api.loadReplyInboxPage("position/a", "all", "cursor & signed?", new AbortController().signal);
+  await withInbox(async path => { calls.push(path); return { pending_count: 2, next_cursor: "next", questions: [{ id: "q", position_id: "p", question: "薪资范围？", version: 1, source_messages: null }] }; }, async api => {
+    const page = await api.loadReplyInboxPage("all", "cursor & signed?", new AbortController().signal);
     assert.deepEqual(page.questions[0].source_messages, []);
     assert.equal(page.questions[0].answer, "");
     const query = new URL(calls[0], "http://localhost").searchParams;
-    assert.equal(query.get("position_id"), "position/a");
+    assert.equal(query.has("position_id"), false);
+    assert.equal(page.questions[0].position_id, "p");
     assert.equal(query.get("view"), "all");
     assert.equal(query.get("cursor"), "cursor & signed?");
-    assert.equal(query.get("limit"), "10");
-    for (const version of [undefined, "1", 0, -1, 1.5]) assert.throws(() => api.normalizeReplyQuestion({ id: "q", question: "问题", version }), /完整/);
+    assert.equal(query.get("limit"), "50");
+    assert.throws(() => api.normalizeReplyQuestion({ id: "q", question: "问题", version: 1 }), /完整/);
+    for (const version of [undefined, "1", 0, -1, 1.5]) assert.throws(() => api.normalizeReplyQuestion({ id: "q", position_id: "p", question: "问题", version }), /完整/);
   });
 });

@@ -83,6 +83,36 @@ func TestQuestionInboxScopesAndPagination(t *testing.T) {
 	if err != nil || len(page.Questions) != 1 || len(page.Questions[0].SourceMessages) != 2 || page.PendingCount != 24 {
 		t.Fatalf("同题来源或计数错误：%+v %v", page, err)
 	}
+	// 统一列表保留关闭岗位的原话与答复目标，其他账号和已解决问题均不出现。
+	combined, err := s.questionInboxPage(ctx, tenant, "inbox-owner@example.test", "", "pending", "", 50)
+	if err != nil || len(combined.Questions) != 24 || combined.PendingCount != 24 {
+		t.Fatalf("跨岗位汇总错误：%d 项 %v", len(combined.Questions), err)
+	}
+	closedCount := 0
+	for _, q := range combined.Questions {
+		if q.ID == closedQuestion {
+			closedCount++
+			if q.PositionID != closed || len(q.SourceMessages) != 2 {
+				t.Fatal("关闭岗位的来源或答复目标丢失")
+			}
+		} else if q.PositionID != position || q.Status != "pending" {
+			t.Fatalf("混入了其他成员或非待办记录：%+v", q)
+		}
+	}
+	if closedCount != 1 {
+		t.Fatal("关闭岗位待办应且仅应出现一次")
+	}
+	combinedAll, err := s.questionInboxPage(ctx, tenant, "inbox-owner@example.test", "", "all", "", 12)
+	if err != nil || len(combinedAll.Questions) != 12 || combinedAll.Questions[0].ID != processing || combinedAll.NextCursor == "" {
+		t.Fatalf("全部记录缺少整理中或翻页位置：%v", err)
+	}
+	if _, err = s.questionInboxPage(ctx, tenant, "inbox-owner@example.test", position, "all", combinedAll.NextCursor, 50); err == nil {
+		t.Fatal("单岗位列表不能复用跨岗位游标")
+	}
+	remaining, err := s.questionInboxPage(ctx, tenant, "inbox-owner@example.test", "", "all", combinedAll.NextCursor, 50)
+	if err != nil || len(remaining.Questions) != 13 || remaining.NextCursor != "" {
+		t.Fatalf("跨岗位翻页漏行或重复：%d 项 %v", len(remaining.Questions), err)
+	}
 	seen := map[string]bool{}
 	cursor := ""
 	pages := 0

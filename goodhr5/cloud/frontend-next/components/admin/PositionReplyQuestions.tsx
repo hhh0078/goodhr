@@ -1,4 +1,4 @@
-/** 本文件按岗位游标分页展示待确认问题，标题展开原话，HR 回复草稿在切换岗位和翻页时留在当前面板内。 */
+/** 本文件按更新时间分页展示本人所有岗位的待确认问题，标题展开原话，HR 回复草稿在切换状态和翻页时留在当前面板内。 */
 "use client";
 
 import { Alert, Button, Collapse, Empty, Flex, Input, Spin, Table, Tag, Typography } from "antd";
@@ -8,7 +8,7 @@ import { loadReplyInboxPage, normalizeReplyQuestion, type ReplyInboxView, type R
 import { useAdmin } from "./AdminApp";
 import styles from "./auto-reply-inbox.module.css";
 
-type Props = { positionID: string; view: ReplyInboxView; active: boolean; onApplied: () => void };
+type Props = { view: ReplyInboxView; active: boolean; onApplied: () => void };
 type AnswerDraft = { text: string; version: number };
 const statusText: Record<string, string> = { pending: "待回复", processing: "整理中", resolved: "已补充", failed: "待重试" };
 
@@ -42,7 +42,7 @@ function AnswerEditor({ row, value, busyID, conflict, onChange, onReply, onRevie
 }
 
 /** PositionReplyQuestions 仅轮询正在打开的当前页，保存和换页均不会丢掉其他题目的未提交草稿。 */
-export default function PositionReplyQuestions({ positionID, view, active, onApplied }: Props) {
+export default function PositionReplyQuestions({ view, active, onApplied }: Props) {
   const { notify } = useAdmin();
   const [rows, setRows] = useState<ReplyQuestion[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({});
@@ -56,29 +56,28 @@ export default function PositionReplyQuestions({ positionID, view, active, onApp
   const operation = useRef(false);
   const epoch = useRef(0);
   const pendingRead = useRef<AbortController | null>(null);
-  const scope = `${positionID}:${view}`;
-  const pageIndex = pages.scope === scope ? pages.index : 0;
-  const cursors = pages.scope === scope ? pages.cursors : [""];
+  const pageIndex = pages.scope === view ? pages.index : 0;
+  const cursors = pages.scope === view ? pages.cursors : [""];
   const cursor = cursors[pageIndex] || "";
-  const pageScope = `${scope}:${cursor}`;
+  const pageScope = `${view}:${cursor}`;
   const visibleRows = loadedScope === pageScope ? rows : null;
 
-  /** load 读取当前页；失败保留已展示记录与草稿，迟到响应不能覆盖其他岗位或页码。 */
+  /** load 读取当前页；失败保留已展示记录与草稿，迟到响应不能覆盖其他状态或页码。 */
   const load = useCallback(async (silent = false) => {
-    if (!active || !positionID || pendingRead.current) return;
+    if (!active || pendingRead.current) return;
     const controller = new AbortController();
     pendingRead.current = controller;
     const current = epoch.current;
     const timeout = window.setTimeout(() => controller.abort(), 30000);
     if (!silent) setLoading(true);
     try {
-      const data = await loadReplyInboxPage(positionID, view, cursor, controller.signal);
+      const data = await loadReplyInboxPage(view, cursor, controller.signal);
       if (current === epoch.current) {
         setRows(data.questions.filter(item => item.status !== "resolved")); setNextCursor(data.next_cursor); setLoadedScope(pageScope); setError("");
       }
     } catch (cause) {
       if (current === epoch.current && cursor && cause instanceof APIRequestError && cause.status === 400) {
-        setPages({ scope, cursors: [""], index: 0 });
+        setPages({ scope: view, cursors: [""], index: 0 });
         setNotice("列表刚有更新，已回到第一页，填写的草稿还在。");
         setError("");
         return;
@@ -88,9 +87,9 @@ export default function PositionReplyQuestions({ positionID, view, active, onApp
       window.clearTimeout(timeout);
       if (pendingRead.current === controller) { pendingRead.current = null; setLoading(false); }
     }
-  }, [active, positionID, view, cursor, pageScope, scope]);
+  }, [active, view, cursor, pageScope]);
 
-  useEffect(() => { setNotice(""); }, [scope]);
+  useEffect(() => { setNotice(""); }, [view]);
 
   useEffect(() => {
     epoch.current += 1; pendingRead.current?.abort(); pendingRead.current = null;
@@ -113,12 +112,12 @@ export default function PositionReplyQuestions({ positionID, view, active, onApp
     pendingRead.current?.abort(); pendingRead.current = null; setLoading(false);
     const current = ++epoch.current;
     try {
-      const data = await cloudRequest(`/api/auto-reply/positions/${encodeURIComponent(positionID)}/questions/reply`, {
+      const data = await cloudRequest(`/api/auto-reply/positions/${encodeURIComponent(row.position_id)}/questions/reply`, {
         method: "POST", body: { id: row.id, answer, version: draft?.version ?? row.version },
       });
       if (current !== epoch.current || getToken() !== token) return;
       const saved = normalizeReplyQuestion(data.question);
-      if (saved.id !== row.id || saved.position_id && saved.position_id !== positionID) throw new Error("答复结果暂时没核实，请稍后查看这条问题。");
+      if (saved.id !== row.id || saved.position_id !== row.position_id) throw new Error("答复结果暂时没核实，请稍后查看这条问题。");
       const resolved = saved.status === "resolved";
       // 保存接口不附带原话时，保留当前已核实来源，随后以分页读取结果更新，避免短暂误报“原话已清理”。
       setRows(items => items?.flatMap(item => item.id !== row.id ? [item] : resolved ? []
@@ -151,11 +150,11 @@ export default function PositionReplyQuestions({ positionID, view, active, onApp
   /** movePage 仅使用当前查询收到的已核对游标翻页，关闭面板不写入任何本地缓存。 */
   function movePage(direction: -1 | 1) {
     if (busyID || loading) return;
-    if (direction === 1 && nextCursor) setPages({ scope, cursors: [...cursors.slice(0, pageIndex + 1), nextCursor], index: pageIndex + 1 });
-    else if (direction === -1 && pageIndex > 0) setPages({ scope, cursors, index: pageIndex - 1 });
+    if (direction === 1 && nextCursor) setPages({ scope: view, cursors: [...cursors.slice(0, pageIndex + 1), nextCursor], index: pageIndex + 1 });
+    else if (direction === -1 && pageIndex > 0) setPages({ scope: view, cursors, index: pageIndex - 1 });
   }
 
-  return <section aria-label="岗位待确认问题">
+  return <section aria-label="待确认问题">
     {notice && <Alert type="info" showIcon title={notice} style={{ marginBottom: 12 }} />}
     {error && <Alert type="warning" showIcon title={error} action={<Button disabled={Boolean(busyID)} loading={loading} onClick={() => void load()}>重试</Button>} style={{ marginBottom: 12 }} />}
     {visibleRows === null && (!error || loading) && <Flex role="status" align="center" gap={8}><Spin size="small" /><Typography.Text type="secondary">正在读取待确认问题…</Typography.Text></Flex>}
@@ -165,7 +164,7 @@ export default function PositionReplyQuestions({ positionID, view, active, onApp
         { title: "HR 回复", render: (_, row) => answer(row) },
       ]} /></div>
       <div className={styles.mobileList}>{visibleRows.map(row => <article className={styles.mobileRow} key={row.id}><QuestionTitle row={row} />{answer(row)}</article>)}</div>
-    </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={view === "pending" ? "这个岗位暂时没有需要补充的问题。" : "这里暂时没有待确认事项。"} />)}
+    </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={view === "pending" ? "暂时没有需要补充的问题。" : "这里暂时没有待确认事项。"} />)}
     {visibleRows !== null && (pageIndex > 0 || nextCursor) && <nav aria-label="待确认问题分页" className={`${styles.pager} goodhr-table-pagination`}>
       <Button disabled={Boolean(busyID) || loading || pageIndex === 0} onClick={() => movePage(-1)}>上一页</Button>
       <Typography.Text type="secondary">第 {pageIndex + 1} 页</Typography.Text>

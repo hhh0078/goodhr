@@ -75,14 +75,14 @@ func (s *AutoReplyService) QuestionSummary(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, 200, out)
 }
 
-// QuestionsInbox 先校验岗位本人权限，再按当前页读取问题与其原话，保留旧答复接口的版本校验。
+// QuestionsInbox 默认汇总本人所有岗位，有岗位参数时沿用旧版的单岗位权限检查。
 func (s *AutoReplyService) QuestionsInbox(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeAutoReplyError(w, 405, "METHOD_NOT_ALLOWED", "请使用读取方式查看待确认问题")
 		return
 	}
 	position := strings.TrimSpace(r.URL.Query().Get("position_id"))
-	if !screeningUUIDPattern.MatchString(position) {
+	if r.URL.Query().Has("position_id") && !screeningUUIDPattern.MatchString(position) {
 		writeAutoReplyError(w, 400, "POSITION_REQUIRED", "先选择需要查看的岗位")
 		return
 	}
@@ -103,7 +103,13 @@ func (s *AutoReplyService) QuestionsInbox(w http.ResponseWriter, r *http.Request
 		}
 		limit = n
 	}
-	access, _, ok := s.positionRequestContext(w, r, position, false, false)
+	var access autoReplyRequestContext
+	var ok bool
+	if position == "" {
+		access, ok = s.currentRequestContext(w, r, false, false)
+	} else {
+		access, _, ok = s.positionRequestContext(w, r, position, false, false)
+	}
 	if !ok {
 		return
 	}
@@ -173,10 +179,15 @@ func (s *PostgresAutoReplyStore) questionInboxPage(ctx context.Context, tenant, 
 	}
 	defer tx.Rollback()
 	// 全部视图也只展示尚未完成的工作，已完成条目保留在服务器供索引、补答及审计使用。
-	where := questionInboxScope + ` AND q.position_id=$3 AND q.status<>'resolved' AND ($4='all' OR ` + questionInboxPending + `)`
+	// 不指定岗位时仍由 questionInboxScope 限定团队和本人，原话只关联当前页。
+	var positionFilter any
+	if position != "" {
+		positionFilter = position
+	}
+	where := questionInboxScope + ` AND ($3::uuid IS NULL OR q.position_id=$3) AND q.status<>'resolved' AND ($4='all' OR ` + questionInboxPending + `)`
 	// 覆盖尚未读到的行被修改后移到前页的情况；只比较当前筛选的轻量元数据，不加载原话。
 	var revision string
-	err = tx.QueryRowContext(ctx, `SELECT md5(coalesce(string_agg(q.id::text||':'||q.version::text||':'||q.updated_at::text||':'||q.status,',' ORDER BY q.id),''))`+where, tenant, email, position, view).Scan(&revision)
+	err = tx.QueryRowContext(ctx, `SELECT md5(coalesce(string_agg(q.id::text||':'||q.version::text||':'||q.updated_at::text||':'||q.status,',' ORDER BY q.id),''))`+where, tenant, email, positionFilter, view).Scan(&revision)
 	if err != nil {
 		return out, err
 	}
@@ -185,7 +196,7 @@ func (s *PostgresAutoReplyStore) questionInboxPage(ctx context.Context, tenant, 
 	}
 	if rawCursor != "" {
 		var found bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+where+` AND q.id=$5 AND q.updated_at=$6)`, tenant, email, position, view, cursor.ID, cursor.UpdatedAt).Scan(&found)
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+where+` AND q.id=$5 AND q.updated_at=$6)`, tenant, email, positionFilter, view, cursor.ID, cursor.UpdatedAt).Scan(&found)
 		if err != nil {
 			return out, err
 		}
@@ -199,7 +210,7 @@ func (s *PostgresAutoReplyStore) questionInboxPage(ctx context.Context, tenant, 
 		stamp = cursor.UpdatedAt
 		id = cursor.ID
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+questionInboxColumns+where+` AND ($5::timestamptz IS NULL OR (q.updated_at,q.id)<($5::timestamptz,$6::uuid)) ORDER BY q.updated_at DESC,q.id DESC LIMIT $7`, tenant, email, position, view, stamp, id, limit+1)
+	rows, err := tx.QueryContext(ctx, `SELECT `+questionInboxColumns+where+` AND ($5::timestamptz IS NULL OR (q.updated_at,q.id)<($5::timestamptz,$6::uuid)) ORDER BY q.updated_at DESC,q.id DESC LIMIT $7`, tenant, email, positionFilter, view, stamp, id, limit+1)
 	if err != nil {
 		return out, err
 	}

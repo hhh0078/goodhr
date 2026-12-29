@@ -27,10 +27,10 @@ function countValue(value: unknown): number {
 /** textValue 将可选字符串收紧为空值安全的显示文本。 */
 function textValue(value: unknown): string { return typeof value === "string" ? value : ""; }
 
-/** normalizeReplyQuestion 收紧列表与保存后的同一份问题合同，缺少主键或版本时不展示不完整结果。 */
+/** normalizeReplyQuestion 收紧列表与保存后的同一份问题合同，缺少原岗位、主键或版本时不展示不完整结果。 */
 export function normalizeReplyQuestion(value: unknown): ReplyQuestion {
   const item = objectValue(value);
-  if (!textValue(item.id) || !textValue(item.question) || typeof item.version !== "number" || !Number.isSafeInteger(item.version) || item.version < 1) throw new Error("待确认问题暂时没读完整，可以重试。");
+  if (!textValue(item.id) || !textValue(item.position_id).trim() || !textValue(item.question) || typeof item.version !== "number" || !Number.isSafeInteger(item.version) || item.version < 1) throw new Error("待确认问题暂时没读完整，可以重试。");
   const sources = Array.isArray(item.source_messages) ? item.source_messages : [];
   return { id: textValue(item.id), position_id: textValue(item.position_id), question: textValue(item.question), answer: textValue(item.answer), status: textValue(item.status), publish_target: textValue(item.publish_target), error: textValue(item.error), version: item.version,
     source_messages: sources.map(source => { const row = objectValue(source); return { message_id: textValue(row.message_id), text: textValue(row.text), candidate_name: textValue(row.candidate_name) }; }) };
@@ -59,9 +59,9 @@ export async function loadReplyInboxSummary(signal: AbortSignal): Promise<ReplyI
   };
 }
 
-/** loadReplyInboxPage 只读取当前岗位当前页的原话；服务器核对游标归属后界定分页。 */
-export async function loadReplyInboxPage(positionID: string, view: ReplyInboxView, cursor: string, signal: AbortSignal): Promise<ReplyInboxPage> {
-  const query = new URLSearchParams({ position_id: positionID, view, limit: "10" });
+/** loadReplyInboxPage 按状态读取所有可处理岗位的当页问题与原话，由服务器校验游标。 */
+export async function loadReplyInboxPage(view: ReplyInboxView, cursor: string, signal: AbortSignal): Promise<ReplyInboxPage> {
+  const query = new URLSearchParams({ view, limit: "50" });
   if (cursor) query.set("cursor", cursor);
   const data = await requestInbox(`/api/auto-reply/questions?${query}`, signal);
   if (!Array.isArray(data.questions)) throw new Error("待确认问题暂时没读出来，可以重试。");
