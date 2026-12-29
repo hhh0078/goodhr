@@ -6,6 +6,7 @@ async function mockLogin(page: Page, options: { existing?: boolean; accepted?: b
   const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/health") return route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { ok: true } });
     if (url.pathname.startsWith("/api/auth/")) {
       if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" } });
       calls.push({ path: url.pathname, body: route.request().postDataJSON() || {} });

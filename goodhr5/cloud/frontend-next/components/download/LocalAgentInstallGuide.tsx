@@ -1,6 +1,8 @@
 /** 本文件负责在 Windows 或 macOS 本地程序下载前展示对应的安装提醒。 */
 "use client";
 
+import styles from "./download.module.css";
+import ClickableImagePreview from "@/components/admin/ClickableImagePreview";
 import { apiRequest, TOKEN_KEY } from "@/lib/api";
 import DownloadOutlined from "@ant-design/icons/lib/icons/DownloadOutlined";
 import { Alert, Button, Flex, Modal, Typography } from "antd";
@@ -16,7 +18,7 @@ type LocalAgentInstallGuideProps = {
 };
 
 /** trackInstallerClick 只在最终点击安装包时上报，登录失效、网络异常或页面跳转均不阻塞原下载链接。 */
-async function trackInstallerClick() {
+export async function trackInstallerClick() {
   try {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token) return;
@@ -28,6 +30,19 @@ async function trackInstallerClick() {
   } catch {
     // 下载优先，统计失败不弹窗、不重试，避免重复计数。
   }
+}
+
+/** WindowsInstallPicture 展示 Windows 正式安装包内的原图，保留放大查看和来源核对提示。 */
+export function WindowsInstallPicture() {
+  return <section>
+    <Typography.Text strong>看到“Windows 已保护你的电脑”？</Typography.Text>
+    <Typography.Paragraph type="secondary" style={{ margin: "4px 0 8px", fontSize: 12 }}>
+      图中是旧版示例，文件名可能不同。请先确认安装包来自 GoodHR 官网，来源不明请勿运行。
+    </Typography.Paragraph>
+    <div style={{ maxWidth: 300, marginInline: "auto", textAlign: "center" }}>
+      <ClickableImagePreview src="/assets/help/windows-install-guide.jpg" alt="Windows 已保护你的电脑提示示意图" />
+    </div>
+  </section>;
 }
 
 /** LocalAgentInstallGuide 保留真实下载链接，并在正常点击时先展示对应系统的安装步骤。 */
@@ -61,7 +76,9 @@ export default function LocalAgentInstallGuide({
         rootClassName="public-theme-portal"
         open={open}
         title={`安装 ${platform} 版 GoodHR`}
-        width={620}
+        width={isWindows ? 730 : 620}
+        centered
+        styles={{ body: { maxHeight: "calc(100dvh - 180px)", overflowY: "auto", paddingInlineEnd: 4 } }}
         onCancel={() => setOpen(false)}
         footer={
           <Flex justify="flex-end" gap={8} wrap>
@@ -85,16 +102,19 @@ export default function LocalAgentInstallGuide({
                 showIcon
                 title="下载和安装前，请先暂时退出 360、安全管家等可能拦截安装包的安全软件。装好后再重新打开就行。"
               />
-              <section aria-labelledby="windows-local-agent-install-heading">
-                <Typography.Title id="windows-local-agent-install-heading" level={5}>
-                  安装方法
-                </Typography.Title>
-                <ol>
-                  <li>点击下方“下载 Windows 版”，等待压缩包下载完成。</li>
-                  <li>直接打开下载好的压缩包，在里面双击安装程序运行即可，无需先解压。</li>
-                  <li>按安装提示完成操作，首次启动时 GoodHR 会检查所需组件。</li>
-                </ol>
-              </section>
+              <div className={styles.windowsSteps}>
+                <section aria-labelledby="windows-local-agent-install-heading">
+                  <Typography.Title id="windows-local-agent-install-heading" level={5}>
+                    安装方法
+                  </Typography.Title>
+                  <ol>
+                    <li>点击下方“下载 Windows 版”，等待压缩包下载完成。</li>
+                    <li>直接打开下载好的压缩包，在里面双击安装程序运行即可，无需先解压。</li>
+                    <li>按安装提示完成操作，首次启动时 GoodHR 会检查所需组件。</li>
+                  </ol>
+                </section>
+                <WindowsInstallPicture />
+              </div>
             </>
           ) : (
             <section aria-labelledby="mac-local-agent-install-heading">

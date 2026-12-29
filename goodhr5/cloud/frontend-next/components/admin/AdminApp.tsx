@@ -81,7 +81,7 @@ import { INSUFFICIENT_START_BALANCE_MESSAGE, MINIMUM_POSITION_BALANCE_YUAN, wall
 import AdminDialog from "./AdminDialog";
 import AdminSystemDialogs from "./AdminSystemDialogs";
 import ChoiceCards from "./ChoiceCards";
-import ClickableImagePreview from "./ClickableImagePreview";
+import AgentConnectionDialog, { consumeAgentNoticeSkip } from "../AgentConnectionDialog";
 import RequiredRuntimeInstaller from "./RequiredRuntimeInstaller";
 import InteractiveOnboarding from "./onboarding/InteractiveOnboarding";
 import type { OnboardingActivity } from "./onboarding/useInteractiveOnboarding";
@@ -122,8 +122,6 @@ type MenuGroup = {
 
 const AdminContext = createContext<AdminContextValue | null>(null);
 const drawerWidth = 248;
-const LOCAL_AGENT_PERMISSION_IMAGE_SRC =
-  "/assets/help/local-agent-device-app-permission.png";
 
 const menuGroups: MenuGroup[] = [
   {
@@ -307,11 +305,11 @@ export default function AdminApp({ children }: { children: ReactNode }) {
   }, [user]);
 
   /** refreshAgent 合并正在进行的探测，并返回本地程序是否已连上。 */
-  const refreshAgent = useCallback(() => {
+  const refreshAgent = useCallback((fresh = false) => {
     if (agentChecking.current) return agentChecking.current;
     const request = (async () => {
       try {
-        const nextBase = await detectLocalAgent(agentBaseRef.current);
+        const nextBase = await detectLocalAgent(agentBaseRef.current, fresh);
         if (!nextBase) {
           agentBaseRef.current = "";
           setAgentBase("");
@@ -681,6 +679,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
         active = false;
       };
     }
+    if (consumeAgentNoticeSkip()) setLocalAgentInstallNoticeClosed(true);
     Promise.all([refreshSession(), refreshAgent()])
       .catch((error) => {
         if (!localStorage.getItem(TOKEN_KEY)) {
@@ -920,7 +919,9 @@ export default function AdminApp({ children }: { children: ReactNode }) {
                 className="goodhr-desktop-sm"
                 icon={<SensorsRoundedIcon aria-hidden="true" />}
                 onClick={() =>
-                  void refreshAgent().catch((error) =>
+                  void refreshAgent(true).then(connected => {
+                    if (!connected) setLocalAgentInstallNoticeClosed(false);
+                  }).catch((error) =>
                     notify(
                       error instanceof Error
                         ? error.message
@@ -1020,33 +1021,10 @@ export default function AdminApp({ children }: { children: ReactNode }) {
               title="同意后，你现在的岗位、简历和平台账号会一起搬进这个团队，简历也会进入团队统一管理范围。如果你当前还有岗位在运行，我会先拦一下，请停掉后再加入。"
             />
           </AdminDialog>
-          <AdminDialog
-            open={localAgentInstallNoticeOpen}
-            title="请先安装本地程序"
-            confirmText="去安装"
-            showCancel={false}
+          {localAgentInstallNoticeOpen && <AgentConnectionDialog
             onClose={() => setLocalAgentInstallNoticeClosed(true)}
-            onConfirm={() => router.push("/download")}
-          >
-            <Typography.Paragraph type="secondary">
-              如果您是首次使用，请先安装本地程序。如果您已经安装，请尝试双击桌面上的图标。
-            </Typography.Paragraph>
-            <Alert
-              type="warning"
-              title="本地程序开着，还是连不上？"
-              description={
-                <>
-                  <Typography.Paragraph>
-                    也可能是浏览器没有允许“设备上的应用”。点击地址栏左侧的网站设置按钮，打开“设备上的应用”开关后再试。
-                  </Typography.Paragraph>
-                  <ClickableImagePreview
-                    src={LOCAL_AGENT_PERMISSION_IMAGE_SRC}
-                    alt="Chrome 设备上的应用权限开关位置"
-                  />
-                </>
-              }
-            />
-          </AdminDialog>
+            onRetry={() => refreshAgent(true)}
+          />}
           <RequiredRuntimeInstaller
             agentBase={agentBase}
             onInstallViewChange={setRuntimeInstallerActive}

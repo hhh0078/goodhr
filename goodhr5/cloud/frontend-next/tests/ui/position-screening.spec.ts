@@ -119,7 +119,7 @@ test("本地程序离线仍可读取云端筛选记录，查看不会发送启�
   await page.route(/127\.0\.0\.1:(?:43129|43139)\//, (route) => route.abort("connectionrefused"));
   await page.goto("/admin/positions");
   // 沿用后台已有的离线安装提醒，关闭提醒后仍可独立读取云端业务记录。
-  await page.getByRole("dialog", { name: "请先安装本地程序", exact: true }).getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("dialog", { name: "本地程序未连接", exact: true }).getByRole("button", { name: "关闭", exact: true }).click();
   const dialog = await openRecords(page); await expect(dialog.getByText("甲合成人选1", { exact: true })).toBeVisible();
   expect(state.queries.length).toBeGreaterThan(0); expect(state.queries.every((call) => call.position === "position-one" && call.query.get("page_size") === "20")).toBe(true); expect(base.calls.filter((call) => /\/start$|\/ai-compatible\/|\/assistant\//.test(call.path))).toEqual([]); expect(base.writes).toEqual([]); expect(base.errors).toEqual([]);
 });

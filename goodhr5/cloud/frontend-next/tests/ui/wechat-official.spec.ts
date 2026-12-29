@@ -688,7 +688,7 @@ for (const priority of [
               : priority === "团队邀请"
                 ? "有人想拉你进团队"
                 : priority === "安装提示"
-                  ? "请先安装本地程序"
+                  ? "本地程序未连接"
                   : "准备必要组件";
     const first = page.getByRole("dialog", { name: title, exact: true });
     await expect(first).toBeVisible();

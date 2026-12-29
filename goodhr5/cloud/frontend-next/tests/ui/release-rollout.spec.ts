@@ -13,7 +13,7 @@ async function rolloutFixture(page:Page,options:{role?:string;member?:boolean;on
   const base=await mockUniformAdmin(page);const online=options.online!==false;const member=options.member!==false;
   const state={balance:"100.9999" as string|null,running:false,writes:[] as Array<{path:string;body:Record<string,unknown>}>,config:{position_id:"uniform-position-1",company_profile_id:"company-one",enabled:Boolean(options.enabled),position_description:"原岗位说明",resume_request_message:"请发一份简历。",conditions:[],condition_options:[],default_phrases:[],phrase_overrides:[],phrases_version:"rollout-1",poll_interval_seconds:5,max_threads_per_checkpoint:3,version:1}};
   const headers={"access-control-allow-origin":"*","access-control-allow-methods":"*","access-control-allow-headers":"*"};
-  await page.addLocatorHandler(page.getByRole("dialog",{name:"请先安装本地程序",exact:true}),async()=>{await page.keyboard.press("Escape");});
+  await page.addLocatorHandler(page.getByRole("dialog",{name:"本地程序未连接",exact:true}),async()=>{await page.keyboard.press("Escape");});
   await page.addInitScript(({port,online})=>{
     if(online)localStorage.setItem("goodhr5_local_agent_detect_cache",JSON.stringify({baseURL:`http://127.0.0.1:${port}`,checkedAt:Date.now()}));
     else localStorage.removeItem("goodhr5_local_agent_detect_cache");

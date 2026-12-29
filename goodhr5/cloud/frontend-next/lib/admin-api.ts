@@ -225,11 +225,11 @@ export async function currentLocalPageURL(baseURL: string) {
   return String(data?.url || "");
 }
 
-/** detectLocalAgent 探测本地程序端口，并合并短时间内的重复探测。 */
-export async function detectLocalAgent(preferredBaseURL = "") {
+/** detectLocalAgent 探测本地程序端口，明确重试时跳过历史缓存，仍合并进行中的请求。 */
+export async function detectLocalAgent(preferredBaseURL = "", fresh = false) {
   const state = localAgentDetectState();
   syncLocalAgentDetectCacheFromStorage(state);
-  if (isLocalAgentDetectCacheValid(state, preferredBaseURL))
+  if (!fresh && isLocalAgentDetectCacheValid(state, preferredBaseURL))
     return state.cache.baseURL;
   if (state.detecting) {
     const pendingBase = await state.detecting;

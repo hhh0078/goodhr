@@ -312,3 +312,16 @@ test("自动下载和手动重试都按账号上报，统计失败不影响本�
     assert.deepEqual(reports.at(-1), { token: "Bearer second", keys: ["download_at"] });
   });
 });
+
+test("登录和重新检测跳过正负缓存，同一轮并行调用只发一次探测", async () => {
+  const healthyPorts = [];
+  await withFakeAgent("43139", { healthyPorts }, async (api, calls) => {
+    assert.equal(await api.detectLocalAgent("", true), "");
+    healthyPorts.push(43139);
+    assert.deepEqual(await Promise.all([api.detectLocalAgent("", true), api.detectLocalAgent("", true)]),
+      ["http://127.0.0.1:43139", "http://127.0.0.1:43139"]);
+    healthyPorts.pop();
+    assert.equal(await api.detectLocalAgent("", true), "");
+    assert.equal(calls.length, 3);
+  });
+});

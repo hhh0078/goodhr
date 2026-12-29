@@ -43,6 +43,12 @@ test("下载入口分区，更新记录默认三条并可展开收起", async ({
   await expect(windowsDownload).toHaveAttribute("href", "https://example.invalid/goodhr-windows.zip");
   await windowsDownload.click();
   await expect(windowsGuide).toBeVisible();
+  const picture = windowsGuide.getByRole("img", { name: "Windows 已保护你的电脑提示示意图" });
+  await expect(picture).toHaveAttribute("src", "/assets/help/windows-install-guide.jpg");
+  await picture.click();
+  await expect(page.locator(".ant-image-preview:focus-within")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".ant-image-preview")).toBeHidden();
   await expect(windowsGuide).toContainText("360、安全管家");
   await expect(windowsGuide).toContainText("直接打开下载好的压缩包");
   await expect(windowsGuide).toContainText("双击安装程序");
@@ -56,6 +62,7 @@ test("下载入口分区，更新记录默认三条并可展开收起", async ({
   await expect(macDownload).toHaveAttribute("href", "https://example.invalid/goodhr-mac.zip");
   await macDownload.click();
   await expect(macGuide).toBeVisible();
+  await expect(macGuide.getByRole("img", { name: "Windows 已保护你的电脑提示示意图" })).toHaveCount(0);
   await expect(macGuide).toContainText("首次打开 macOS 安装包或程序");
   await expect(macGuide).toContainText("移到废纸篓");
   await expect(macGuide).toContainText("系统设置 → 隐私与安全性");

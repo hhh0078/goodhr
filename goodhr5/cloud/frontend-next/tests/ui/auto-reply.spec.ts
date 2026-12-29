@@ -13,7 +13,7 @@ test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, local
 /** fixture 在内存中模拟岗位配置和本地任务，未列入的写操作不会触达任何服务。 */
 async function fixture(page: Page, agentOnline = true) {
   const base = await mockUniformAdmin(page);
-  await page.addLocatorHandler(page.getByRole("dialog", {name:"请先安装本地程序"}), async () => { await page.keyboard.press("Escape"); });
+  await page.addLocatorHandler(page.getByRole("dialog", {name:"本地程序未连接"}), async () => { await page.keyboard.press("Escape"); });
   // 本组验证已连接设备的业务界面；端口探测本身另有单测，避免450ms探测被模拟路由调度耗时干扰。
   await page.addInitScript(({port,online}) => {
     if(online) localStorage.setItem("goodhr5_local_agent_detect_cache",JSON.stringify({baseURL:`http://127.0.0.1:${port}`,checkedAt:Date.now()}));
@@ -243,7 +243,7 @@ for (const width of [1440,390]) test(`待确认统一入口 ${width}px 标题原
 test("待确认汇总失败显示未知，离线回复后仍能看到关闭岗位的待办",async({page})=>{
   const {inbox,state}=await inboxFixture(page,false);inbox.rows=inbox.rows.filter(row=>row.id==="inbox-1"||row.id==="inbox-13");inbox.summaryFailure=true;
   await page.route(/http:\/\/127\.0\.0\.1:43999\//,route=>route.abort());
-  await page.goto("/admin/positions");await page.addLocatorHandler(page.getByRole("dialog",{name:"请先安装本地程序"}),async()=>{await page.keyboard.press("Escape");});
+  await page.goto("/admin/positions");await page.addLocatorHandler(page.getByRole("dialog",{name:"本地程序未连接"}),async()=>{await page.keyboard.press("Escape");});
   const dialog=await openReplyQuestions(page);await expect(dialog.getByText("数量暂未读到",{exact:true})).toBeVisible();await expect(dialog.getByText("0 项待处理",{exact:true})).toHaveCount(0);
   await expect(page.getByRole("dialog",{name:"自动回复",exact:true}).getByRole("button",{name:"开始自动回复",exact:true})).toBeVisible();
   inbox.summaryFailure=false;await dialog.getByRole("button",{name:"重试",exact:true}).click();

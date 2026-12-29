@@ -42,7 +42,7 @@ async function mockLogout(page: Page, offline = true) {
   await page.goto("/admin/positions");
   await expect(page.locator("[data-admin-root]")).toBeVisible();
   if (offline) {
-    const notice = page.getByRole("dialog", { name: "请先安装本地程序", exact: true });
+    const notice = page.getByRole("dialog", { name: "本地程序未连接", exact: true });
     await expect(notice).toBeVisible();
     await notice.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(notice).toBeHidden();

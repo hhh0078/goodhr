@@ -27,7 +27,7 @@ async function mockRecharge(page: Page, options: { trial?: boolean; noActivities
       ai_recharge_promotions: options.noActivities ? [] : activities },
     calls: [], errors: [],
   };
-  const install = page.getByRole("dialog", { name: "请先安装本地程序", exact: true });
+  const install = page.getByRole("dialog", { name: "本地程序未连接", exact: true });
   await page.addLocatorHandler(install, async () => {
     await install.getByRole("button", { name: "关闭", exact: true }).click();
   });

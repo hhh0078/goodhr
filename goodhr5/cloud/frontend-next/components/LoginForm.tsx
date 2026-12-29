@@ -19,6 +19,7 @@ import {
   TOKEN_KEY,
 } from "@/lib/api";
 import { captureLocalAgentPortFromURL } from "@/lib/admin-api";
+import { LoginAgentCheck } from "@/components/AgentConnectionDialog";
 import WechatLogin from "@/components/WechatLogin";
 import PasswordSetupDialog from "@/components/PasswordSetupDialog";
 
@@ -464,6 +465,9 @@ export default function LoginForm({ intent, onAuthenticated, onBusyChange, onSes
 
   return (
     <>
+      {!intent && !onAuthenticated && loginPreferencesLoaded && (
+        <LoginAgentCheck paused={loading || agreementOpen || resetOpen || passwordSetupRequired} />
+      )}
       <Form
         layout="vertical"
         requiredMark={false}

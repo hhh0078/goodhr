@@ -72,3 +72,13 @@
     padding: 16px;
   }
 }
+
+/* 桌面并排呈现安装步骤和原图，手机先展示常见提示，下载按钮固定在弹窗底部。 */
+.windowsSteps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 20px; }
+.windowsSteps h5 { margin: 0 0 8px; }
+.windowsSteps ol { padding-left: 20px; margin: 0; }
+.windowsSteps li { margin-bottom: 10px; }
+@media (max-width: 639px) {
+  .windowsSteps { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .windowsSteps > section:last-child { grid-row: 1; }
+}

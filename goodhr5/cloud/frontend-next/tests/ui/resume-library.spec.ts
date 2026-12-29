@@ -209,7 +209,7 @@ async function closeResumeDetail(page: Page) {
 async function openOfflineResumePage(page: Page, state: State, url: string) {
   state.agentOffline = true;
   await page.goto(url);
-  const installNotice = page.getByRole("dialog", { name: "请先安装本地程序", exact: true });
+  const installNotice = page.getByRole("dialog", { name: "本地程序未连接", exact: true });
   await installNotice.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(installNotice).not.toBeVisible();
 }
@@ -1140,7 +1140,7 @@ test("本地程序离线时关闭安装提示后仍可搜索、手动添加、�
   const state = await mockResumeSession(page); state.agentOffline = true;
   await page.setViewportSize({ width: 1920, height: 1000 });
   await page.goto("/admin/resumes");
-  const installNotice = page.getByRole("dialog", { name: "请先安装本地程序", exact: true });
+  const installNotice = page.getByRole("dialog", { name: "本地程序未连接", exact: true });
   await expect(installNotice).toBeVisible();
   await installNotice.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(installNotice).not.toBeVisible();

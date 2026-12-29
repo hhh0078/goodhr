@@ -18,9 +18,8 @@ export type PositionStartGuardFailure = {
   message: string;
 };
 
-/** latestLocalAgentRelease 读取当前系统对应的本地程序版本要求。 */
-export function latestLocalAgentRelease(config: any) {
-  const isWindows = typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("windows");
+/** latestLocalAgentRelease 读取指定系统的最新安装包，未指定时沿用当前系统的版本要求。 */
+export function latestLocalAgentRelease(config: any, isWindows = typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("windows")) {
   const releases = Array.isArray(config?.local_agent) ? config.local_agent : [];
   const item = releases.find((release: any) => release && String(release.version || "").trim() && (isWindows
     ? release.url_win || release.url_windows || release.url

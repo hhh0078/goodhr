@@ -1,0 +1,18 @@
+/* 本文件仅控制本机连接帮助中的步骤、权限截图和微信二维码，颜色沿用当前主题。 */
+.content, .steps { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); line-height: 1.65; }
+.content { font-size: 13px; }
+.content :global(.goodhr-choice.ant-radio-wrapper) { padding: 10px; }
+.content :global(.goodhr-choice-description) { white-space: normal; }
+.permission { width: min(100%, 340px); justify-self: center; text-align: center; }
+.help { border-top: 1px solid var(--goodhr-border); padding-top: 8px; }
+.trigger { background: transparent; border: 0; color: var(--goodhr-primary); font: inherit; font-weight: 500; cursor: pointer; padding: 4px 0; display: flex; align-items: center; gap: 8px; text-align: left; }
+.trigger :global(.anticon-wechat) { font-size: 17px; }
+.qr { max-width: 210px; margin: 8px auto 0; text-align: center; }
+@media (max-width: 440px) {
+  .content :global(.goodhr-choice-grid.goodhr-choice-compact.ant-radio-group) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .content :global(.goodhr-choice.ant-radio-wrapper) { padding: 8px; }
+}
+
+@media (max-width: 359px) {
+  .content :global(.goodhr-choice-grid.goodhr-choice-compact.ant-radio-group) { grid-template-columns: 1fr; }
+}

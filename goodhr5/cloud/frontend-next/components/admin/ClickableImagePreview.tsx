@@ -18,7 +18,8 @@ export default function ClickableImagePreview({
         alt={alt}
         width="100%"
         style={{ maxHeight: 300, objectFit: "contain", borderRadius: 8 }}
-        preview={{ mask: "放大查看" }}
+        // 弹窗内连按打开和关闭时，淡出过渡可能收不到结束事件，直接关闭以免预览层挡住安装按钮。
+        preview={{ cover: "放大查看", motionName: "" }}
       />
       <Typography.Paragraph
         type="secondary"
