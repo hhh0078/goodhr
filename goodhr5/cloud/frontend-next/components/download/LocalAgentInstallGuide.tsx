@@ -18,7 +18,7 @@ type LocalAgentInstallGuideProps = {
 };
 
 /** trackInstallerClick 只在最终点击安装包时上报，登录失效、网络异常或页面跳转均不阻塞原下载链接。 */
-export async function trackInstallerClick() {
+async function trackInstallerClick() {
   try {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token) return;
@@ -33,7 +33,7 @@ export async function trackInstallerClick() {
 }
 
 /** WindowsInstallPicture 展示 Windows 正式安装包内的原图，保留放大查看和来源核对提示。 */
-export function WindowsInstallPicture() {
+function WindowsInstallPicture() {
   return <section>
     <Typography.Text strong>看到“Windows 已保护你的电脑”？</Typography.Text>
     <Typography.Paragraph type="secondary" style={{ margin: "4px 0 8px", fontSize: 12 }}>

@@ -393,7 +393,7 @@ test("主题选择按账号保存，刷新后正文和弹窗继续使用选择",
 
 test("主题按邮箱隔离，公开页面和注销后恢复绿色", async ({ page }) => {
   const options: MockOptions = { member: "max", userId: "theme-user-a", email: "Theme-A@Example.Invalid", tutorialState:"completed" };
-  await mockSession(page, options);
+  const calls = await mockSession(page, options);
   await page.goto("/admin/accounts");
   await chooseTheme(page, themeChoices[1]);
   const keyA = themePreferenceKey(options.email);
@@ -411,11 +411,15 @@ test("主题按邮箱隔离，公开页面和注销后恢复绿色", async ({ pa
       documentRequests.push(request.url());
   });
   await installation.getByRole("radio", { name: /未下载/ }).click();
-  await installation.getByRole("link", { name: "前往下载中心" }).click();
+  let downloads = 0;
+  page.on("download", () => { downloads++; });
+  await installation.getByRole("button", { name: "前往下载页" }).click();
   await expect(page).toHaveURL(/\/download(?:\?|$)/);
   await expect(page.locator("body")).toHaveCSS("--goodhr-primary", themeChoices[0].accent);
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), keyA)).toBe("ink");
   expect(documentRequests).toEqual([]);
+  expect(downloads).toBe(0);
+  expect(calls.some(call => call.path === "/api/statistics/download-click")).toBe(false);
 
   options.disconnected = false;
   await waitForAgentProbeCacheExpiry(page);
@@ -1258,14 +1262,9 @@ for (const width of [1366, 390]) {
   });
 }
 
-test("离线弹窗按安装情况提供帮助，直接下载只记录一次，重连后自动关闭", async ({ page }) => {
+test("离线弹窗按安装情况提供帮助，前往下载页不计下载，重连后自动关闭", async ({ page }) => {
   const options: MockOptions = { disconnected: true, tutorialState: "completed" };
   const calls = await mockSession(page, options);
-  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
-  await page.route("**/api/system/local-agent-updates", route => route.fulfill({ headers, json: {
-    local_agent: [{ version: "test", url_win: "https://example.invalid/setup.zip", url_mac: "https://example.invalid/setup.pkg" }],
-  } }));
-  await page.route("https://example.invalid/setup.zip", route => route.fulfill({ headers: { "content-disposition": "attachment; filename=setup.zip" }, body: "mock" }));
   await page.goto("/admin/accounts");
   const dialog = page.getByRole("dialog", { name: "本地程序未连接", exact: true });
   await expect(dialog).toBeVisible();
@@ -1274,11 +1273,9 @@ test("离线弹窗按安装情况提供帮助，直接下载只记录一次，�
   /** clicks 统计实际提交的安装包点击，展开帮助不应上报。 */
   const clicks = () => calls.filter(call => call.path === "/api/statistics/download-click" && call.method === "POST").length;
   expect(clicks()).toBe(0);
-  const download = page.waitForEvent("download");
-  await dialog.getByRole("link", { name: "下载 Windows 版" }).click();
-  await (await download).delete();
-  await expect.poll(clicks).toBe(1);
-  await page.screenshot({ path: "artifacts/agent-admin-win.png", animations: "disabled" });
+  await expect(dialog.getByRole("button", { name: "前往下载页" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: /下载 (Windows|macOS) 版/ })).toHaveCount(0);
+  await page.screenshot({ path: "artifacts/agent-admin-download.png", animations: "disabled" });
   await dialog.getByRole("button", { name: "稍后处理" }).click();
   await expect(dialog).toBeHidden();
   await page.getByTestId("local-agent-status").click();
@@ -1290,5 +1287,5 @@ test("离线弹窗按安装情况提供帮助，直接下载只记录一次，�
   await dialog.getByRole("button", { name: "重新检测" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("local-agent-status")).toHaveText("6.2.10.1");
-  expect(clicks()).toBe(1);
+  expect(clicks()).toBe(0);
 });
