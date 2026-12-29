@@ -130,13 +130,12 @@ func prepareAIFallbackRequest(request *http.Request, original []byte, config *Bu
 	}
 	request.URL, request.Host = endpoint, ""
 	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(config.APIKey))
-	setAIRequestModel(request, original, strings.TrimSpace(config.Model))
+	setAIRequestBody(request, rewriteAIModel(original, strings.TrimSpace(config.Model)))
 	return request, nil
 }
 
-// setAIRequestModel 同步替换模型、可重放正文及长度，主站换模型时保留原地址和凭据。
-func setAIRequestModel(request *http.Request, original []byte, model string) {
-	body := rewriteAIModel(original, model)
+// setAIRequestBody 同步替换本次出站正文、重放内容及长度，原请求留给后续主备切换。
+func setAIRequestBody(request *http.Request, body []byte) {
 	if request.Body != nil {
 		request.Body.Close()
 	}

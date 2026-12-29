@@ -47,7 +47,7 @@ func (e *serverAIRequestError) Unwrap() error { return e.Cause }
 
 // serverAIRequestOptions 只为服务器原计费与预算能力提供单次尝试回调，不包含业务动作。
 type serverAIRequestOptions struct {
-	CandidateDetail bool
+	Scoring         string
 	Before          func(int) error
 	Failed          func(int, *http.Response, []byte) error
 	Fallback        *BuiltinAIFallbackConfig
@@ -282,6 +282,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 	originalModel := aiModelFromBody(payload, "")
 	route := option.Route
 	usePrimary := true
+	allowFormat := chat && mode == "json" && (option.Scoring == "preview" || option.Scoring == "detail")
 	hasFallback := usableAIFallback(option.Fallback)
 	var previousFailure aiRetryKey
 	for attempt := 1; attempt <= serverAIMaxAttempts; attempt++ {
@@ -304,13 +305,21 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			return nil, err
 		}
 		provider, actualModel := "primary", originalModel
+		addedFormat := false
 		var ticket aiPrimaryTicket
 		if usePrimary && route != nil {
 			ticket, usePrimary = route.reserve(time.Now(), hasFallback)
 			if usePrimary {
 				actualModel = route.model.ID
+				body := payload
 				if actualModel != originalModel {
-					setAIRequestModel(cloned, payload, actualModel)
+					body = rewriteAIModel(body, actualModel)
+				}
+				if allowFormat {
+					body, addedFormat = scoringJSONBody(body, actualModel)
+				}
+				if addedFormat || actualModel != originalModel {
+					setAIRequestBody(cloned, body)
 				}
 			} else if !hasFallback {
 				cloned.Body.Close()
@@ -379,7 +388,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			observeServerAIAttempt(option, event)
 		}
 		// 只有配置了可用备用的详情评分才提前切换。子时限覆盖读完整个响应，不修改共享客户端或下一次请求。
-		if chat && hasFallback && usePrimary && option.CandidateDetail {
+		if chat && hasFallback && usePrimary && option.Scoring == "detail" {
 			primaryCtx, cancel := context.WithTimeoutCause(cloned.Context(), 90*time.Second, errDetailPrimaryDeadline)
 			defer cancel()
 			cloned = cloned.WithContext(primaryCtx)
@@ -439,7 +448,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 					timing.timeline.DoneAt == "" && timing.timeline.FinishReasonAt == "" {
 					callErr = errors.New("stream_incomplete")
 				}
-				if callErr == nil && option.ProfileTrace != nil {
+				if callErr == nil && (option.ProfileTrace != nil || addedFormat) {
 					result, _ := readAIWire(raw)
 					if !strings.HasPrefix(strings.TrimSpace(result.Content), "{") {
 						callErr = errors.New("model_json_invalid")
@@ -462,9 +471,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			if limited && callErr != nil {
 				reason, callErr = "timeout", context.DeadlineExceeded
 			}
+			// 上游明确拒绝新字段时，在原次数预算内恢复原请求。模型失效仍交给已有重选逻辑。
+			rejectedFormat := addedFormat && !invalid && !limited && reason == "http_status" &&
+				(status == 400 || status == 422) && bytes.Contains(bytes.ToLower(raw), []byte("response_format"))
 			if route != nil {
-				// 详情评分专用的提前切换不影响同一模型的其他业务。
-				route.wallet.primaryCooldown.finish(ticket, completed, callErr == nil || limited, invalid)
+				// 正文格式错误和详情限时只影响这次请求，仍保留失败记账、日志与重试。
+				route.wallet.primaryCooldown.finish(ticket, completed, callErr == nil || limited || reason == "model_json_invalid" || rejectedFormat, invalid)
 				if invalid {
 					route.repair = true
 				}
@@ -473,7 +485,9 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 				}
 			}
 			// 原模型 ID 失效时先按顺序找可用主模型，普通故障沿用原有备用和退避策略。
-			if route != nil && route.repair && !limited {
+			if rejectedFormat && route != nil && !route.repair {
+				allowFormat, terminalHTTP, delay = false, false, 0
+			} else if route != nil && route.repair && !limited {
 				delay = 0
 			} else if hasFallback {
 				usePrimary = false

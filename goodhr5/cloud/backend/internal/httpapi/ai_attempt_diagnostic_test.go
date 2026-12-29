@@ -99,8 +99,8 @@ func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
 			if kind != "timeout" && kind != "stream-incomplete" && first.ProviderRequestID != "provider-safe-id" || first.FinishedAt == "" || first.StartedAt == "" || first.ElapsedMS < 0 {
 				t.Fatal("开始结束或平台ID丢失")
 			}
-			if _, usePrimary := wallet.primaryCooldown.reserve("primary-model", time.Now()); usePrimary {
-				t.Fatal("主 AI 失败后未进入冷却")
+			if _, usePrimary := wallet.primaryCooldown.reserve("primary-model", time.Now()); usePrimary != (kind == "invalid-json") {
+				t.Fatal("只有模型正文格式不合要求时应跳过共享冷却")
 			}
 		})
 	}
