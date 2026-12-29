@@ -80,7 +80,7 @@ func TestModelCooldownIsolation(t *testing.T) {
 	routeTestChat(t, s, "second-model", 1)
 	routeTestChat(t, s, "first-model", 1)
 	s.primaryCooldown.finish(probe, time.Now(), true, false)
-	if !slices.Equal(calls, []string{"first-model", "backup", "second-model", "backup", "second-model", "backup"}) {
+	if !slices.Equal(calls, []string{"first-model", "second-model", "second-model", "second-model", "second-model", "second-model"}) {
 		t.Fatalf("不同模型相互影响 %v", calls)
 	}
 	if saved, _ := s.aiConfigs.UserConfig(routeTestEmail); saved.Model != "first-model" {
@@ -319,5 +319,99 @@ func TestModelRepairDuringLogin(t *testing.T) {
 	}
 	if _, ok := w.primaryCooldown.reserve("first-model", now.Add(time.Minute)); !ok {
 		t.Fatal("读取设置占用了主站探测机会")
+	}
+}
+
+// TestPrimaryListBeforeSingleFallback 用四个主模型模拟中途成功、全部失败、冷却及替代项失效，验证用户选择和日志不串位。
+func TestPrimaryListBeforeSingleFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		success string
+		cold    bool
+		want    []string
+	}{
+		{"second_ready", "first-model", false, []string{"third", "first-model"}},
+		{"last_ready", "fourth", false, []string{"third", "first-model", "second-model", "fourth"}},
+		{"backup_once", "backup", false, []string{"third", "first-model", "second-model", "fourth", "backup"}},
+		{"backup_failed", "", false, []string{"third", "first-model", "second-model", "fourth", "backup"}},
+		{"skip_cold", "backup", true, []string{"first-model", "fourth", "backup"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := testAIRetryLog(t, 8)
+			var calls []string
+			service, _ := embeddingFixture(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				id := routeTestModel(t, r)
+				calls = append(calls, id)
+				if id == tc.success {
+					return aiAttemptResponseForTest(200, `{"score":80}`), nil
+				}
+				switch id {
+				case "first-model":
+					return routeTestReply(404, `{"error":{"code":"model_not_found"}}`), nil
+				case "second-model":
+					return routeTestReply(429, `{"error":{"message":"busy"}}`), nil
+				case "fourth":
+					return routeTestReply(503, `{"error":{"message":"busy"}}`), nil
+				default:
+					return aiAttemptResponseForTest(200, "## 无效正文"), nil
+				}
+			}))
+			cfg := routeTestConfig()
+			for _, id := range []string{"third", "fourth", "third"} {
+				item := cfg.Models[0]
+				item.ID = id
+				cfg.Models = append(cfg.Models, item)
+			}
+			saveBuiltinAIConfigForTest(t, service.systemConfigs, cfg)
+			before, _ := service.aiConfigs.UserConfig(routeTestEmail)
+			before.Model = "third"
+			if _, err := service.aiConfigs.SaveUserConfig(routeTestEmail, before); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cold {
+				for _, id := range []string{"third", "second-model"} {
+					ticket, _ := service.primaryCooldown.reserve(id, time.Now())
+					service.primaryCooldown.finish(ticket, time.Now(), false, false)
+				}
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/ai-compatible/v1/chat/completions", strings.NewReader(`{"model":"third","messages":[{"role":"system","content":"只返回JSON"}]}`))
+			req.Header.Set("Authorization", "Bearer embedding-user-key")
+			req.Header.Set(aiDiagnosticHeader, "1")
+			rec := httptest.NewRecorder()
+			service.CompatibleChat(rec, req)
+			if !slices.Equal(calls, tc.want) || rec.Header().Get("X-GoodHR-AI-Attempts") != strconv.Itoa(len(tc.want)) {
+				t.Fatalf("尝试顺序或次数错误 %v", calls)
+			}
+			if tc.success == "" {
+				var failure struct {
+					Count    int                    `json:"attempt_count"`
+					Attempts []serverAIAttemptEvent `json:"attempts"`
+				}
+				if rec.Code != http.StatusFailedDependency || json.Unmarshal(rec.Body.Bytes(), &failure) != nil || failure.Count != 5 || len(failure.Attempts) != 5 || failure.Attempts[4].WillRetry || failure.Attempts[4].Provider != "fallback" {
+					t.Fatalf("最终失败回执有误 %s", rec.Body.String())
+				}
+			} else if rec.Code != 200 {
+				t.Fatalf("成功结果未交付 %d", rec.Code)
+			}
+			var details []serverAIAttemptEvent
+			if json.Unmarshal([]byte(rec.Header().Get(aiAttemptDetailsHeader)), &details) != nil || len(details) != min(4, len(calls)) || details[0].MaxAttempts > 4 {
+				t.Fatal("旧客户端无法读取诊断")
+			}
+			if after, _ := service.aiConfigs.UserConfig(routeTestEmail); after.Model != "third" {
+				t.Fatalf("临时轮换覆盖用户选择 %s", after.Model)
+			}
+			if len(logger.queue) != len(calls)-1 {
+				t.Fatalf("重试次数错误 %d", len(logger.queue))
+			}
+			for _, id := range calls[1:] {
+				wantTo := "primary"
+				if id == "backup" {
+					wantTo = "fallback"
+				}
+				if key := <-logger.queue; key.from != "primary" || key.to != wantTo {
+					t.Fatalf("重试来源错误 %+v", key)
+				}
+			}
+		})
 	}
 }

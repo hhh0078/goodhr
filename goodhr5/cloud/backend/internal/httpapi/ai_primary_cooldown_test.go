@@ -24,6 +24,7 @@ func TestCompatibleChatSharesPrimaryCooldown(t *testing.T) {
 		return aiAttemptResponseForTest(http.StatusOK, `{"score":80}`), nil
 	}))
 	cfg := builtinAIPolicyConfigForTest()
+	cfg.Models = cfg.Models[:1]
 	cfg.Fallback = &BuiltinAIFallbackConfig{Enabled: true, BaseURL: "https://fallback.example.com", APIKey: "backup", Model: "backup"}
 	saveBuiltinAIConfigForTest(t, service.systemConfigs, cfg)
 	wallet.BindAIKey("second-user-key", "second@example.com")

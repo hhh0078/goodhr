@@ -255,7 +255,7 @@ func upstreamAIArrearage(status int, raw []byte) bool {
 		strings.EqualFold(aiErrorScalar(body["type"]), "Arrearage")
 }
 
-// doServerAIRequest 在服务器使用同一四次预算完成上游请求和 JSON 检查，失败正文不会提前交给客户端。
+// doServerAIRequest 在服务器按当前模型配置执行有限次上游请求和 JSON 检查，失败正文不会提前交给客户端。
 func doServerAIRequest(client *http.Client, request *http.Request, options ...serverAIRequestOptions) (*http.Response, error) {
 	// 请求本站兼容代理时，其内部已经统一重试；此处不得再套一层次数。
 	if request.URL.Path == "/api/ai-compatible/v1/chat/completions" && isCurrentSiteAIURL(request.URL.String()) {
@@ -284,8 +284,16 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 	usePrimary := true
 	allowFormat := chat && mode == "json" && (option.Scoring == "preview" || option.Scoring == "detail")
 	hasFallback := usableAIFallback(option.Fallback)
+	// 有备用时主站每个模型最多一次，备用只留最后一次。没有模型列表的请求只有一个主站。
+	maxAttempts := serverAIMaxAttempts
+	if hasFallback {
+		maxAttempts = 2
+		if route != nil {
+			maxAttempts = len(route.models) + 1
+		}
+	}
 	var previousFailure aiRetryKey
-	for attempt := 1; attempt <= serverAIMaxAttempts; attempt++ {
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err = request.Context().Err(); err != nil {
 			return nil, err
 		}
@@ -342,7 +350,7 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 		if chat {
 			operation = "chat_completions"
 		}
-		event := serverAIAttemptEvent{Layer: "server", Operation: operation, Event: "start", ClientRequestID: safeAITraceID(option.ClientRequestID), AnalysisGroupID: safeAITraceID(option.AnalysisGroupID), ServerAttempt: attempt, MaxAttempts: serverAIMaxAttempts, Provider: provider, Model: safeAIModelName(actualModel), StartedAt: started.UTC().Format(time.RFC3339Nano)}
+		event := serverAIAttemptEvent{Layer: "server", Operation: operation, Event: "start", ClientRequestID: safeAITraceID(option.ClientRequestID), AnalysisGroupID: safeAITraceID(option.AnalysisGroupID), ServerAttempt: attempt, MaxAttempts: maxAttempts, Provider: provider, Model: safeAIModelName(actualModel), StartedAt: started.UTC().Format(time.RFC3339Nano)}
 		if chat {
 			stream := aiRequestWantsStream(payload)
 			event.UpstreamStream = &stream
@@ -471,26 +479,26 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 			if limited && callErr != nil {
 				reason, callErr = "timeout", context.DeadlineExceeded
 			}
-			// 上游明确拒绝新字段时，在原次数预算内恢复原请求。模型失效仍交给已有重选逻辑。
+			// 上游拒绝新字段时不影响其他请求，有备用则按原清单继续轮换。
 			rejectedFormat := addedFormat && !invalid && !limited && reason == "http_status" &&
 				(status == 400 || status == 422) && bytes.Contains(bytes.ToLower(raw), []byte("response_format"))
 			if route != nil {
 				// 正文格式错误和详情限时只影响这次请求，仍保留失败记账、日志与重试。
 				route.wallet.primaryCooldown.finish(ticket, completed, callErr == nil || limited || reason == "model_json_invalid" || rejectedFormat, invalid)
-				if invalid {
+				if invalid && actualModel == route.requested {
 					route.repair = true
 				}
 				if callErr == nil {
 					route.saveSetting()
 				}
 			}
-			// 原模型 ID 失效时先按顺序找可用主模型，普通故障沿用原有备用和退避策略。
-			if rejectedFormat && route != nil && !route.repair {
-				allowFormat, terminalHTTP, delay = false, false, 0
-			} else if route != nil && route.repair && !limited {
+			// 继续向主站申请下一个可用模型，reserve 耗尽列表后才转备用。
+			if hasFallback {
+				usePrimary = route != nil
 				delay = 0
-			} else if hasFallback {
-				usePrimary = false
+			} else if rejectedFormat && route != nil && !route.repair {
+				allowFormat, terminalHTTP, delay = false, false, 0
+			} else if route != nil && route.repair {
 				delay = 0
 			}
 		}
@@ -516,12 +524,12 @@ func doServerAIRequest(client *http.Client, request *http.Request, options ...se
 				return nil, err
 			}
 		}
-		log.Printf("[AI服务器重试] attempt=%d max_attempts=%d http_status=%d reason=%s", attempt, serverAIMaxAttempts, status, reason)
+		log.Printf("[AI服务器重试] attempt=%d max_attempts=%d http_status=%d reason=%s", attempt, maxAttempts, status, reason)
 		if request.Context().Err() != nil {
 			finish(response, observedReason, aiProxyReason(request.Context().Err(), "cancelled"), false, 0)
 			return nil, request.Context().Err()
 		}
-		if attempt == serverAIMaxAttempts {
+		if attempt == maxAttempts || provider == "fallback" {
 			finish(response, observedReason, "", false, 0)
 			return nil, &serverAIRequestError{Attempts: attempt, Status: status, Reason: reason, Cause: callErr, Detail: event.ErrorDetail}
 		}

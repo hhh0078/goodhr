@@ -23,7 +23,10 @@ func TestBuiltinNonstreamPreservesClientContract(t *testing.T) {
 				if string(p["stream"]) != "false" || p["stream_options"] != nil || string(p["enable_thinking"]) != "false" || !strings.Contains(string(p["messages"]), "data:image/png;base64,AAAA") {
 					t.Fatal("upstream mode or message changed")
 				}
-				if calls == 1 {
+				if calls <= 2 {
+					if r.URL.Host != "upstream.example.com" || string(p["model"]) != []string{`"first-model"`, `"second-model"`}[calls-1] {
+						t.Fatal("主站未按顺序切换")
+					}
 					return aiAttemptResponseForTest(503, `{}`), nil
 				}
 				if r.URL.Host != "backup.example.com" || r.Header.Get("Authorization") != "Bearer backup-secret" || string(p["model"]) != `"backup-model"` {
@@ -41,11 +44,11 @@ func TestBuiltinNonstreamPreservesClientContract(t *testing.T) {
 			req.Header.Set("X-GoodHR-Billing", "1")
 			w := httptest.NewRecorder()
 			service.CompatibleChat(w, req)
-			if calls != 2 || w.Code != 200 || !strings.Contains(w.Body.String(), "保留完整结果") || !strings.Contains(w.Body.String(), "goodhr_billing") {
+			if calls != 3 || w.Code != 200 || !strings.Contains(w.Body.String(), "保留完整结果") || !strings.Contains(w.Body.String(), "goodhr_billing") {
 				t.Fatalf("calls=%d code=%d body=%s", calls, w.Code, w.Body.String())
 			}
 			var events []serverAIAttemptEvent
-			if err := json.Unmarshal([]byte(w.Header().Get(aiAttemptDetailsHeader)), &events); err != nil || len(events) != 2 {
+			if err := json.Unmarshal([]byte(w.Header().Get(aiAttemptDetailsHeader)), &events); err != nil || len(events) != 3 {
 				t.Fatalf("events=%+v err=%v", events, err)
 			}
 			for _, e := range events {

@@ -140,6 +140,7 @@ func TestScoringFormatAndCooldown(t *testing.T) {
 		return aiAttemptResponseForTest(200, `{"score":80,"reason":"匹配"}`), nil
 	}))
 	cfg := builtinAIPolicyConfigForTest()
+	cfg.Models = cfg.Models[:1]
 	cfg.Models[0].ID = model
 	cfg.Fallback = &BuiltinAIFallbackConfig{Enabled: true, BaseURL: "https://fallback.example.com", APIKey: "backup", Model: "backup"}
 	saveBuiltinAIConfigForTest(t, service.systemConfigs, cfg)

@@ -1,4 +1,4 @@
-// Package httpapi 本文件负责内置聊天模型失效时的主站重选，以及成功后的个人设置修复。
+// Package httpapi 本文件按请求轮换主站聊天模型，仅在原模型失效时修复个人设置。
 package httpapi
 
 import (
@@ -14,15 +14,16 @@ import (
 
 // builtinChatRoute 只在一次业务请求内使用，当前主站模型同时决定请求正文与计费价格。
 type builtinChatRoute struct {
-	wallet     *AIWalletService
-	email, key string
-	models     []builtinAIModel
-	requested  string
-	model      builtinAIModel
-	original   builtinAIModel
-	repair     bool
-	next       int
-	previous   *AIConfig
+	wallet         *AIWalletService
+	email, key     string
+	models         []builtinAIModel
+	requested      string
+	model          builtinAIModel
+	original       builtinAIModel
+	repair         bool
+	triedRequested bool
+	next           int
+	previous       *AIConfig
 }
 
 // newChatRoute 绑定已鉴权用户和本次配置快照。旧客户端传来的失效 ID 不直接发给上游。
@@ -38,17 +39,18 @@ func (s *AIWalletService) newChatRoute(cfg builtinAIConfig, requested, email, ke
 	}
 }
 
-// reserve 优先保留有效选择。只有 ID 失效时才按配置顺序跳过已试和冷却中的模型。
+// reserve 优先尝试用户选择，启用备用时再按配置顺序逐一尝试其余主站模型。列表在读取配置时已去重。
 func (r *builtinChatRoute) reserve(now time.Time, hasFallback bool) (aiPrimaryTicket, bool) {
-	if !r.repair {
+	if !r.repair && (!r.triedRequested || !hasFallback) {
+		r.triedRequested = true
 		ticket, ok := r.wallet.primaryCooldown.reserve(r.model.ID, now)
-		if ok || !ticket.invalid {
-			// 未配置备用时，普通故障保持原有的主站重试策略。
-			return ticket, ok || !hasFallback
+		if ok || (!hasFallback && !ticket.invalid) {
+			// 未启用备用时保留原主站退避规则。
+			return ticket, true
 		}
-		r.repair = true
+		r.repair = ticket.invalid
 	}
-	if r.next == 0 {
+	if r.repair && r.next == 0 {
 		r.captureSetting()
 	}
 	for r.next < len(r.models) {

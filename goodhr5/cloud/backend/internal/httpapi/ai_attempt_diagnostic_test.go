@@ -92,7 +92,7 @@ func TestServerFallbackSwitchesAllRequestFields(t *testing.T) {
 				t.Fatalf("重试证据错误：%+v %+v", first, last)
 			}
 			for _, e := range events {
-				if e.ClientRequestID != "client-1" || e.AnalysisGroupID != "group-1" || e.MaxAttempts != 4 {
+				if e.ClientRequestID != "client-1" || e.AnalysisGroupID != "group-1" || e.MaxAttempts != 2 {
 					t.Fatal("关联或次数丢失")
 				}
 			}
@@ -190,7 +190,7 @@ func TestCompatibleChatAttemptDetailsSurviveSuccess(t *testing.T) {
 	if writer.Header().Get("X-Request-ID") != "" {
 		t.Fatal("普通请求标识响应头泄露密钥")
 	}
-	if details[0].Reason != "model_json_invalid" || details[1].Result != "success" || details[1].Provider != "fallback" || details[1].ProviderRequestID != "" || details[0].ProviderRequestID != "" {
+	if details[0].Reason != "model_json_invalid" || details[1].Result != "success" || details[1].Provider != "primary" || details[1].Model != "second-model" || details[1].ProviderRequestID != "" || details[0].ProviderRequestID != "" {
 		t.Fatal("失败历史或安全平台标识错误")
 	}
 	for _, secret := range []string{"embedding-user-key", "upstream-secret", "fallback-secret", "private-resume-broken", "unsafe-secret", "must-not-be-in-diagnostic"} {
@@ -229,8 +229,8 @@ func TestAttemptDetailsCancellationAndLegacyNegotiation(t *testing.T) {
 	}
 }
 
-// TestServerFallbackKeepsFourAttemptBudget 验证第二至第四次均使用同一完整备用，且总次数和失败分类保持原规则。
-func TestServerFallbackKeepsFourAttemptBudget(t *testing.T) {
+// TestServerFallbackUsedOnce 验证无额外主模型时备用只调用一次，备用失败后不再重试。
+func TestServerFallbackUsedOnce(t *testing.T) {
 	logger := testAIRetryLog(t, 4)
 	calls := 0
 	var ended []serverAIAttemptEvent
@@ -254,16 +254,11 @@ func TestServerFallbackKeepsFourAttemptBudget(t *testing.T) {
 		}
 	}})
 	var failure *serverAIRequestError
-	if !errors.As(err, &failure) || failure.Attempts != 4 || failure.Reason != "model_json_invalid" || calls != 4 || len(ended) != 4 || ended[3].WillRetry || ended[3].BackoffMS != 0 {
+	if !errors.As(err, &failure) || failure.Attempts != 2 || failure.Reason != "model_json_invalid" || calls != 2 || len(ended) != 2 || ended[1].WillRetry || ended[1].BackoffMS != 0 {
 		t.Fatalf("calls=%d ends=%d err=%v", calls, len(ended), err)
 	}
-	if len(logger.queue) != 3 {
-		t.Fatalf("四次失败只能产生三次重试，实际为 %d", len(logger.queue))
-	}
-	for _, from := range []string{"primary", "fallback", "fallback"} {
-		if key := <-logger.queue; key != (aiRetryKey{"model_json_invalid", 200, from, "fallback"}) {
-			t.Fatalf("重试来源不正确 %v", key)
-		}
+	if len(logger.queue) != 1 || <-logger.queue != (aiRetryKey{"model_json_invalid", 200, "primary", "fallback"}) {
+		t.Fatal("单一主模型只应有一次切换到备用的记录")
 	}
 	for i, e := range ended {
 		if e.ServerAttempt != i+1 || e.Reason != "model_json_invalid" {

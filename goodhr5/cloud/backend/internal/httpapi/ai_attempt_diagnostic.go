@@ -144,7 +144,7 @@ func setAIRequestBody(request *http.Request, body []byte) {
 	request.ContentLength, request.TransferEncoding = int64(len(body)), nil
 }
 
-// aiAttemptDetailsWriter 收集一轮内最多四次结束记录，并复用诊断协商头返回给本地岗位日志。
+// aiAttemptDetailsWriter 收集一轮内的全部结束记录，并复用诊断协商头返回给本地岗位日志。
 type aiAttemptDetailsWriter struct {
 	writer   http.ResponseWriter
 	enabled  bool
@@ -158,19 +158,23 @@ func newAIAttemptDetailsWriter(w http.ResponseWriter, request *http.Request) *ai
 
 // observe 将结束记录附到响应头；后续成功也保留之前失败，原响应正文和收费回执不变。
 func (w *aiAttemptDetailsWriter) observe(event serverAIAttemptEvent) {
-	if event.Event != "end" || len(w.attempts) >= serverAIMaxAttempts {
+	if event.Event != "end" {
 		return
 	}
 	w.attempts = append(w.attempts, event)
 	w.writeHeader()
 }
 
-// writeHeader 在原8KiB预算内保留全部尝试；压缩详情时标明截断，不让整批记录因响应头过大被丢弃。
+// writeHeader 兼容本地程序 v1 只接受前四条且上限不超过四的回执。真实总次数和最终失败信息另行返回。
 func (w *aiAttemptDetailsWriter) writeHeader() {
-	if !w.enabled {
+	const legacyLimit = 4
+	if !w.enabled || len(w.attempts) > legacyLimit {
 		return
 	}
 	compact := append([]serverAIAttemptEvent(nil), w.attempts...)
+	for i := range compact {
+		compact[i].MaxAttempts = min(compact[i].MaxAttempts, legacyLimit)
+	}
 	for limit := 1024; limit >= 0; limit /= 2 {
 		for index := range compact {
 			text, clipped := clipAIErrorText(compact[index].ErrorDetail, limit)

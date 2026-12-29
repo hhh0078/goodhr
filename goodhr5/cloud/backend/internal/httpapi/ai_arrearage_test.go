@@ -34,7 +34,7 @@ func TestUpstreamAIArrearage(t *testing.T) {
 	}
 }
 
-// TestServerAIArrearageRetry 验证备用返回 400 欠费后仍可恢复，持续欠费时保留次数及末次失败记录。
+// TestServerAIArrearageRetry 验证主站模型逐一尝试、备用欠费后停止并保留末次失败记录。
 func TestServerAIArrearageRetry(t *testing.T) {
 	for _, recoverAt := range []int{3, 0} {
 		var calls int
@@ -49,6 +49,7 @@ func TestServerAIArrearageRetry(t *testing.T) {
 			return resp, nil
 		})}
 		opts := serverAIRequestOptions{
+			Route:    (&AIWalletService{}).newChatRoute(routeTestConfig(), "first-model", "", ""),
 			Fallback: &BuiltinAIFallbackConfig{Enabled: true, BaseURL: "https://fallback.example.com", APIKey: "backup-secret", Model: "backup-model"},
 			Observe: func(event serverAIAttemptEvent) {
 				if event.Event == "end" {
@@ -66,11 +67,11 @@ func TestServerAIArrearageRetry(t *testing.T) {
 			}
 		} else {
 			var failure *serverAIRequestError
-			if !errors.As(err, &failure) || failure.Attempts != 4 || failure.Status != 400 || calls != 4 {
-				t.Fatalf("持续欠费未在四次内结束：calls=%d err=%v", calls, err)
+			if !errors.As(err, &failure) || failure.Attempts != 3 || failure.Status != 400 || calls != 3 {
+				t.Fatalf("持续欠费时应只调用一次备用：calls=%d err=%v", calls, err)
 			}
 		}
-		if len(ended) != calls || ended[0].Provider != "primary" || ended[1].Provider != "fallback" {
+		if len(ended) != calls || ended[0].Provider != "primary" || ended[1].Provider != "primary" || ended[2].Provider != "fallback" {
 			t.Fatal("主备调用记录不完整")
 		}
 		for i, event := range ended {
