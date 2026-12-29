@@ -3,7 +3,6 @@
 
 import { DownOutlined, DownloadOutlined, WechatOutlined } from "@ant-design/icons";
 import { Alert, Button, Typography } from "antd";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { TOKEN_KEY } from "@/lib/api";
 import { detectLocalAgent } from "@/lib/admin-api";
@@ -65,7 +64,6 @@ export function LoginAgentCheck({ paused }: { paused: boolean }) {
 export default function AgentConnectionDialog({ login = false, onClose, onRetry }: {
   login?: boolean; onClose: () => void; onRetry: () => Promise<boolean>;
 }) {
-  const router = useRouter();
   const [choice, setChoice] = useState("");
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -94,8 +92,8 @@ export default function AgentConnectionDialog({ login = false, onClose, onRetry 
           alt="Chrome 设备上的应用权限开关位置" /></div>
       </div>}
       {choice === "download" && <div className={styles.steps}>
-        <div>请到下载页选择 Windows 或 macOS 版，按提示安装并打开 GoodHR。</div>
-        <div><Button type="primary" icon={<DownloadOutlined />} onClick={() => router.push("/download")}>前往下载页</Button></div>
+        <div>下载页会在新标签页打开。安装并启动 GoodHR 后，回到这里点“重新检测”。</div>
+        <div><Button type="primary" icon={<DownloadOutlined />} href="/download" target="_blank" rel="noopener noreferrer">前往下载页</Button></div>
       </div>}
       {failed && <Alert showIcon type="warning" title="这次还没连上。请确认程序已打开，或联系作者帮你看看。" />}
       <div className={styles.help}>

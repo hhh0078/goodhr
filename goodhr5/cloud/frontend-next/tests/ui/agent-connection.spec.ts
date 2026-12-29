@@ -47,7 +47,7 @@ for (const width of [1440,390]) {
     await page.screenshot({path:`artifacts/agent-installed-${width}.png`,animations:"disabled"});
     await modal.getByRole("radio",{name:/未下载/}).click();
     await expect(modal.getByRole("img",{name:permission})).toHaveCount(0);
-    await expect(modal.getByRole("button", { name: "前往下载页" })).toBeVisible();
+    await expect(modal.getByRole("link", { name: "前往下载页" })).toHaveAttribute("target", "_blank");
     await expect(modal.getByRole("link", { name: /下载 (Windows|macOS) 版/ })).toHaveCount(0);
     await expect(modal.getByRole("img", { name: windowsPicture })).toHaveCount(0);
     expect(state.updateRequests).toBe(0);
@@ -96,19 +96,29 @@ test("两次失败仍可选择先登录",async({page})=>{
   expect(state.checks).toBe(2);
 });
 
-test("登录页未下载只跳转官网，选择系统后才显示相应教程", async ({ page }) => {
-  const state = await mockConnection(page, 99);
+test("登录页另开下载页，保留未下载选项并可直接重新检测", async ({ page }) => {
+  const state = await mockConnection(page, 3);
   let downloads = 0;
   page.on("download", () => { downloads++; });
   await page.goto("/login");
   const modal = page.getByRole("dialog", { name: loginNotice });
   await modal.getByRole("radio", { name: /未下载/ }).click();
-  await modal.getByRole("button", { name: "前往下载页" }).click();
-  await expect(page).toHaveURL(/\/download$/);
-  const section = page.locator("#local-agent");
+  const popup = page.waitForEvent("popup");
+  await modal.getByRole("link", { name: "前往下载页" }).click();
+  const downloadPage = await popup;
+  await expect(downloadPage).toHaveURL(/\/download$/);
+  const section = downloadPage.locator("#local-agent");
   await expect(section.getByRole("heading", { name: "本地程序下载" })).toBeVisible();
   await expect(section.getByRole("link", { name: "下载安装程序" })).toHaveCount(2);
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(downloadPage.getByRole("dialog")).toHaveCount(0);
+  await page.bringToFront();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(modal.getByRole("radio", { name: /未下载/ })).toBeChecked();
+  await modal.getByRole("button", { name: "重新检测" }).click();
+  await expect(modal).toBeHidden();
+  expect(state.checks).toBe(3);
+  expect(state.binds).toBe(0);
+  await downloadPage.close();
   expect(downloads).toBe(0);
   expect(state.tracked).toBe(0);
 });

@@ -413,15 +413,23 @@ test("主题按邮箱隔离，公开页面和注销后恢复绿色", async ({ pa
   await installation.getByRole("radio", { name: /未下载/ }).click();
   let downloads = 0;
   page.on("download", () => { downloads++; });
-  await installation.getByRole("button", { name: "前往下载页" }).click();
-  await expect(page).toHaveURL(/\/download(?:\?|$)/);
-  await expect(page.locator("body")).toHaveCSS("--goodhr-primary", themeChoices[0].accent);
+  const popup = page.waitForEvent("popup");
+  await installation.getByRole("link", { name: "前往下载页" }).click();
+  const downloadPage = await popup;
+  await expect(downloadPage).toHaveURL(/\/download(?:\?|$)/);
+  await expect(downloadPage.locator("body")).toHaveCSS("--goodhr-primary", themeChoices[0].accent);
+  await downloadPage.close();
+  await expect(page).toHaveURL(/\/admin\/accounts$/);
+  await expect(installation.getByRole("radio", { name: /未下载/ })).toBeChecked();
+  await expect(page.locator("body")).toHaveCSS("--goodhr-primary", themeChoices[1].accent);
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), keyA)).toBe("ink");
   expect(documentRequests).toEqual([]);
   expect(downloads).toBe(0);
   expect(calls.some(call => call.path === "/api/statistics/download-click")).toBe(false);
 
   options.disconnected = false;
+  await installation.getByRole("button", { name: "重新检测" }).click();
+  await expect(installation).toBeHidden();
   await waitForAgentProbeCacheExpiry(page);
   options.email = "theme-b@example.invalid";
   options.userId = "theme-user-b";
@@ -1273,7 +1281,7 @@ test("离线弹窗按安装情况提供帮助，前往下载页不计下载，�
   /** clicks 统计实际提交的安装包点击，展开帮助不应上报。 */
   const clicks = () => calls.filter(call => call.path === "/api/statistics/download-click" && call.method === "POST").length;
   expect(clicks()).toBe(0);
-  await expect(dialog.getByRole("button", { name: "前往下载页" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "前往下载页" })).toHaveAttribute("target", "_blank");
   await expect(dialog.getByRole("link", { name: /下载 (Windows|macOS) 版/ })).toHaveCount(0);
   await page.screenshot({ path: "artifacts/agent-admin-download.png", animations: "disabled" });
   await dialog.getByRole("button", { name: "稍后处理" }).click();
