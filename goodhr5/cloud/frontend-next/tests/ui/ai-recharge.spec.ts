@@ -256,6 +256,8 @@ for (const width of [1366, 390]) {
     await expect(recharge.getByRole("radio", { name: /30 天合成月套餐/ })).toBeVisible();
     await expect(recharge.getByRole("radio").nth(1)).toBeChecked();
     await expect(recharge.getByText("千问旗下顶级模型", { exact: true })).toBeVisible();
+    await expect(recharge.getByText("不好用，随时可按剩余时间退款。")).toBeVisible();
+    await expect(recharge.getByText("可开发票，开票后无法退款。")).toBeVisible();
     const rechargeBox = await recharge.boundingBox();
     expect(rechargeBox && rechargeBox.x >= 0 && rechargeBox.x + rechargeBox.width <= width).toBeTruthy();
     await page.screenshot({ path: testInfo.outputPath(`充值-${width}.png`), animations: "disabled" });

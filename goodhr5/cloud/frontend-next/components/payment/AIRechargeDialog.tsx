@@ -140,7 +140,14 @@ export default function AIRechargeDialog({
         {open ? <RechargeAIModel onBusyChange={setModelSaving} onSaved={onModelSaved} /> : null}
       </Flex>
       <Flex align="center" justify="space-between" wrap gap={8} style={{ marginTop: 8 }}>
-        {mode === "balance" ? <Typography.Text type="secondary">充值后随时可退。</Typography.Text> : null}
+        {balanceSelected ? (
+          <Typography.Text type="secondary">充值后随时可退。</Typography.Text>
+        ) : (
+          <Typography.Text type="danger" style={{ fontSize: 12 }}>
+            不好用，随时可按剩余时间退款。<br />
+            可开发票，开票后无法退款。
+          </Typography.Text>
+        )}
         <Flex gap={12} style={{ marginInlineStart: "auto" }}>
           <Button type="link" style={{ paddingInline: 0 }} disabled={loading || modelSaving} onClick={onRefund}>退款</Button>
           <Button type="link" style={{ paddingInline: 0 }} disabled={loading || modelSaving} onClick={onRecords}>消费记录</Button>
