@@ -93,7 +93,8 @@ export default function AgentConnectionDialog({ login = false, onClose, onRetry 
       </div>}
       {choice === "download" && <div className={styles.steps}>
         <div>下载页会在新标签页打开。安装并启动 GoodHR 后，回到这里点“重新检测”。</div>
-        <div><Button type="primary" icon={<DownloadOutlined />} href="/download" target="_blank" rel="noopener noreferrer">前往下载页</Button></div>
+        <Button className={styles.downloadAction} type="primary" icon={<DownloadOutlined />}
+          href="/download" target="_blank" rel="noopener noreferrer">前往下载页</Button>
       </div>}
       {failed && <Alert showIcon type="warning" title="这次还没连上。请确认程序已打开，或联系作者帮你看看。" />}
       <div className={styles.help}>

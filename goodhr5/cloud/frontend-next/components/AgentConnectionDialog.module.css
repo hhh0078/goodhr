@@ -4,6 +4,18 @@
 .content :global(.goodhr-choice.ant-radio-wrapper) { padding: 10px; }
 .content :global(.goodhr-choice-description) { white-space: normal; }
 .permission { width: min(100%, 340px); justify-self: center; text-align: center; }
+/* 下载是未安装时的主要操作，单独放大，不改变底部检测和其他弹窗的按钮。 */
+.steps .downloadAction:global(.ant-btn) {
+  justify-self: center;
+  width: min(100%, 360px);
+  height: 52px;
+  margin-block: 4px 8px;
+  border-radius: 999px;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.downloadAction :global(.anticon-download) { font-size: 22px; }
 .help { border-top: 1px solid var(--goodhr-border); padding-top: 8px; }
 .trigger { background: transparent; border: 0; color: var(--goodhr-primary); font: inherit; font-weight: 500; cursor: pointer; padding: 4px 0; display: flex; align-items: center; gap: 8px; text-align: left; }
 .trigger :global(.anticon-wechat) { font-size: 17px; }

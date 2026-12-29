@@ -47,7 +47,15 @@ for (const width of [1440,390]) {
     await page.screenshot({path:`artifacts/agent-installed-${width}.png`,animations:"disabled"});
     await modal.getByRole("radio",{name:/未下载/}).click();
     await expect(modal.getByRole("img",{name:permission})).toHaveCount(0);
-    await expect(modal.getByRole("link", { name: "前往下载页" })).toHaveAttribute("target", "_blank");
+    const downloadLink = modal.getByRole("link", { name: "前往下载页" });
+    await expect(downloadLink).toHaveAttribute("target", "_blank");
+    await expect(downloadLink).toHaveCSS("height", "52px");
+    await expect(downloadLink).toHaveCSS("font-size", "18px");
+    const buttonBox = await downloadLink.boundingBox();
+    const groupBox = await modal.getByRole("radiogroup").boundingBox();
+    if (!buttonBox || !groupBox) throw new Error("下载按钮或选项卡未显示");
+    expect(buttonBox.width).toBeCloseTo(Math.min(360, groupBox.width), 0);
+    expect(buttonBox.x + buttonBox.width / 2).toBeCloseTo(groupBox.x + groupBox.width / 2, 0);
     await expect(modal.getByRole("link", { name: /下载 (Windows|macOS) 版/ })).toHaveCount(0);
     await expect(modal.getByRole("img", { name: windowsPicture })).toHaveCount(0);
     expect(state.updateRequests).toBe(0);

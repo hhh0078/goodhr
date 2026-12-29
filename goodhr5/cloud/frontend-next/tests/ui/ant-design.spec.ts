@@ -1281,7 +1281,11 @@ test("离线弹窗按安装情况提供帮助，前往下载页不计下载，�
   /** clicks 统计实际提交的安装包点击，展开帮助不应上报。 */
   const clicks = () => calls.filter(call => call.path === "/api/statistics/download-click" && call.method === "POST").length;
   expect(clicks()).toBe(0);
-  await expect(dialog.getByRole("link", { name: "前往下载页" })).toHaveAttribute("target", "_blank");
+  const downloadLink = dialog.getByRole("link", { name: "前往下载页" });
+  await expect(downloadLink).toHaveAttribute("target", "_blank");
+  await expect(downloadLink).toHaveCSS("height", "52px");
+  await expect(downloadLink).toHaveCSS("width", "360px");
+  await expect(downloadLink).toHaveCSS("font-size", "18px");
   await expect(dialog.getByRole("link", { name: /下载 (Windows|macOS) 版/ })).toHaveCount(0);
   await page.screenshot({ path: "artifacts/agent-admin-download.png", animations: "disabled" });
   await dialog.getByRole("button", { name: "稍后处理" }).click();
