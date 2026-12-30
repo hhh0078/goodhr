@@ -1,6 +1,6 @@
 /** 本文件集中选择自动回复岗位和公司、维护批量草稿、复用答案，最终启停由原控制器负责。 */
 "use client";
-import { Alert, Badge, Button, Empty, Input, Select, Skeleton, Tooltip } from "antd";
+import { Alert, Button, Empty, Input, Select, Skeleton, Tooltip } from "antd";
 import {
   ExperimentOutlined,
   SearchOutlined,
@@ -410,22 +410,29 @@ export default function ReplyWorkspace({
   }
   const stateText = running ? "正在回复" : !agentBase ? "本机未连接" : !ready ? "正在核对状态" : "未启动";
   const count = summaryError ? "?" : (summary?.pending_count ?? "…");
+  const pending = typeof count === "number" && count > 0;
+  const inboxHint = summaryError
+    ? "数量暂时没读到，点击查看待补充消息"
+    : typeof count === "number"
+      ? count + " 项待确认补充"
+      : "正在读取待补充消息数量";
   return (
     <section className={styles.workspace} aria-label="自动回复工作台">
-      <header className={styles.header}>
+      <header className={styles.header} data-running={running}>
         <nav className={styles.tabs} aria-label="自动回复内容">
           {[
-            ["edit", "回复设置"],
-            ["shared", "已补充"],
-            ["logs", "运行日志"],
-          ].map(([value, label]) => (
+            ["edit", "回复", "设置"],
+            ["shared", "", "已补充"],
+            ["logs", "运行", "日志"],
+          ].map(([value, prefix, label]) => (
             <button
               type="button"
+              aria-label={prefix + label}
               aria-current={value === tab ? "page" : undefined}
               key={value}
               onClick={() => setTab(value)}
             >
-              {label}
+              <span>{prefix}</span>{label}
             </button>
           ))}
         </nav>
@@ -436,7 +443,7 @@ export default function ReplyWorkspace({
         </Tooltip>
         <div className={styles.tools}>
           {tab === "edit" && (
-            <Button aria-label="测试回答" title="测试回答" icon={<ExperimentOutlined />}
+            <Button type="text" aria-label="测试回答" title="测试回答" icon={<ExperimentOutlined />}
               disabled={loading || !!loadError || aiBusy || !editor || !company}
               onClick={() => setTrial("rest")}>
               <span className={styles.toolLabel}>测试回答</span>
@@ -479,22 +486,27 @@ export default function ReplyWorkspace({
             </Tooltip>
           )}
 
-          <Button aria-label="邮件提醒" title="邮件提醒" onClick={() => setMail(true)} icon={<MailOutlined />}>
+          <Button type="text" aria-label="邮件提醒" title="邮件提醒" onClick={() => setMail(true)} icon={<MailOutlined />}>
             <span className={styles.toolLabel}>邮件提醒</span>
           </Button>
-          <Badge
-            count={count}
-            showZero
-            color={count === 0 ? "var(--goodhr-text-secondary)" : undefined}
-            size="small"
+          <Button
+            className={styles.inbox}
+            danger
+            type={pending ? "primary" : "default"}
+            aria-label="待补充消息"
+            aria-description={inboxHint}
+            title={inboxHint}
+            icon={<CommentOutlined aria-hidden />}
+            onClick={onInbox}
           >
-            <Button aria-label="待补充消息" title="待补充消息" icon={<CommentOutlined aria-hidden />} onClick={onInbox}>
-              <span className={styles.toolLabel}>待补充消息</span>
-            </Button>
-          </Badge>
+            <span className={styles.inboxLabel}>待补充<span>消息</span></span>
+            <span className={styles.inboxCount} aria-hidden>
+              {typeof count === "number" && count > 99 ? "99+" : count}
+            </span>
+          </Button>
           {retry}
           {running && (
-            <Button danger type="primary" aria-label="停止自动回复" title="停止自动回复" icon={<StopOutlined aria-hidden />} loading={busy} onClick={onStop}>
+            <Button danger aria-label="停止自动回复" title="停止自动回复" icon={<StopOutlined aria-hidden />} loading={busy} onClick={onStop}>
               <span className={styles.toolLabel}>停止自动回复</span>
             </Button>
           )}
@@ -532,6 +544,7 @@ export default function ReplyWorkspace({
             </Empty>
             <p>支持 BOSS直聘、猎聘企业端、猎聘猎头端和智联招聘。</p>
             {library && <Button onClick={() => switchPanel("company")}>先填写公司资料</Button>}
+            <AutoReplyTestNotice compact />
           </div>
         ) : (
           <div className={desk.main}>
@@ -778,20 +791,16 @@ export default function ReplyWorkspace({
                 </div>
               </div>
             </div>
-            {!running && (
-              <footer className={desk.foot}>
-                <div>
+            <footer className={desk.foot}>
+              <div className={desk.footSummary}>
+                {!running && (
                   <b>
                     已选 {chosen.length} 个岗位{outside > 0 ? "（含其他公司 " + outside + " 个）" : ""}
                   </b>
-                  <p>
-                    {!agentBase
-                      ? "可以先保存，启动时需要连接本地程序。"
-                      : dirty
-                        ? "还有修改未保存，下一步会先保存设置。"
-                        : "确认前不会给候选人发消息。"}
-                  </p>
-                </div>
+                )}
+                <AutoReplyTestNotice compact />
+              </div>
+              {!running && (
                 <div className={styles.tools}>
                   {dirty && (
                     <Button type="text" disabled={locked} onClick={() => void reset()}>
@@ -818,8 +827,8 @@ export default function ReplyWorkspace({
                     下一步，确认启动
                   </Button>
                 </div>
-              </footer>
-            )}
+              )}
+            </footer>
           </div>
         )}
         {library && (
@@ -845,7 +854,6 @@ export default function ReplyWorkspace({
           close={() => setTrial(undefined)}
         />
       )}
-      <AutoReplyTestNotice compact />
       <AdminDialog
         open={manage}
         title="公司资料"

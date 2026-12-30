@@ -599,6 +599,18 @@ for (const width of [1366, 390]) {
       const box = (await action.boundingBox())!;
       expect(Math.abs(box.y + box.height / 2 - tabsBox.y - tabsBox.height / 2)).toBeLessThan(6);
     }
+    const footer = root.locator("footer");
+    const contact = footer.getByRole("link", {name: "添加作者微信", exact: true});
+    const selected = footer.getByText("已选 1 个岗位", {exact: true});
+    await expect(selected).toBeVisible();
+    await expect(contact).toHaveAttribute("href", "https://goodhr.58it.cn/contact");
+    await expect(contact).toHaveAttribute("target", "_blank");
+    await expect(root.getByRole("link", {name: "添加作者微信", exact: true})).toHaveCount(1);
+    await expect(root.getByText("确认前不会给候选人发消息。")).toHaveCount(0);
+    const selectedBounds = (await selected.boundingBox())!;
+    expect((await contact.boundingBox())!.y).toBeGreaterThan(selectedBounds.y);
+    await footer.screenshot({path: "artifacts/foot-" + width + ".png", animations: "disabled"});
+    await header.scrollIntoViewIfNeeded();
     await page.screenshot({ path: "artifacts/desk-" + width + ".png", animations: "disabled" });
     await root.getByLabel("每周休几天？", { exact: true }).fill("每周单休");
     const toggle = root.getByRole("button", { name: "AI 设置助手", exact: true });

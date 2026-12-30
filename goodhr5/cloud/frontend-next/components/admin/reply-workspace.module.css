@@ -42,7 +42,7 @@
   justify-content: flex-start;
   flex-wrap: nowrap;
   gap: 16px;
-  padding: 8px 12px 8px 0;
+  padding-block: 8px;
   border-bottom: 1px solid var(--goodhr-border);
   overflow-x: auto;
   scrollbar-width: thin;
@@ -52,6 +52,28 @@
   flex-wrap: nowrap;
   flex-shrink: 0;
   max-width: none;
+}
+.header .inbox {
+  gap: 6px;
+  padding-inline: 12px 6px;
+}
+.inboxCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding-inline: 5px;
+  border-radius: 10px;
+  background: var(--ant-color-error-bg, #fff1f0);
+  color: var(--ant-color-error, #c83f49);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.inbox:global(.ant-btn-primary) .inboxCount {
+  background: #fff;
 }
 .tools {
   max-width: 100%;
@@ -380,7 +402,7 @@
     min-width: 0;
   }
 }
-@container (max-width:800px) {
+@container (max-width:860px) {
   .header,
   .tabs {
     gap: 10px;
@@ -395,27 +417,40 @@
     gap: 0;
   }
 }
-@container (max-width:450px) {
+@container (max-width:600px) {
   .header {
-    gap: 6px;
-    padding-inline-end: 10px;
-  }
-  .header .tools {
+    flex-wrap: wrap;
     gap: 4px;
   }
-  .header .state {
-    padding: 2px;
+  .header > .tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+    gap: 4px;
   }
-  .tabs {
-    gap: 8px;
-  }
-}
-@container (max-width:480px) {
-  .state > span {
+  .header .inboxLabel > span {
     display: none;
   }
 }
 @container (max-width:480px) {
+  .header .tools {
+    gap: 2px;
+  }
+  .header .tools .inbox {
+    padding-inline: 7px 4px;
+    gap: 4px;
+  }
+  .header .inbox :global(.ant-btn-icon),
+  .state > span {
+    display: none;
+  }
+  .header .state {
+    padding: 2px;
+  }
+  .tabs button {
+    padding-inline: 0;
+    font-size: 12px;
+  }
   .tools :global(.ant-btn) {
     padding-inline: 10px;
   }
@@ -465,5 +500,22 @@
     min-height: 32px;
     height: auto;
     white-space: normal;
+  }
+}
+/* 在手机上优先保留待办文字和计数，启动后给停止按钮留出空间。 */
+@container (max-width:390px) {
+  .header[data-running="true"] .tabs button > span {
+    display: none;
+  }
+}
+@container (max-width:345px) {
+  .tabs button > span {
+    display: none;
+  }
+  .header[data-running="true"] .inboxLabel {
+    display: none;
+  }
+  .header[data-running="true"] .inbox :global(.ant-btn-icon) {
+    display: inline-flex;
   }
 }

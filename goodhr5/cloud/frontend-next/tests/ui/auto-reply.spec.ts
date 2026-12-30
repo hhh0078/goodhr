@@ -818,3 +818,60 @@ for (const width of [1366, 390]) test(`紧凑自动回复工作台与独立补�
   await expect(supplements).toBeHidden();
   expect(base.errors).toEqual([]);
 });
+
+for (const width of [1366, 390]) test("待补充消息按钮突出待办，计数与启动操作互不影响 " + width, async ({page}) => {
+  const { inbox, state } = await inboxFixture(page, true, 11);
+  await page.setViewportSize({width, height: 860});
+  await page.goto("/admin/auto-reply");
+  const header = page.getByRole("region", {name:"自动回复工作台"}).locator("header").first();
+  const button = header.getByRole("button", {name:"待补充消息", exact:true});
+  await expect(button).toHaveAttribute("title","11 项待确认补充");
+  await expect(button).toHaveClass(/ant-btn-primary/);
+  await expect(button).toHaveClass(/ant-btn-dangerous/);
+  await expect(button.getByText("11", {exact:true})).toBeVisible();
+  await expect(button).toBeInViewport({ratio:1});
+  const box = (await button.boundingBox())!;
+  expect(box.height).toBe(32);
+  const countBox = (await button.getByText("11", {exact:true}).boundingBox())!;
+  expect(countBox.x + countBox.width).toBeLessThanOrEqual(box.x + box.width);
+  expect(countBox.y).toBeGreaterThanOrEqual(box.y);
+  mkdirSync(output,{recursive:true});
+  await header.screenshot({path:resolve(output, "header-pending-" + width + ".png"),animations:"disabled"});
+  await button.click();
+  const dialog = page.getByRole("dialog", {name:"待补充消息", exact:true});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("11 项待处理", {exact:true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  inbox.rows = [];
+  await page.reload();
+  await expect(button).toHaveAttribute("title","0 项待确认补充");
+  await expect(button).not.toHaveClass(/ant-btn-primary/);
+  await header.screenshot({path:resolve(output, "header-empty-" + width + ".png"),animations:"disabled"});
+  inbox.summaryFailure = true;
+  await page.reload();
+  await expect(button.getByText("?", {exact:true})).toBeVisible();
+  await expect(button).toBeEnabled();
+  expect(state.starts + state.stops + inbox.replies).toBe(0);
+});
+
+test("运行中大数量的待补充消息和停止按钮可区分", async ({page}) => {
+  const { state } = await inboxFixture(page, true, 123);
+  state.running = true;
+  await page.goto("/admin/auto-reply");
+  const header = page.getByRole("region", {name:"自动回复工作台"}).locator("header").first();
+  const button = header.getByRole("button", {name:"待补充消息", exact:true});
+  const stop = header.getByRole("button", {name:"停止自动回复", exact:true});
+  await expect(button).toHaveAttribute("title","123 项待确认补充");
+  await expect(button.getByText("99+", {exact:true})).toBeVisible();
+  await expect(stop).toBeVisible();
+  await expect(stop).not.toHaveClass(/ant-btn-primary/);
+  mkdirSync(output,{recursive:true});
+  for (const width of [1366, 1024, 768, 390, 360, 320]) {
+    await page.setViewportSize({width, height: 860});
+    await expect(button).toBeInViewport({ratio:1});
+    await expect(stop).toBeInViewport({ratio:1});
+    await header.screenshot({path:resolve(output, "header-running-" + width + ".png"),animations:"disabled"});
+  }
+  expect(state.stops).toBe(0);
+});
