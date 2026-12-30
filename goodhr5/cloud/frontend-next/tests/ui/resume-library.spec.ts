@@ -2086,8 +2086,8 @@ test("简历导出沿用筛选、自选日期和列，空结果保留选择", as
     requests.push(route.request().postDataJSON());
     const headers = { "access-control-allow-origin": "*" };
     if (requests.length === 1) return route.fulfill({ status: 422, headers, json: { error: { message: "这段时间没有符合条件的简历" } } });
-    // 这里只验证二进制下载，完整表格由 Go 集成测试重新打开并核对。
-    return route.fulfill({ headers, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from("PK-test") });
+    return route.fulfill({ headers: { ...headers, "access-control-expose-headers": "X-GoodHR-Export",
+      "X-GoodHR-Export": JSON.stringify({ count: 1, next_cursor: "" }) }, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from("PK-test") });
   });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/admin/resumes?q=原有&source_type=automatic&page=2&created_from=2026-10-01&created_to=2026-10-10");
@@ -2110,7 +2110,7 @@ test("简历导出沿用筛选、自选日期和列，空结果保留选择", as
   expect(requests).toHaveLength(0);
   await submit.click();
   await expect(dialog.getByRole("alert")).toHaveText("这段时间没有符合条件的简历");
-  expect(requests[0]).toEqual({ filters: { q: "原有", source_type: "automatic", created_from: "2026-10-01", created_to: "2026-10-01" }, fields: ["candidate_name", "phone", "wechat"] });
+  expect(requests[0]).toEqual({ batch: true, cursor: "", filters: { q: "原有", source_type: "automatic", created_from: "2026-10-01", created_to: "2026-10-01" }, fields: ["candidate_name", "phone", "wechat"] });
   const download = page.waitForEvent("download");
   await submit.click();
   expect((await download).suggestedFilename()).toBe("GoodHR-简历库-2026-10-01_2026-10-01.xlsx");
@@ -2148,5 +2148,54 @@ test("简历导出桌面和手机快捷操作", async ({ page }) => {
     await expect(dialog).toBeHidden();
   }
   expect(state.calls.filter((call) => call.path === "/api/candidates/export")).toHaveLength(0);
+  expect(state.errors).toEqual([]);
+});
+
+/** 简历导出的后续批次仅在手动确认后请求，验证停止、错误、缺失批次信息都不推进进度。 */
+test("简历导出按万份分批，取消与失败后从同一位置重试", async ({ page }) => {
+  const state = await mockResumeSession(page);
+  const requests: Array<{ batch: boolean; cursor: string }> = [];
+  let release!: () => void;
+  const waitForStop = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/candidates/export", async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback();
+    requests.push(route.request().postDataJSON());
+    const n = requests.length;
+    const headers: Record<string, string> = { "access-control-allow-origin": "*", "access-control-expose-headers": "X-GoodHR-Export" };
+    if (n === 2) {
+      await waitForStop;
+      return route.abort();
+    }
+    if (n === 3) return route.fulfill({ status: 429, headers, json: { error: { message: "正在处理其他导出" } } });
+    if (n !== 4) headers["X-GoodHR-Export"] = JSON.stringify(n === 1 ? { count: 10000, next_cursor: "resume-next" } : { count: 1, next_cursor: "" });
+    return route.fulfill({ headers, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from("PK-test") });
+  });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/admin/resumes?created_from=2010-01-01&created_to=2026-12-31");
+  await page.getByTestId("resume-filters").getByRole("button", { name: "导出", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "导出简历" });
+  const next = dialog.getByRole("button", { name: "下载下一批" });
+  const first = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "确认导出" }).click();
+  expect((await first).suggestedFilename()).toBe("GoodHR-简历库-2010-01-01_2026-12-31_第1批.xlsx");
+  await expect(dialog.getByText(/累计导出 10,000 份简历/)).toBeVisible();
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: resolve(screenshotDirectory, "export-batch-390.png"), animations: "disabled" });
+  expect(requests).toHaveLength(1);
+  await next.click();
+  await expect.poll(() => requests.length).toBe(2);
+  await dialog.getByRole("button", { name: "停止导出" }).click();
+  release();
+  await expect(dialog.getByRole("alert")).toContainText("已停止");
+  await next.click();
+  await expect(dialog.getByRole("alert")).toContainText("正在处理其他导出");
+  await next.click();
+  await expect(dialog.getByRole("alert")).toContainText("没收到完整的批次信息");
+  const last = page.waitForEvent("download");
+  await next.click();
+  expect((await last).suggestedFilename()).toBe("GoodHR-简历库-2010-01-01_2026-12-31_第2批.xlsx");
+  await expect(dialog).toBeHidden();
+  expect(requests[0]).toMatchObject({ batch: true, cursor: "" });
+  expect(requests.slice(1)).toEqual(Array(4).fill({ ...requests[0], cursor: "resume-next" }));
   expect(state.errors).toEqual([]);
 });

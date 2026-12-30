@@ -3,6 +3,7 @@
 
 import { Button, Checkbox, Flex, Input, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
+import { useAdmin } from "@/components/admin/AdminApp";
 import AdminDialog from "@/components/admin/AdminDialog";
 import { cloudRequest } from "@/lib/admin-api";
 import { shanghaiDate } from "@/lib/system-statistics";
@@ -16,6 +17,24 @@ const columns = [
   ["created_at", "入库时间"],
 ];
 const allFields = columns.map(([key]) => key);
+
+type ExportProgress = { cursor: string; batch: number; total: number };
+
+/** readProgress 核对当前文件的条数和下一批位置，避免漏掉后续简历或重复下载同一批。 */
+function readProgress(headers: Headers, previous: ExportProgress | null): ExportProgress {
+  const failure = "没收到完整的批次信息，请刷新页面后重新导出。";
+  let data;
+  try {
+    data = JSON.parse(headers.get("X-GoodHR-Export") || "");
+  } catch {
+    throw new Error(failure);
+  }
+  if (!Number.isSafeInteger(data?.count) || data.count < 1 || data.count > 10000 ||
+      typeof data.next_cursor !== "string" || data.next_cursor.length > 1024 || data.next_cursor === previous?.cursor) {
+    throw new Error(failure);
+  }
+  return { cursor: data.next_cursor, batch: (previous?.batch || 0) + 1, total: (previous?.total || 0) + data.count };
+}
 
 /** rangeStart 以结束日为最后一天计算自然日范围，不受用户电脑时区或夏令时影响。 */
 function rangeStart(end: string, days: number) {
@@ -44,6 +63,8 @@ export default function ResumeExportDialog({ filters, onClose }: {
   filters: Record<string, string>;
   onClose: () => void;
 }) {
+  const { notify } = useAdmin();
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
   const today = shanghaiDate();
   const [end, setEnd] = useState(filters.created_to || today);
   const [start, setStart] = useState(filters.created_from || rangeStart(end, 7));
@@ -62,36 +83,67 @@ export default function ResumeExportDialog({ filters, onClose }: {
     setError("");
   }
 
-  /** exportFile 固定表头顺序，仅发送已生效的非空条件和弹窗中选定的日期，不发送分页或身份信息。 */
+  /** closeOrStop 生成时只停止当前请求，保留前面已经下载的批次和筛选条件。 */
+  function closeOrStop() {
+    if (!pending.current) return onClose();
+    pending.current.abort();
+    pending.current = null;
+    setLoading(false);
+    setError("本批已停止，可以重新下载。");
+  }
+
+  /** exportFile 每次点击只请求一批，交给浏览器下载后才更新进度，失败可在原位置重试。 */
   async function exportFile() {
     if (pending.current || invalid) return;
     const controller = new AbortController();
     pending.current = controller;
+    const timer = window.setTimeout(() => {
+      if (pending.current !== controller) return;
+      closeOrStop();
+      setError("这批简历导出超时，请重试或缩小日期范围。");
+    }, 60000);
     setLoading(true);
     setError("");
     try {
       const applied = Object.fromEntries(Object.entries(filters).filter(([, value]) => value.trim()));
-      const file: Blob = await cloudRequest("/api/candidates/export", {
+      const { file, headers } = await cloudRequest("/api/candidates/export", {
         method: "POST", responseType: "xlsx", redirect: "error", signal: controller.signal,
         body: {
+          batch: true, cursor: progress?.cursor || "",
           filters: { ...applied, created_from: start, created_to: end },
           fields: allFields.filter((key) => fields.includes(key)),
         },
       });
       if (controller.signal.aborted) return;
-      downloadWorkbook(file, "GoodHR-简历库-" + start + "_" + end + ".xlsx");
-      onClose();
+      const next = readProgress(headers, progress);
+      const suffix = progress || next.cursor ? "_第" + next.batch + "批" : "";
+      downloadWorkbook(file, "GoodHR-简历库-" + start + "_" + end + suffix + ".xlsx");
+      if (next.cursor) {
+        setProgress(next);
+      } else {
+        notify("已生成 " + next.batch + " 份表格，共 " + next.total + " 份简历。", "success");
+        onClose();
+      }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "表格没生成成功，请稍后重试。");
     } finally {
-      pending.current = null;
-      if (!controller.signal.aborted) setLoading(false);
+      window.clearTimeout(timer);
+      if (pending.current === controller) {
+        pending.current = null;
+        setLoading(false);
+      }
     }
   }
 
-  return <AdminDialog open title="导出简历" confirmText="确认导出" loadingText="正在导出"
-    onClose={onClose} onConfirm={exportFile} loading={loading} confirmDisabled={invalid}>
-    <Flex vertical gap={12}>
+  return <AdminDialog open title="导出简历"
+    confirmText={loading ? "正在生成" : progress ? "下载下一批" : "确认导出"}
+    cancelText={loading ? "停止导出" : progress ? "关闭" : "取消"}
+    onClose={closeOrStop} onConfirm={exportFile} confirmLoading={loading} confirmDisabled={invalid}>
+    {progress ? <Flex vertical gap={8} aria-live="polite">
+      <Typography.Text strong>第 {progress.batch} 批已生成，累计导出 {progress.total.toLocaleString("zh-CN")} 份简历</Typography.Text>
+      <span className={styles.hint}>{start} 至 {end} · 已选 {fields.length} 项</span>
+      <Typography.Text>还有简历未导出。请点击「下载下一批」继续，关闭后需从第一批重新开始。</Typography.Text>
+    </Flex> : <Flex vertical gap={12}>
       <Flex align="center" justify="space-between" wrap gap={8}>
         <Typography.Text strong>入库日期</Typography.Text>
         <Flex gap={8}>
@@ -125,7 +177,8 @@ export default function ResumeExportDialog({ filters, onClose }: {
         onChange={(values) => { setFields(values); setError(""); }}>
         {columns.map(([key, label]) => <Checkbox key={key} value={key}>{label}</Checkbox>)}
       </Checkbox.Group>
-      {error && <Typography.Text type="danger" role="alert">{error}</Typography.Text>}
-    </Flex>
+      <span className={styles.hint}>每份 Excel 最多 1 万条。数据较多时，点击「下载下一批」继续。</span>
+    </Flex>}
+    {error && <Typography.Paragraph style={{ margin: "8px 0 0" }} type="danger" role="alert">{error}</Typography.Paragraph>}
   </AdminDialog>;
 }

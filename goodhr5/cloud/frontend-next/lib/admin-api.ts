@@ -93,7 +93,7 @@ export async function cloudRequest(path: string, options: RequestOptions & { res
     const file = await response.blob();
     if (!token || getToken() !== token) throw new Error("登录账号已变化，请重新导出。");
     if (!file.size) throw new Error("表格内容为空，请重新导出。");
-    return file;
+    return { file, headers: response.headers };
   }
   const result = await parseResponse(response, "云端请求失败", token);
   if (responseType === "xlsx") throw new Error("没收到 Excel 文件，请稍后重试。");

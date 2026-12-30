@@ -149,19 +149,19 @@ func TestCandidateExportValidation(t *testing.T) {
 	routes := mustNewServer(t).Routes()
 	token := loginForTest(t, routes, "export-validation@example.com")
 	for _, item := range []candidateExportRequest{
-		{nil, []string{"phone"}},
-		{map[string]string{"created_from": "2026-02-29", "created_to": "2026-03-01"}, []string{"phone"}},
-		{map[string]string{"created_from": "2026-03-02", "created_to": "2026-03-01"}, []string{"phone"}},
-		{map[string]string{"created_from": "2026-03-01", "created_to": "2026-03-01", "tenant_id": "other"}, []string{"phone"}},
+		{Fields: []string{"phone"}},
+		{Filters: map[string]string{"created_from": "2026-02-29", "created_to": "2026-03-01"}, Fields: []string{"phone"}},
+		{Filters: map[string]string{"created_from": "2026-03-02", "created_to": "2026-03-01"}, Fields: []string{"phone"}},
+		{Filters: map[string]string{"created_from": "2026-03-01", "created_to": "2026-03-01", "tenant_id": "other"}, Fields: []string{"phone"}},
 	} {
 		requestCandidateExport(t, routes, token, item, 400)
 	}
 	filters := map[string]string{"created_from": "2026-03-01", "created_to": "2026-03-01"}
 	for _, fields := range [][]string{nil, {"phone", "phone"}, {"raw_text"}, {"ai_summary"}, {"notes"}} {
-		requestCandidateExport(t, routes, token, candidateExportRequest{filters, fields}, 400)
+		requestCandidateExport(t, routes, token, candidateExportRequest{Filters: filters, Fields: fields}, 400)
 	}
 	requestCandidateExport(t, routes, token, map[string]any{"filters": filters, "fields": []string{"phone"}, "is_admin": true}, 400)
-	requestCandidateExport(t, routes, token, candidateExportRequest{filters, []string{"candidate_name"}}, 422)
+	requestCandidateExport(t, routes, token, candidateExportRequest{Filters: filters, Fields: []string{"candidate_name"}}, 422)
 }
 
 // TestCandidatePostgresExport 用真实数据库对照列表与导出，验证数据库时区不同、跨团队、空值及全部可选字段。
@@ -215,11 +215,11 @@ func TestCandidatePostgresExport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		buf, err := candidateWorkbook(context.Background(), store, team, query, body.Fields)
+		file, err := candidateWorkbook(context.Background(), store, team, candidateExportPage{Query: query, Fields: body.Fields})
 		if err != nil {
 			t.Fatal(err)
 		}
-		rows := readCandidateWorkbook(t, buf)
+		rows := readCandidateWorkbook(t, file.content)
 		want := 2
 		if admin {
 			want = 3

@@ -2,13 +2,14 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -16,14 +17,15 @@ import (
 var (
 	candidateDateZone       = chinaLocation()
 	errEmptyCandidateExport = errors.New("这段时间没有符合条件的简历，换个日期或筛选条件试试。")
-	errLargeCandidateExport = errors.New("结果超过 Excel 单表容量，请缩小日期范围后分批导出。")
 )
 
 type candidateExportStore interface {
-	walkExportCandidates(context.Context, string, PositionCandidateQuery, func(PositionCandidate) error) error
+	walkExportCandidates(context.Context, string, candidateExportPage, func(PositionCandidate) error) error
 }
 
 type candidateExportRequest struct {
+	Batch   bool              `json:"batch"`
+	Cursor  string            `json:"cursor"`
 	Filters map[string]string `json:"filters"`
 	Fields  []string          `json:"fields"`
 }
@@ -75,7 +77,7 @@ func (s *CandidateService) exportCandidates(w http.ResponseWriter, r *http.Reque
 	if !decodePrivateJSON(w, r, &in) {
 		return
 	}
-	query, err := in.query(scope)
+	page, err := in.page(scope)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -85,25 +87,53 @@ func (s *CandidateService) exportCandidates(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusServiceUnavailable, "简历库暂时无法导出，请稍后重试。")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	if !s.exports.acquire(scope.UserEmail) {
+		w.Header().Set("Retry-After", "3")
+		writeError(w, http.StatusTooManyRequests, "正在处理其他导出，请稍后再试。本批进度会保留。")
+		return
+	}
+	defer s.exports.release(scope.UserEmail)
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	buf, err := candidateWorkbook(ctx, store, scope.TenantID, query, in.Fields)
+	file, err := candidateWorkbook(ctx, store, scope.TenantID, page)
 	switch {
-	case errors.Is(err, errEmptyCandidateExport), errors.Is(err, errLargeCandidateExport):
+	case errors.Is(ctx.Err(), context.Canceled):
+		return
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "这批简历查询时间较长，请重试或缩小筛选范围。")
+		return
+	case errors.Is(err, errEmptyCandidateExport) && in.Cursor != "":
+		writeError(w, http.StatusUnprocessableEntity, "剩余简历已变动，当前没有更多匹配项。")
+		return
+	case errors.Is(err, errEmptyCandidateExport), errors.Is(err, errExportCell), errors.Is(err, errExportRestart):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "表格没生成成功，请稍后重试或缩小日期范围。")
 		return
+	case file.Next != "" && !in.Batch:
+		// 旧页面不识别下一批，宁可提示刷新也不能让它下载一份看似完整的部分结果。
+		writeError(w, http.StatusUnprocessableEntity, errExportLegacy.Error())
+		return
 	}
+	meta, err := json.Marshal(file)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "批次信息生成失败，请重新导出。")
+		return
+	}
+	w.Header().Set("Access-Control-Expose-Headers", candidateExportHeader)
+	w.Header().Set(candidateExportHeader, string(meta))
+	query := page.Query
+	buf := file.content
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	w.Header().Set("Content-Disposition", `attachment; filename="GoodHR-`+query.CreatedFrom+"_"+query.CreatedTo+`.xlsx"`)
 	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
 	_, _ = buf.WriteTo(w)
 }
 
-// candidateWorkbook 流式写入单张工作表，冻结表头，按请求顺序生成列，遇到中断或容量不足时放弃整份结果。
-func candidateWorkbook(ctx context.Context, store candidateExportStore, tenant string, query PositionCandidateQuery, fields []string) (*bytes.Buffer, error) {
+// candidateWorkbook 按列写入一批简历，实际发现下一条后才给出续传位置。中途出错时不返回残缺文件。
+func candidateWorkbook(ctx context.Context, store candidateExportStore, tenant string, page candidateExportPage) (*candidateExportFile, error) {
+	fields := page.Fields
 	book := excelize.NewFile()
 	defer book.Close()
 	const sheet = "简历库"
@@ -136,77 +166,57 @@ func candidateWorkbook(ctx context.Context, store candidateExportStore, tenant s
 	if err = writer.SetRow("A1", row, excelize.RowOpts{Height: 24}); err != nil {
 		return nil, err
 	}
-	n := 1
+	file := &candidateExportFile{}
+	var last candidateExportCursor
+	size := 0
 	now := time.Now().In(candidateDateZone)
-	err = store.walkExportCandidates(ctx, tenant, query, func(item PositionCandidate) error {
+	err = store.walkExportCandidates(ctx, tenant, page, func(item PositionCandidate) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if item.ID == builtinCandidateID {
 			return nil
 		}
-		if n >= excelize.TotalRows {
-			return errLargeCandidateExport
+		if file.Count >= candidateExportRows {
+			return errExportHasMore
 		}
-		n++
 		for i, key := range fields {
-			// 所有用户内容都用字符串写入，保留手机号前导零和加号，等号开头也不会成为公式。
-			row[i] = candidateExportValue(item, key, now)
+			// 全部按文字写入，保留手机号前导零，避免将等号开头的内容解释为公式。
+			value := candidateExportValue(item, key, now)
+			size += len(value)
+			if size > candidateExportBytes && file.Count > 0 {
+				return errExportHasMore
+			}
+			if utf8.RuneCountInString(value) > excelize.TotalCellChars {
+				return errExportCell
+			}
+			row[i] = value
 		}
-		return writer.SetRow("A"+strconv.Itoa(n), row)
+		if err := writer.SetRow("A"+strconv.Itoa(file.Count+2), row); err != nil {
+			return err
+		}
+		file.Count++
+		last = candidateExportCursor{ID: item.ID, CreatedAt: item.CreatedAt.UTC()}
+		return nil
 	})
+	if errors.Is(err, errExportHasMore) {
+		file.Next, err = page.nextCursor(tenant, last)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if n == 1 {
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if file.Count == 0 {
 		return nil, errEmptyCandidateExport
 	}
 	if err = writer.Flush(); err != nil {
 		return nil, err
 	}
-	return book.WriteToBuffer()
-}
-
-// walkExportCandidates 复用列表的团队、成员和收藏夹条件，用一次查询按入库时间读真实候选人，不加载简历全文、头像和跟进历史。
-func (s *PostgresCandidateStore) walkExportCandidates(ctx context.Context, tenant string, query PositionCandidateQuery, visit func(PositionCandidate) error) error {
-	where, args := buildCandidateWhere(tenant, query)
-	rows, err := s.db.QueryContext(ctx, `
-	SELECT cp.id, cp.candidate_name, cp.phone, cp.email, cp.birth_ym, cp.education_level, cp.work_years,
-	       cp.work_region, cp.expected_position, cp.expected_salary_min, cp.expected_salary_max, cp.work_status, cp.created_at,
-	       jsonb_build_object('gender',cp.library_fields->>'gender','age',cp.library_fields->>'age',
-	           'wechat',cp.library_fields->>'wechat','current_region',cp.library_fields->>'current_region',
-	           'current_position',cp.library_fields->>'current_position','expected_region',cp.library_fields->>'expected_region',
-	           'expected_salary_text',cp.library_fields->>'expected_salary_text')
-	FROM candidate_profiles cp WHERE `+where+` ORDER BY cp.created_at DESC, cp.id ASC`, args...)
+	file.content, err = book.WriteToBuffer()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var item PositionCandidate
-		if err = rows.Scan(&item.ID, &item.CandidateName, &item.Phone, &item.Email, &item.BirthYM, &item.EducationLevel, &item.WorkYears,
-			&item.WorkRegion, &item.ExpectedPosition, &item.ExpectedSalaryMin, &item.ExpectedSalaryMax, &item.WorkStatus,
-			&item.CreatedAt, jsonScanner(&item.LibraryFields)); err != nil {
-			return err
-		}
-		if err = visit(item); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
-}
-
-// walkExportCandidates 内存存储复用列表匹配逻辑，跳过分页并支持取消。
-func (s *MemoryCandidateStore) walkExportCandidates(ctx context.Context, tenant string, query PositionCandidateQuery, visit func(PositionCandidate) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, item := range s.matchingCandidatesLocked(tenant, query) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := visit(item); err != nil {
-			return err
-		}
-	}
-	return nil
+	return file, ctx.Err()
 }
