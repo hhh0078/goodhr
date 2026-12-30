@@ -28,13 +28,20 @@ function QuestionTitle({ row }: { row: ReplyQuestion }) {
 
 /** AnswerEditor 共用桌面表格和手机卡片的答复、状态与重试操作。 */
 function AnswerEditor({ row, value, busy, conflict, onChange, onReply, onReview }: {
-  row: ReplyQuestion; value: string; busy: boolean; conflict: boolean; onChange: (value: string) => void; onReply: (button: HTMLElement) => void; onReview: () => void;
+  row: ReplyQuestion; value: string; busy: boolean; conflict: boolean; onChange: (value: string) => void; onReply: (source: HTMLElement) => void; onReview: () => void;
 }) {
+  const canSave = !busy && !conflict && !!value.trim();
   return <div className={styles.answer} role="group" aria-label={`HR回复：${row.question}`}>
     <div className={styles.answerInput}>
       <Input.TextArea aria-label={`回复${row.question}`} value={value} autoSize={{ minRows: 2, maxRows: 6 }} maxLength={2000}
-        disabled={busy} placeholder="填写已经核实、可以告诉候选人的答案。" onChange={event => onChange(event.target.value)} />
-      <Button type="primary" aria-label="保存回复" aria-busy={busy} loading={busy} disabled={busy || conflict || !value.trim()} onClick={(event) => onReply(event.currentTarget)}>保存回复</Button>
+        disabled={busy} placeholder="填写已核实的答复，回车保存，Shift + 回车换行" onChange={event => onChange(event.target.value)}
+        onPressEnter={event => {
+          // 输入法选字、组合键由浏览器处理。长按回车时，不能把下一条的草稿一起提交。
+          if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          if (canSave && !event.repeat) onReply(event.currentTarget);
+        }} />
+      <Button type="primary" aria-label="保存回复" aria-busy={busy} loading={busy} disabled={!canSave} onClick={(event) => onReply(event.currentTarget)}>保存回复</Button>
     </div>
     {!busy && (row.status !== "pending" || row.error) && <div className={styles.answerMeta}>
       {row.status !== "pending" && <Tag color={row.status === "failed" ? "warning" : undefined}>{statusText[row.status] || "待确认"}</Tag>}
@@ -111,14 +118,14 @@ export default function PositionReplyQuestions({ view, active, onApplied }: Prop
   }, [active, load]);
 
   /** reply 只锁定本次提交的问题，直接把光标移到当前布局中的下一个可填输入框。 */
-  function reply(row: ReplyQuestion, button: HTMLElement) {
+  function reply(row: ReplyQuestion, source: HTMLElement) {
     const draft = drafts[row.id];
     const answer = (draft?.text ?? row.answer).trim();
     if (saves.current.has(row.id) || !answer || draft && draft.version !== row.version) return;
     const token = getToken();
     if (!token) return;
-    const fields = Array.from(button.closest("table, [data-reply-list]")?.querySelectorAll<HTMLTextAreaElement>("textarea[aria-label]") ?? []);
-    const index = fields.findIndex((field) => field.closest('[role="group"]')?.contains(button));
+    const fields = Array.from(source.closest("table, [data-reply-list]")?.querySelectorAll<HTMLTextAreaElement>("textarea[aria-label]") ?? []);
+    const index = fields.findIndex((field) => field.closest('[role="group"]')?.contains(source));
     if (index >= 0) fields.slice(index + 1).find((field) => !field.disabled)?.focus();
     pendingRead.current?.abort(); pendingRead.current = null; setLoading(false);
     epoch.current++;
@@ -174,7 +181,7 @@ export default function PositionReplyQuestions({ view, active, onApplied }: Prop
     const draft = drafts[row.id];
     return <AnswerEditor row={row} value={draft?.text ?? row.answer} busy={busyIDs.has(row.id)} conflict={Boolean(draft && draft.version !== row.version)}
       onChange={text => setDrafts(values => ({ ...values, [row.id]: { text, version: values[row.id]?.version ?? row.version } }))}
-      onReply={(button) => reply(row, button)} onReview={() => reviewDraft(row)} />;
+      onReply={(source) => reply(row, source)} onReview={() => reviewDraft(row)} />;
   }
 
   /** movePage 仅使用当前查询收到的已核对游标翻页，关闭面板不写入任何本地缓存。 */

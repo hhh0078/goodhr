@@ -77,7 +77,7 @@ async function acceptTutorial(page: Page) {
   await expectPositionEntry(page);
 }
 
-/** expectPositionEntry 组件就绪后优先引导创建岗位，兼容当前就在岗位管理的恢复场景。 */
+/** expectPositionEntry 组件就绪后优先引导创建岗位，兼容当前就在自动打招呼的恢复场景。 */
 async function expectPositionEntry(page: Page) {
   await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", /position-menu|position-create/);
   await expect(page.getByTestId("onboarding-tour")).toHaveAttribute("data-step", /position-menu|position-create/);
@@ -89,12 +89,12 @@ function headerBrowserButton(page: Page) {
   return page.locator('header.goodhr-admin-toolbar [data-onboarding="browser-open"]:visible');
 }
 
-/** openFirstPositionForm 先进入岗位管理并创建岗位，在真实表单确认平台后才填写名称，不打开浏览器。 */
+/** openFirstPositionForm 先进入自动打招呼并创建岗位，在真实表单确认平台后才填写名称，不打开浏览器。 */
 async function openFirstPositionForm(page: Page, platformName: RegExp = /BOSS\s*直聘/i, acceptFirst = true) {
   if (acceptFirst) await acceptTutorial(page);
   else await expectPositionEntry(page);
   if (await page.getByTestId("onboarding-experience").getAttribute("data-step") === "position-menu") {
-    const positionsMenu = page.getByRole("menuitem", { name: "岗位管理", exact: true });
+    const positionsMenu = page.getByRole("menuitem", { name: "自动打招呼", exact: true });
     if (!await positionsMenu.isVisible() && await page.locator('[data-onboarding="mobile-menu"]').isVisible()) await page.locator('[data-onboarding="mobile-menu"]').click();
     await positionsMenu.click();
   }
@@ -175,7 +175,7 @@ async function openSavedPositionDialog(page: Page, positionID: string) {
 async function reachSavedPositionStart(page: Page) {
   await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", /position-menu|position-start/);
   if (await page.getByTestId("onboarding-experience").getAttribute("data-step") === "position-menu") {
-    const menu = page.getByRole("menuitem", { name: "岗位管理", exact: true });
+    const menu = page.getByRole("menuitem", { name: "自动打招呼", exact: true });
     if (!await menu.isVisible()) await page.locator('[data-onboarding="mobile-menu"]').click();
     await menu.click();
   }
@@ -1082,7 +1082,7 @@ for (const invalidatedBy of ["删除", "关闭"] as const) {
     expect(changed.ok(), await changed.text()).toBe(true);
     await page.reload();
     await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", /position-menu|position-create/);
-    if (await page.getByTestId("onboarding-experience").getAttribute("data-step") === "position-menu") await page.getByRole("menuitem", { name: "岗位管理", exact: true }).click();
+    if (await page.getByTestId("onboarding-experience").getAttribute("data-step") === "position-menu") await page.getByRole("menuitem", { name: "自动打招呼", exact: true }).click();
     await expectStep(page, "position-create");
     await expectMaskAround(page, '[data-onboarding="position-create"]');
     await expectNoCompletion(page, request, user);
@@ -1464,13 +1464,13 @@ test("云端已完成静默不强制，普通浏览器和联系作者保留正�
   expect((await readUserFlow(request, user)).tutorial_completed).toBe(true);
 });
 
-test("390px手机能打开菜单并真实进入岗位管理", async ({ scenario }) => {
+test("390px手机能打开菜单并真实进入自动打招呼", async ({ scenario }) => {
   const { page } = scenario;
   await page.setViewportSize({ width: 390, height: 844 });
   await acceptTutorial(page);
   await page.locator('[data-onboarding="mobile-menu"]').click();
-  await expectMaskAround(page, page.getByRole("menuitem", { name: "岗位管理", exact: true }));
-  await page.getByRole("menuitem", { name: "岗位管理", exact: true }).click();
+  await expectMaskAround(page, page.getByRole("menuitem", { name: "自动打招呼", exact: true }));
+  await page.getByRole("menuitem", { name: "自动打招呼", exact: true }).click();
   await expectStep(page, "position-create");
   await expect(page.locator('[data-onboarding="position-create"]')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("mobile-390-position-menu.png"), fullPage: true });

@@ -1087,7 +1087,7 @@ test("关注赠送快捷输入保留注册及未知 JSON，保存后刷新动态
     .toBeGreaterThan(statusCount);
   await page
     .locator(".goodhr-admin-sidebar")
-    .getByRole("menuitem", { name: "岗位管理", exact: true })
+    .getByRole("menuitem", { name: "自动打招呼", exact: true })
     .click();
   await page.getByRole("button", { name: "关注领会员", exact: true }).click();
   await expect(

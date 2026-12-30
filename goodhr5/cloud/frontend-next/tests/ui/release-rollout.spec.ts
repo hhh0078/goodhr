@@ -48,7 +48,15 @@ for(const width of [1366,390]) for(const platform of ["boss","liepin","zhaopin",
   const {state}=await rolloutFixture(page,{platform,member:false});
   await page.setViewportSize({width,height:960});await page.goto("/admin/positions");
   const card=page.locator('.ant-card[data-position-id="uniform-position-1"]');
-  await card.getByRole("button",{name:/自动回复设置$/}).click();
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("switch")).toHaveCount(0);
+  await expect(card).not.toContainText("自动回复");
+  await page.getByTestId("auto-reply-global").click();
+  const workspace=page.getByRole("region", { name: "自动回复工作台", exact: true });
+  if(platform==="51job") {
+    await workspace.getByRole("combobox",{name:"历史岗位设置"}).click();
+    await page.locator(".ant-select-item-option").getByText("测试岗位",{exact:true}).click();
+  } else await workspace.getByRole("button",{name:"测试岗位高级设置"}).click();
   const settings=page.getByRole("dialog",{name:/^自动回复 · /});
   await expect(settings.getByText(AUTO_REPLY_TEST_NOTICE,{exact:true})).toBeVisible();
   await expect(settings.getByText(/目前支持 .*猎聘猎头端/)).toBeVisible();
@@ -62,8 +70,10 @@ for(const width of [1366,390]) for(const platform of ["boss","liepin","zhaopin",
   mkdirSync(output,{recursive:true});await settings.screenshot({path:resolve(output,`auto-reply-${platform}-${width}.png`),animations:"disabled"});
   await settings.getByRole("button",{name:"保存配置",exact:true}).click();await expect(settings).toBeHidden();
   expect(state.config.enabled).toBe(["boss","liepin","hliepin","zhaopin"].includes(platform));
-  await page.getByTestId("auto-reply-global").click();
-  const workspace=page.getByRole("region", { name: "自动回复工作台", exact: true });
+  if(platform==="51job") {
+    await expect(workspace.getByText(/还没有可回复的岗位/)).toBeVisible();
+    return;
+  }
   await expect(workspace.getByText(AUTO_REPLY_TEST_NOTICE,{exact:true})).toBeVisible();
   await expect(workspace.getByRole("link",{name:"添加作者微信",exact:true})).toBeVisible();
  });
@@ -71,13 +81,28 @@ for(const width of [1366,390]) for(const platform of ["boss","liepin","zhaopin",
 
 test("未开放平台仍可编辑和关闭已有配置，并停止既有运行",async({page})=>{
  const {state}=await rolloutFixture(page,{platform:"51job",enabled:true});state.running=true;
- await page.goto("/admin/positions");const card=page.locator('.ant-card[data-position-id="uniform-position-1"]');
- await card.getByRole("button",{name:/自动回复设置$/}).click();const settings=page.getByRole("dialog",{name:/^自动回复 · /});
- await settings.getByRole("textbox",{name:"自动回复岗位描述",exact:true}).fill("保留可编辑正文");
- await settings.getByRole("button",{name:"保存配置",exact:true}).click();await expect(settings).toBeHidden();expect(state.config.enabled).toBe(true);
- await card.getByRole("switch").click();await expect(card.getByRole("switch")).not.toBeChecked();await expect(card.getByRole("switch")).toBeDisabled();
- await page.getByTestId("auto-reply-global").click();const workspace=page.getByRole("region", { name: "自动回复工作台", exact: true });
- await workspace.getByRole("button",{name:"停止自动回复",exact:true}).click();expect(state.running).toBe(false);
+ await page.goto("/admin/positions");
+ await page.getByTestId("auto-reply-global").click();
+ const workspace=page.getByRole("region", { name: "自动回复工作台", exact: true });
+ await workspace.getByRole("button",{name:"停止自动回复",exact:true}).click();
+ await expect.poll(()=>state.running).toBe(false);
+ const history=workspace.getByRole("combobox",{name:"历史岗位设置"});
+ const settings=page.getByRole("dialog",{name:/^自动回复 · /});
+ const toggle=settings.getByRole("switch",{name:"开启岗位自动回复",exact:true});
+ for(const change of ["编辑","关闭"]) {
+   await history.click();
+   await page.locator(".ant-select-item-option").getByText("测试岗位",{exact:true}).click();
+   await expect(toggle).toBeChecked();
+   if(change==="编辑") await settings.getByRole("textbox",{name:"岗位 JD",exact:true}).fill("保留可编辑正文");
+   else {
+     await toggle.click();
+     await expect(toggle).toBeDisabled();
+   }
+   await settings.getByRole("button",{name:"保存配置",exact:true}).click();
+   await expect(settings).toBeHidden();
+   expect(state.config.enabled).toBe(change==="编辑");
+   expect(state.config.position_description).toBe("保留可编辑正文");
+ }
 });
 
 test("顶部只显示余额与版本，边界精度和实际余额保持正确",async({page})=>{

@@ -1,11 +1,10 @@
-/** 文件作用说明：经设备通道控制服务器自动回复，展示云端运行状态与岗位配置入口。 */
+/** 文件作用说明：经设备通道控制服务器自动回复，展示云端运行状态与工作台入口。 */
 "use client";
-import { Alert, Badge, Button, Flex, Input, Switch, Tag, Tooltip, Typography } from "antd";
-import { CommentOutlined, PlayCircleOutlined, SettingOutlined } from "@ant-design/icons";
+import { Alert, Badge, Button, Flex, Input, Tooltip, Typography } from "antd";
+import { CommentOutlined, PlayCircleOutlined } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAdmin } from "./AdminApp";
-import AutoReplyPositionDialog from "./AutoReplyPositionDialog";
 import AutoReplyInbox from "./AutoReplyInbox";
 import AutoReplyLogs from "./AutoReplyLogs";
 import AdminDialog from "./AdminDialog";
@@ -15,10 +14,10 @@ import ReplyWorkspace from "./ReplyWorkspace";
 import ReplyMailbox from "./ReplyMailbox";
 import {replyStatusText,verifyReplyPlan,platformLabels,answeredQuestions,type ReplyPlan} from "@/lib/reply-workspace";
 import { canUseAutoReply } from "@/lib/subscription";
-import { AUTO_REPLY_ROLLOUT_CLOSED, AUTO_REPLY_ROLLOUT_MESSAGE, isAutoReplyPlatformSupported } from "@/lib/auto-reply-rollout";
+import { AUTO_REPLY_ROLLOUT_CLOSED, AUTO_REPLY_ROLLOUT_MESSAGE } from "@/lib/auto-reply-rollout";
 
 import { isInsufficientStartBalance } from "@/lib/position-start-guard";
-import { clearAutoReplyLogs, loadPositionAutoReplyConfig, loadPositionAutoReplyStatus, savePositionAutoReplyConfig, type PositionAutoReplyStatus } from "@/lib/auto-reply";
+import { clearAutoReplyLogs } from "@/lib/auto-reply";
 import styles from "./reply-workspace.module.css";
 
 type ReplyTask = {
@@ -50,7 +49,7 @@ function replyAnalysis(task: ReplyTask | null): PositionAnalysisStatus | null {
 }
 
 /** AutoReplyGlobalControl 串行读取服务器全局任务，刷新页面后仍能停止已在运行的自动回复。 */
-export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalone?:boolean;onConfigured?:()=>void}) {
+export function AutoReplyGlobalControl({standalone=false}:{standalone?:boolean}) {
   const {replySummary:{summary,summaryError,summaryLoading,refreshInbox}}=useAdmin();
   const [plan,setPlan]=useState<ReplyPlan|null>(null);
   const [revision,setRevision]=useState(0);
@@ -178,7 +177,7 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
       if (base === currentAgent.current) notify(cause instanceof Error ? cause.message : "这次没安排成功，可以稍后再试。", "error");
     } finally { operation.current = false; setBusy(false); }
   }
-  const workspace=<ReplyWorkspace key={owner} onConfigured={onConfigured} standalone={standalone} busy={busy} running={running} ready={task!==null&&!statusError}
+  const workspace=<ReplyWorkspace key={owner} standalone={standalone} busy={busy} running={running} ready={task!==null&&!statusError}
     error={statusError||(task?.status==="failed"?failureReason:"")} revision={revision}
     retry={blockedCount>0?<Button disabled={busy} onClick={()=>void retryReports()}>重试待办（{blockedCount}）</Button>:null}
     onInbox={()=>{setQuestionsOpen(true);refreshInbox()}} onStop={()=>void changeRunning()} onReview={value=>void changeRunning(undefined,value)}
@@ -224,58 +223,5 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
     <PositionFloatingStatus autoReply pipWindow={pipWindow} status={task?.status || "stopped"} currentStep={currentStep || "正在等待候选人消息"}
       analysis={replyAnalysis(task)} scannedCount={Number(task?.scanned_count) || 0} greetedCount={Number(task?.greeted_count) || 0}
       skippedCount={Number(task?.skipped_count) || 0} onClosed={() => setPipWindow(null)} />
-  </>;
-}
-
-/** PositionAutoReplyControl 展示本人岗位的开关和配置，失败时保留配置入口供修正。 */
-export function PositionAutoReplyControl({ position, revision }: { revision?: number; position: { id: string; name: string; requirement?: string; platform_id?: string } }) {
-  const { subscription, notify, confirm } = useAdmin();
-  const router = useRouter();
-  const [status, setStatus] = useState<PositionAutoReplyStatus | null>(null);
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const operation = useRef(false);
-  const platformSupported = isAutoReplyPlatformSupported(position.platform_id);
-  const allowAutoReply = canUseAutoReply(subscription);
-  useEffect(() => {
-    let disposed = false;
-    setStatus(null); setError("");
-    void loadPositionAutoReplyStatus(position.id).then((value) => { if (!disposed) setStatus(value); })
-      .catch((cause) => { if (!disposed) setError(cause instanceof Error ? cause.message : "自动回复状态没读出来"); });
-    return () => { disposed = true; };
-  }, [position.id, revision]);
-  /** requireMembership 说明开启门槛并由用户选择是否查看套餐。 */
-  async function requireMembership() {
-    if (await confirm("自动回复需要 Max", "Max 或全功能体验会员可以自动回复。现在去看看套餐吗？")) router.push("/admin/subscription");
-  }
-  /** toggle 先读完整配置再切换，缺少公司资料时打开配置表单。 */
-  async function toggle(enabled: boolean) {
-    if (operation.current) return;
-    if (!platformSupported && enabled) { notify(AUTO_REPLY_ROLLOUT_MESSAGE, "info"); return; }
-    if (enabled && !allowAutoReply) { await requireMembership(); return; }
-    operation.current = true; setBusy(true);
-    try {
-      const config = await loadPositionAutoReplyConfig(position.id);
-      if (enabled && !config.company_profile_id) { setOpen(true); return; }
-      await savePositionAutoReplyConfig({ ...config, enabled });
-      setStatus(await loadPositionAutoReplyStatus(position.id)); setError("");
-      notify(enabled ? "已选中这个岗位，去「自动回复」里确认启动。" : "这个岗位的自动回复已关闭。", "success");
-    } catch (cause) { notify(cause instanceof Error ? cause.message : "开关没改成功，请再试一次。", "error"); }
-    finally { operation.current = false; setBusy(false); }
-  }
-  return <>
-    <Flex align="center" gap={8} wrap style={{ marginTop: 8 }} data-testid="position-auto-reply">
-      <Tooltip title={error || (!platformSupported ? AUTO_REPLY_ROLLOUT_MESSAGE : "也可以在「自动回复」里批量选岗位和填答案")}>
-        <Switch aria-label={`${position.name}自动回复开关`} checked={Boolean(status?.configured_enabled)} loading={busy}
-          disabled={!status || (!platformSupported && !status.configured_enabled)} onChange={(enabled) => void toggle(enabled)} />
-      </Tooltip>
-      <Typography.Text type="secondary"><CommentOutlined aria-hidden="true" /> {platformSupported ? status?.configured_enabled ? "已加入自动回复" : "自动回复" : "自动回复暂未开放"}</Typography.Text>
-      <Button type="text" icon={<SettingOutlined aria-hidden="true" />} onClick={() => setOpen(true)} aria-label={`${position.name}自动回复设置`}>高级设置</Button>
-    </Flex>
-    <AutoReplyPositionDialog open={open} position={position} allowAutoReply={allowAutoReply} notify={notify} confirm={confirm}
-      onRequireMax={() => void requireMembership()} onClose={() => setOpen(false)} onSaved={(enabled) => {
-        setStatus({ configured_enabled: enabled, enabled: enabled && allowAutoReply && platformSupported, allow_auto_reply: allowAutoReply, version: 0 }); setError("");
-      }} />
   </>;
 }

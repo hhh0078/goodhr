@@ -55,12 +55,9 @@ export type PositionAutoReplyConfig = {
   confirmed_facts?: string[];
 };
 
-export type PositionAutoReplyStatus = {
-  enabled: boolean;
-  configured_enabled: boolean;
-  version: number;
-  allow_auto_reply: boolean;
-};
+// 工作台和历史岗位表单共用同一份对外资料，和仅供 AI 参考的内部备注分开。
+export const replyJDHint = "AI 会据此回复候选人，请只填可公开的信息。";
+export const replyJDPlaceholder = "把招聘平台上的完整职位描述粘贴到这里，包括岗位职责、任职要求、薪资福利、工作时间和地点。";
 
 /** clearAutoReplyLogs 清空本人展示日志，失败时抛出错误，供手动清空和启动前清理共用。 */
 export async function clearAutoReplyLogs(beforeStart = false) {
@@ -160,24 +157,6 @@ export async function savePositionAutoReplyConfig(
     ),
   );
   return normalizePositionAutoReplyConfig(payload.config, item.position_id);
-}
-
-/** loadPositionAutoReplyStatus 读取岗位自动回复实时开关和会员权限。 */
-export async function loadPositionAutoReplyStatus(
-  positionID: string,
-): Promise<PositionAutoReplyStatus> {
-  const payload = recordValue(
-    await cloudRequest(
-      `/api/auto-reply/positions/${encodeURIComponent(positionID)}/status`,
-    ),
-  );
-  const subscription = recordValue(payload.subscription);
-  return {
-    enabled: Boolean(payload.enabled),
-    configured_enabled: Boolean(payload.configured_enabled),
-    version: finiteNumber(payload.version),
-    allow_auto_reply: Boolean(subscription.allow_auto_reply),
-  };
 }
 
 /** normalizeCompanyProfile 把公司档案接口值转换为表单类型。 */

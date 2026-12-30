@@ -71,7 +71,7 @@ export default function ReplySupplements({
         },
       });
       setFact(undefined);
-      notify("已加到所选岗位的对外说明里。", "success");
+      notify("已加到所选岗位的 JD 里。", "success");
       refresh();
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : "没有复用成功，请重新核对岗位。", "error");
@@ -123,7 +123,7 @@ export default function ReplySupplements({
       >
         <div className={styles.stack}>
           <strong>{fact?.fact}</strong>
-          <p>将追加到对外岗位说明。请确认与这些岗位的原有安排一致，不会开启岗位或发消息。</p>
+          <p>将追加到岗位 JD。请确认与这些岗位的原有安排一致，不会开启岗位或发消息。</p>
           {eligible.length ? (
             eligible.map((j) => (
               <Checkbox

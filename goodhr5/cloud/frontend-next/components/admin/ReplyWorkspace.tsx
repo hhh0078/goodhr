@@ -55,7 +55,6 @@ type Props = {
   ready: boolean;
   error: string;
   retry: ReactNode;
-  onConfigured?: () => void;
   onReview: (plan: ReplyPlan) => void;
   onStop: () => void;
   onInbox: () => void;
@@ -72,7 +71,6 @@ export default function ReplyWorkspace({
   error,
   retry,
   onReview,
-  onConfigured,
   onStop,
   onInbox,
   logs,
@@ -95,12 +93,12 @@ export default function ReplyWorkspace({
   const [trial, setTrial] = useState<string>();
   const [panel, setPanel] = useState("faq");
   const [chat, setChat] = useState(true);
-  const [aiBusy, setAIBusy] = useState(false);
   const [search, setSearch] = useState("");
   const scroll = useRef<HTMLDivElement>(null);
   const [firstName, setFirstName] = useState("");
   const [company, setCompany] = useState("");
   const [platform, setPlatform] = useState("");
+  const [legacyJobs, setLegacyJobs] = useState<ReplyJob[]>([]);
   const [advanced, setAdvanced] = useState<ReplyJob | null>(null);
   const [phraseJob, setPhraseJob] = useState<ReplyJob | null>(null);
   const [manage, setManage] = useState(false);
@@ -118,7 +116,9 @@ export default function ReplyWorkspace({
   const dirty =
     changedCompanies.length > 0 ||
     (jobs !== saved && JSON.stringify(jobChanges(jobs)) !== JSON.stringify(jobChanges(saved)));
-  const locked = aiBusy || busy || running || saving || loading || !!loadError;
+  const locked = busy || running || saving || loading || !!loadError;
+  const currentDraft = useRef({ jobs, companies });
+  currentDraft.current = { jobs, companies };
   const platforms = Array.from(new Set(jobs.map((j) => j.platform_id)));
   const current = jobs.filter((j) => j.platform_id === platform);
   const available = current.filter((j) => !j.company_profile_id || j.company_profile_id === company);
@@ -138,7 +138,7 @@ export default function ReplyWorkspace({
     setLoading(true);
     setLoadError("");
     try {
-      const [{ rows, library, admin }, profiles] = await Promise.all([loadReplyDesk(), loadCompanyProfiles()]);
+      const [{ rows, library, admin, legacy }, profiles] = await Promise.all([loadReplyDesk(), loadCompanyProfiles()]);
       if (seq !== generation.current || !alive.current || !token || token !== getToken()) return;
       const params = new URLSearchParams(window.location.search);
       const focused = rows.find(
@@ -161,6 +161,7 @@ export default function ReplyWorkspace({
       setCompanies(profiles);
       setSavedCompanies(profiles);
       setLibrary(library);
+      setLegacyJobs(legacy);
       setAdmin(admin);
       setFocusID(focused?.id || "");
       setJobs(rows);
@@ -268,12 +269,16 @@ export default function ReplyWorkspace({
           moved.length
             ? "将更换「" +
               moved.join("、") +
-              "」的公司，原问答会清空。请核对新问答和保留的 AI 备注、岗位说明、话术与条件。"
+              "」的公司，原问答会清空。请核对新问答和保留的 AI 备注、岗位 JD、话术与条件。"
             : "",
         ].join(""),
       ))
     )
       return;
+    if (currentDraft.current.jobs !== jobs || currentDraft.current.companies !== companies) {
+      notify("确认期间草稿有更新，请核对后再保存。", "warning");
+      return;
+    }
     const others = platforms.filter(
       (p) =>
         p !== platform &&
@@ -303,7 +308,6 @@ export default function ReplyWorkspace({
           },
         });
       if (!alive.current || token !== getToken()) return;
-      if (dirty) onConfigured?.();
       const data = await reload();
       if (!data || !alive.current || token !== getToken()) return;
       if (!review) {
@@ -376,10 +380,14 @@ export default function ReplyWorkspace({
       if (scroll.current) scroll.current.scrollTop = 0;
     });
   }
-  /** applyDraft 只替换助手已核对的草稿和当前查看范围。 */
-  function applyDraft(next: DraftView, open: string) {
+  /** applyDraft 已切换工作区域或继续手填时只更新草稿，不跳转、不打断当前输入。 */
+  function applyDraft(next: DraftView, open?: string) {
     setJobs(next.jobs);
     setCompanies(next.companies);
+    if (!open) {
+      setCompany(id => next.companies.some(c => c.id === id) ? id : next.companies[0]?.id || "");
+      return;
+    }
     setCompany(next.company);
     setPlatform(next.platform);
     setFocusID(next.focus);
@@ -442,9 +450,20 @@ export default function ReplyWorkspace({
           </span>
         </Tooltip>
         <div className={styles.tools}>
+          {tab === "edit" && legacyJobs.length > 0 && (
+            <Select
+              aria-label="历史岗位设置"
+              placeholder="历史岗位设置"
+              value={null}
+              disabled={locked || dirty}
+              popupMatchSelectWidth={false}
+              options={legacyJobs.map(j => ({ value: j.id, label: j.name }))}
+              onChange={(id) => setAdvanced(legacyJobs.find(j => j.id === id) || null)}
+            />
+          )}
           {tab === "edit" && (
             <Button type="text" aria-label="测试回答" title="测试回答" icon={<ExperimentOutlined />}
-              disabled={loading || !!loadError || aiBusy || !editor || !company}
+              disabled={loading || !!loadError || !editor || !company}
               onClick={() => setTrial("rest")}>
               <span className={styles.toolLabel}>测试回答</span>
             </Button>
@@ -539,7 +558,7 @@ export default function ReplyWorkspace({
                 icon={<PlusOutlined aria-hidden />}
                 onClick={() => router.push("/admin/positions")}
               >
-                去岗位管理
+                去新建岗位
               </Button>
             </Empty>
             <p>支持 BOSS直聘、猎聘企业端、猎聘猎头端和智联招聘。</p>
@@ -573,7 +592,7 @@ export default function ReplyWorkspace({
                   <Select
                     aria-label="招聘平台"
                     value={platform}
-                    disabled={aiBusy || saving || loading}
+                    disabled={saving || loading}
                     onChange={changePlatform}
                     options={platforms.map((p) => ({ value: p, label: platformLabels[p] }))}
                   />
@@ -583,7 +602,7 @@ export default function ReplyWorkspace({
                     aria-label="所属公司"
                     showSearch={{ optionFilterProp: "label" }}
                     placeholder="选择公司"
-                    disabled={aiBusy || saving || loading}
+                    disabled={saving || loading}
                     value={company || undefined}
                     onChange={(id) => {
                       setCompany(id);
@@ -623,7 +642,7 @@ export default function ReplyWorkspace({
                     const status = n
                       ? "已填 " + n + " 项常见问答"
                       : j.position_description
-                        ? "已有岗位说明"
+                        ? "已填岗位 JD"
                         : "还没填常见问答";
                     return (
                       <div
@@ -708,7 +727,7 @@ export default function ReplyWorkspace({
                       type="warning"
                       title="资料刚有更新，草稿还在。请核对后再保存。"
                       action={
-                        <Button disabled={aiBusy} onClick={() => void reset()}>
+                        <Button disabled={saving || loading} onClick={() => void reset()}>
                           载入最新设置
                         </Button>
                       }
@@ -835,8 +854,8 @@ export default function ReplyWorkspace({
           <ReplyAssistant
             visible={chat}
             view={view}
-            pending={aiBusy}
-            setPending={setAIBusy}
+            context={JSON.stringify([tab, panel, focusID, search, !!trial, mail])}
+            saved={saved}
             locked={locked}
             close={() => setChat(false)}
             apply={applyDraft}
@@ -906,7 +925,6 @@ export default function ReplyWorkspace({
           void reload();
         }}
         onRequireMax={() => router.push("/admin/subscription")}
-        onSaved={() => onConfigured?.()}
       />
       <AdminDialog open={mail} title="邮件提醒" cancelText="完成" onClose={() => setMail(false)}>
         {mail && <ReplyMailbox />}

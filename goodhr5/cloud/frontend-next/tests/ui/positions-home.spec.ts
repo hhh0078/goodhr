@@ -1,4 +1,4 @@
-/** 本文件验证后台默认进入岗位管理，空岗位引导与关闭列表、加载失败和已有岗位互不干扰。 */
+/** 本文件验证后台默认进入自动打招呼，空岗位引导与关闭列表、加载失败和已有岗位互不干扰。 */
 import { expect, test, type Page } from "@playwright/test";
 import { mockUniformAdmin, uniformOrigin } from "./admin-uniform-fixture";
 
@@ -43,7 +43,7 @@ for (const width of [1440, 390]) {
     await expect(page).toHaveURL(/\/admin\/positions\?source=local#jobs$/);
     await expect(page.getByRole("menuitem", { name: "控制台", exact: true })).toHaveCount(0);
     if (width > 768) {
-      await expect(page.getByRole("menuitem", { name: "岗位管理", exact: true })).toHaveClass(/ant-menu-item-selected/);
+      await expect(page.getByRole("menuitem", { name: "自动打招呼", exact: true })).toHaveClass(/ant-menu-item-selected/);
     }
     const create = page.getByRole("button", { name: "新增岗位", exact: true });
     await expect(create).toBeVisible();

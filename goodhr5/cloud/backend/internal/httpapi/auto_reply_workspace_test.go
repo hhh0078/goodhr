@@ -4,6 +4,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -226,6 +227,58 @@ func TestReplyWorkspacePreview(t *testing.T) {
 	cfg, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
 	if err != nil || calls != 1 || len(cfg.FAQ) != 0 || cfg.Version != 1 {
 		t.Fatal("试答影响真实配置", calls, cfg.Version, err)
+	}
+}
+
+// TestReplyPreviewQuestions 验证出题只用公开草稿，一次返回整组，服务端不自动试答也不写入真实岗位。
+func TestReplyPreviewQuestions(t *testing.T) {
+	f, s, _ := newQuestionMailFixture(t)
+	store := NewMemoryAIConfigStore()
+	if _, err := store.SaveUserConfig("fact-hr@example.test", AIConfig{Enabled: true, BaseURL: "https://ai.example.test", APIKey: "example", Model: "mock"}); err != nil {
+		t.Fatal(err)
+	}
+	s.ai = NewAIConfigService(s.auth, store, s.systemConfigs)
+	questions := make([]string, previewQuestionCount)
+	for i := range questions {
+		questions[i] = fmt.Sprintf(" 第%d个班次几点开始？ ", i+1)
+	}
+	calls := 0
+	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		b, _ := io.ReadAll(req.Body)
+		if !strings.Contains(string(b), "json_object") || !strings.Contains(string(b), "课程招生") || !strings.Contains(string(b), "双休") ||
+			strings.Contains(string(b), "内部备注") || strings.Contains(string(b), "联系方式样例") {
+			t.Error("出题没有按当前岗位公开草稿和结构化格式请求")
+		}
+		content, _ := json.Marshal(map[string]any{"questions": questions})
+		raw, _ := json.Marshal(string(content))
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":` + string(raw) + `}}]}`))}, nil
+	})
+	path := "/api/auto-reply/positions/" + f.pos + "/preview"
+	body := map[string]any{"version": 1, "company_profile_id": f.company, "generate_questions": true,
+		"profile": replyDraftCompany{ID: f.company, Name: "教育公司", Contact: "联系方式样例"}, "position_description": "课程招生",
+		"ai_note": "内部备注", "faq_answers": map[string]string{"rest": "双休"}}
+	var out struct {
+		Questions []string `json:"questions"`
+	}
+	raw := runReplyAction(t, s.Position, http.MethodPost, path, body, 200)
+	if json.Unmarshal([]byte(raw), &out) != nil || len(out.Questions) != 20 || out.Questions[19] != "第20个班次几点开始？" || calls != 1 {
+		t.Fatal("出题数量或顺序不正确", calls, raw)
+	}
+	for _, invalid := range []string{"第 1 个班次几点开始?", " ", strings.Repeat("问", 501), "两行\n问题"} {
+		questions[19] = invalid
+		runReplyAction(t, s.Position, http.MethodPost, path, body, 502)
+	}
+	questions = questions[:19]
+	runReplyAction(t, s.Position, http.MethodPost, path, body, 502)
+	body["question"] = "同时试答"
+	runReplyAction(t, s.Position, http.MethodPost, path, body, 400)
+	delete(body, "question")
+	body["version"] = 0
+	runReplyAction(t, s.Position, http.MethodPost, path, body, 409)
+	cfg, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
+	if err != nil || calls != 6 || cfg.Version != 1 || len(cfg.FAQ) != 0 || cfg.PositionDescription == "课程招生" {
+		t.Fatal("出题修改了岗位或执行了额外请求", calls, err)
 	}
 }
 

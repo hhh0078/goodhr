@@ -298,7 +298,7 @@ export default function OnboardingExperience(props: OnboardingExperienceProps) {
         <Typography.Paragraph>第一条真实筛选结果已经出来了。从准备本地程序、创建岗位，到打开招聘浏览器登录和开始筛选，关键流程你已经走过一遍。</Typography.Paragraph>
         {statusText ? <Alert type="success" showIcon title={statusText} className={styles.helpAlert} /> : null}
         {error ? <Alert type="warning" showIcon title={error} className={styles.helpAlert} /> : null}
-        <Typography.Paragraph type="secondary">接下来可以调整岗位条件，继续招人。正在运行的岗位会继续工作，你随时可以在岗位管理中停止。</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">接下来可以调整岗位条件，继续招人。正在运行的岗位会继续工作，你随时可以在自动打招呼中停止。</Typography.Paragraph>
         <Progress percent={100} strokeColor="var(--goodhr-primary)" />
       </Modal>
     </div>

@@ -2,7 +2,7 @@
 "use client";
 import { Button, Input, InputNumber, Select, Switch } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
-import { emptyCompanyProfile, type CompanyProfile, type PositionReplyCondition } from "@/lib/auto-reply";
+import { emptyCompanyProfile, replyJDHint, replyJDPlaceholder, type CompanyProfile, type PositionReplyCondition } from "@/lib/auto-reply";
 import type { ReplyJob, ReplyLibrary, ReplySettings } from "@/lib/reply-workspace";
 import ReplyAINote from "./ReplyAINote";
 import PositionReplyConditions from "./PositionReplyConditions";
@@ -152,14 +152,14 @@ export function ReplyJobFields({ job, library, companies, phrases, change, bind 
       </label>
       <ReplyAINote value={settings.ai_note} onChange={(ai_note) => patch({ ai_note })} />
       <label>
-        对外岗位说明
+        <span><strong>岗位 JD</strong> <small>{replyJDHint}</small></span>
         <Input.TextArea
-          aria-label="对外岗位说明"
+          aria-label="岗位 JD"
           value={settings.position_description}
           onChange={(e) => patch({ position_description: e.target.value })}
           maxLength={20000}
           autoSize={{ minRows: 3, maxRows: 9 }}
-          placeholder="只填写可以告诉候选人的岗位信息"
+          placeholder={replyJDPlaceholder}
         />
       </label>
       <div className={desk.numbers}>

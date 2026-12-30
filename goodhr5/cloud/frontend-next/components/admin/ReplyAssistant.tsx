@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { cloudRequest, getToken } from "@/lib/admin-api";
 import type { CompanyProfile } from "@/lib/auto-reply";
 import { companyFields, jobChanges, type DraftCompany, type ReplyJob } from "@/lib/reply-workspace";
+import { mergeDraftEdits } from "@/lib/reply-draft-merge";
 import desk from "./reply-desk.module.css";
 
 export type DraftView = {
@@ -31,9 +32,9 @@ type Props = {
   visible: boolean;
   close: () => void;
   locked: boolean;
-  pending: boolean;
-  setPending: (busy: boolean) => void;
-  apply: (view: DraftView, open: string) => void;
+  context: string;
+  saved: ReplyJob[];
+  apply: (view: DraftView, open?: string) => void;
 };
 
 /** mergeReplyDraft 将服务端验证过的值映射回已有岗位，保留本地未提交给模型的招聘要求和团队资料。 */
@@ -78,15 +79,16 @@ function mergeReplyDraft(view: DraftView, data: Result) {
   return { jobs, companies, focus, company, platform };
 }
 
-/** ReplyAssistant 记录本页对话。请求返回时草稿已变化则忽略；撤销只针对最后一次未被手动覆盖的改动。 */
-export default function ReplyAssistant({ view, visible, close, locked, pending, setPending, apply }: Props) {
+/** ReplyAssistant 等待期间仅锁定助手自身。合并以最新手填草稿为准，撤销也保留等待期间的手动编辑。 */
+export default function ReplyAssistant({ view, visible, close, locked, context, saved, apply }: Props) {
+  const [pending, setPending] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [undo, setUndo] = useState<{ before: DraftView; after: DraftView }>();
   const box = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController | null>(null);
-  const latest = useRef(view);
-  latest.current = view;
+  const latest = useRef({ view, visible, context, saved, locked });
+  latest.current = { view, visible, context, saved, locked };
   const validUndo = undo && undo.after.jobs === view.jobs && undo.after.companies === view.companies;
   const company = view.companies.find((c) => c.id === view.company);
   const count = view.jobs.filter(
@@ -102,6 +104,10 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
   useEffect(() => {
     if (visible && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [visible, turns]);
+  // 保存、重新加载或启动会切换草稿版本，旧请求不得写进下一版。
+  useEffect(() => {
+    if (locked) request.current?.abort("workspace-changed");
+  }, [locked]);
   /** ask 仅在用户提交后传送配置资料，回复中不包含可以直接执行的链接或代码。 */
   async function ask() {
     const message = input.trim();
@@ -132,13 +138,24 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
           companies: view.companies.map(companyFields),
         },
       });
-      if (controller.signal.aborted || token !== getToken()) return;
-      if (latest.current.jobs !== view.jobs || latest.current.companies !== view.companies)
-        throw new Error("页面资料有更新，这次改动没应用。请重新说一次。");
+      if (token !== getToken() || request.current !== controller) return;
+      const active = latest.current;
+      if (controller.signal.aborted || active.locked || active.saved !== saved)
+        throw new Error("设置已更新，本次 AI 修改未应用。需要的话可重新发送。");
+      const current = active.view;
+      const edited = current.jobs !== view.jobs || current.companies !== view.companies;
+      const stay = edited || !active.visible || active.context !== context || current.focus !== view.focus ||
+        current.company !== view.company || current.platform !== view.platform;
       const changes = data.changes || [];
+      let answer = data.message || "这次没有改动。";
+      let conflict = false;
       if (changes.length) {
         const next = mergeReplyDraft(view, data);
-        setUndo({ before: view, after: next });
+        const merged = edited ? mergeDraftEdits(view, current, next) : { ...next, changed: true, conflict: false };
+        conflict = merged.conflict;
+        if (conflict) answer = merged.changed
+          ? "有些内容你刚改过，已保留你的填写。其他修改已放进草稿。"
+          : "这项你刚改过，已保留你的填写。";
         const first = changes[0] || "";
         const open = !data.touched?.length
           ? "company"
@@ -147,17 +164,23 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
             : /AI 备注|条件|岗位说明|会话|间隔|所属公司/.test(first)
               ? "settings"
               : "faq";
-        apply(next, data.open || open);
-      } else if (data.open) apply(view, data.open);
-      setTurns([...before, { question: message, answer: data.message || "这次没有改动。", changes }]);
+        if (merged.changed) {
+          const after = { ...next, jobs: merged.jobs, companies: merged.companies };
+          setUndo({ before: current, after });
+          apply(after, stay ? undefined : data.open || open);
+        }
+      } else if (data.open && !stay) apply(current, data.open);
+      setTurns([...before, { question: message, answer, changes: conflict ? [] : changes }]);
     } catch (error) {
-      if (token === getToken()) {
+      if (token === getToken() && request.current === controller) {
         setTurns([
           ...before,
           {
             question: message,
             failed: true,
-            answer: controller.signal.aborted
+            answer: controller.signal.reason === "workspace-changed"
+              ? "你已保存或重新载入设置，本次 AI 修改未应用。需要的话可重新发送。"
+              : controller.signal.aborted
               ? "已停止，草稿没动。"
               : error instanceof Error
                 ? error.message
@@ -240,7 +263,7 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
       {validUndo && (
         <Button
           type="link"
-          disabled={locked}
+          disabled={locked || pending}
           icon={<UndoOutlined />}
           onClick={() => {
             apply(undo.before, "faq");
@@ -252,7 +275,7 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
         </Button>
       )}
       <ReplyComposer label="告诉 AI 怎么改" sendLabel="发送给 AI" placeholder="说说你想改什么…"
-        value={input} maxLength={3000} locked={locked} pending={pending} change={setInput}
+        value={input} maxLength={3000} locked={locked || pending} pending={pending} change={setInput}
         stop={() => request.current?.abort()} submit={() => void ask()} />
     </aside>
   );

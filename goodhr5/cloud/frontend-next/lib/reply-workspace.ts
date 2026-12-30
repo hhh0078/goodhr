@@ -116,7 +116,9 @@ export async function loadReplyDesk() {
     )
   )
     throw new Error("有岗位资料没有读完整，请重新加载。");
-  return { rows, library: data.library as ReplyLibrary | undefined, admin: data.can_delete_company === true };
+  // 未开放平台仅保留已有配置的编辑和关闭入口，不参与批量选择、AI 草稿或启动。
+  const legacy: ReplyJob[] = data.jobs.filter((j: ReplyJob) => j.version > 0 && !isAutoReplyPlatformSupported(j.platform_id));
+  return { rows, legacy, library: data.library as ReplyLibrary | undefined, admin: data.can_delete_company === true };
 }
 
 /** checkedJobs 排除未开放平台，拒绝缺失版本和问答的数据。 */

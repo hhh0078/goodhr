@@ -662,7 +662,7 @@ test("岗位与猎头推荐工具单行，无大标题和独立刷新，新增�
   state.positions[0] = { ...state.positions[0], platform_id: "boss", creator_email: state.user.email, is_open: true };
   await page.setViewportSize({ width: 1600, height: 900 });
   for (const current of [
-    { path: "/admin/positions", title: "岗位管理", toolbar: "positions-toolbar", create: "新建岗位", dialog: "新建岗位模板" },
+    { path: "/admin/positions", title: "自动打招呼", toolbar: "positions-toolbar", create: "新建岗位", dialog: "新建岗位模板" },
     { path: "/admin/recommendations", title: "猎头推荐", toolbar: "recommendations-toolbar", create: "新增推荐", dialog: "新增猎头推荐" },
   ]) {
     await page.goto(current.path);
@@ -673,7 +673,7 @@ test("岗位与猎头推荐工具单行，无大标题和独立刷新，新增�
     await expect(toolbar.getByRole("button", { name: /刷新$/ })).toHaveCount(0);
     const createBox = await create.boundingBox();
     expect(createBox).not.toBeNull();
-    const control = current.title === "岗位管理" ? toolbar.getByLabel("岗位状态筛选", { exact: true }) : toolbar.getByLabel("筛选推荐阶段", { exact: true });
+    const control = current.title === "自动打招呼" ? toolbar.getByLabel("岗位状态筛选", { exact: true }) : toolbar.getByLabel("筛选推荐阶段", { exact: true });
     const controlBox = await control.boundingBox();
     expect(Math.abs(controlBox!.y + controlBox!.height / 2 - createBox!.y - createBox!.height / 2)).toBeLessThan(3);
     await create.click();

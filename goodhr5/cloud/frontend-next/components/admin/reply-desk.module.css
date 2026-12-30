@@ -253,10 +253,16 @@
 }
 .previewTitle,
 .previewBar,
+.simulation,
 .samples {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.simulation {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  row-gap: 4px;
 }
 .preview {
   --line: var(--goodhr-border);

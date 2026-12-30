@@ -1075,9 +1075,9 @@ for (const entry of [
       await page
         .getByLabel("搜索用户", { exact: true })
         .fill("SPA 退出后编辑普通输入框");
-      mocks.get(page)!.phase = "邮件编辑后通过侧栏进入岗位管理";
+      mocks.get(page)!.phase = "邮件编辑后通过侧栏进入自动打招呼";
       await page
-        .getByRole("menuitem", { name: "岗位管理", exact: true })
+        .getByRole("menuitem", { name: "自动打招呼", exact: true })
         .click();
       await expect(
         page.getByTestId("positions-toolbar"),

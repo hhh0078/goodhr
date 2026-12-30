@@ -523,13 +523,13 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
   const platformName = ({ boss: "BOSS 直聘", zhaopin: "智联招聘", liepin: "猎聘企业端", hliepin: "猎聘猎头端", "51job": "前程无忧" } as Record<string, string>)[state.platformId] || "招聘平台";
   if (step === "platform-login" && state.positionId) copy.description = `请切到刚打开的招聘浏览器，在${platformName}里登录招聘账号，并亲自设置年龄、学历、地区等条件。登录确认后，回来点击“我已筛选好，立即开始”。`;
   if (step === "position-menu" && state.positionId) {
-    copy.title = state.reviewPosition ? "回到岗位管理，检查刚才的岗位" : "回到岗位管理，准备开工";
-    copy.description = state.reviewPosition ? "点击左侧“岗位管理”，我会带你编辑已经保存的教程岗位，不用再建一份。" : "点击左侧“岗位管理”，回到已经保存的教程岗位。登录后再设置筛选条件，接着开始第一轮。";
+    copy.title = state.reviewPosition ? "回到自动打招呼，检查刚才的岗位" : "回到自动打招呼，准备开工";
+    copy.description = state.reviewPosition ? "点击左侧“自动打招呼”，我会带你编辑已经保存的教程岗位，不用再建一份。" : "点击左侧“自动打招呼”，回到已经保存的教程岗位。登录后再设置筛选条件，接着开始第一轮。";
     copy.hint = "岗位已经保存，不用再建一遍。";
   }
   if (step === "position-menu" && state.step === "first-result") {
-    copy.title = "先回岗位管理，接着处理这一轮";
-    copy.description = "点击左侧“岗位管理”，回到教程岗位。可以查看错误日志、修改岗位，或处理好后重新开始。";
+    copy.title = "先回自动打招呼，接着处理这一轮";
+    copy.description = "点击左侧“自动打招呼”，回到教程岗位。可以查看错误日志、修改岗位，或处理好后重新开始。";
     copy.hint = "已经保存的岗位和教程进度都会留着，不需要重新创建。";
   }
   if (step === "runtime-system" && !systemDownloadAvailable) copy.description = "当前没有运行库下载地址。请到微软官网下载 Microsoft Visual C++ x64 运行库，或联系作者确认安装包。安装或修复完成后，回来点击“安装或修复后重新检查”。";
@@ -542,7 +542,7 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
   const restartBlockedReason = blocked || busy || formSaving || (startOpen && ["checking", "opening"].includes(startDialogStatus))
     ? "当前操作还在处理中，等它结束后就能重新带路，免得保存或启动到一半。"
     : state.positionStarted && !taskStopped
-      ? "这个岗位还在运行。先到岗位管理停止它，再从头带路，避免同时开两轮。"
+      ? "这个岗位还在运行。先到自动打招呼停止它，再从头带路，避免同时开两轮。"
       : "";
 
   /** requestRestart 先解释仅重置教程的范围，登录检测在弹框期间暂停，不能越过用户选择。 */
@@ -644,7 +644,7 @@ export function useInteractiveOnboarding(options: InteractiveOnboardingOptions):
       return;
     }
     if (step === "position-edit" || step === "position-create") {
-      // 岗位管理已是首页，退回教程邀请，避免在首页和旧入口间循环跳转。
+      // 自动打招呼已是首页，退回教程邀请，避免在首页和旧入口间循环跳转。
       update((value) => ({ ...value, step: "position-menu" }));
       changePhase("invite");
       return;

@@ -131,7 +131,7 @@ const menuGroups: MenuGroup[] = [
   {
     label: "招聘资源",
     items: [
-      ["/admin/positions", "岗位管理", WorkRoundedIcon],
+      ["/admin/positions", "自动打招呼", WorkRoundedIcon],
       ["/admin/auto-reply", "自动回复", CommentOutlined],
       ["/admin/resumes", "简历库", ArticleRoundedIcon],
     ],

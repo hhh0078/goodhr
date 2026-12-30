@@ -44,7 +44,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import PositionBusinessDialog from "@/components/admin/PositionBusinessDialog";
 import AdminDialog from "@/components/admin/AdminDialog";
-import { AutoReplyGlobalControl, PositionAutoReplyControl } from "@/components/admin/AutoReplyControls";
+import { AutoReplyGlobalControl } from "@/components/admin/AutoReplyControls";
 import PositionScreeningRecordsDialog from "@/components/admin/PositionScreeningRecordsDialog";
 import { ONBOARDING_FILTER_MODE_OPTIONS } from "@/lib/onboarding-view";
 import ChoiceCards from "@/components/admin/ChoiceCards";
@@ -167,7 +167,6 @@ export default function PositionsPage() {
   const screeningAccount = `${user?.tenant_id || ""}:${user?.id || user?.email || ""}`;
   const [businessPositionID,setBusinessPositionID]=useState("");
   const [items, setItems] = useState<any[]>([]);
-  const [replyRevision, setReplyRevision] = useState(0);
   const [positionScope, setPositionScope] = useState("true");
   const loadGeneration = useRef(0);
   const [loading, setLoading] = useState(true);
@@ -1675,7 +1674,7 @@ export default function PositionsPage() {
               {wechatOfficialStatus.gift_granted || user?.wechat_follow_gift_granted ? "关注公众号" : "关注领会员"}
             </Button>
           ) : null}
-          <AutoReplyGlobalControl onConfigured={() => setReplyRevision(value => value + 1)} />
+          <AutoReplyGlobalControl />
           {!showCreateGuide ? (
             <Button data-onboarding="position-create" disabled={loading} onClick={openCreate}
               type="primary" icon={<PlusOutlined aria-hidden="true" />}>
@@ -1835,7 +1834,6 @@ export default function PositionsPage() {
                     </>
                   ) : null}
                 </Typography.Paragraph>
-                {isCurrentUserPosition(item, user?.email) && item.automation_configured !== false ? <PositionAutoReplyControl revision={replyRevision} position={{ id: String(item.id), name: String(item.name || "当前岗位"), platform_id: String(item.platform_id || ""), requirement: String(item.ai_config?.position_requirement || "") }} /> : null}
                 <Typography.Paragraph
                   className={`${styles.text} ${styles.s12}`}
                 >
@@ -2139,7 +2137,7 @@ export default function PositionsPage() {
               基础信息
             </Typography.Title>
             <Form.Item layout="vertical" label="岗位状态" style={{ marginBottom: 12 }}
-              extra="关闭后不再出现在推荐岗位选项里，岗位和已有推荐记录都会保留。">
+              extra="关闭后不能启动打招呼，自动回复和推荐也选不到这个岗位。已有设置和推荐记录会保留。">
               <Switch aria-label="岗位开启状态" checked={form.is_open} checkedChildren="开启" unCheckedChildren="关闭" onChange={(checked) => setForm({ ...form, is_open: checked })} />
             </Form.Item>
             <Form.Item

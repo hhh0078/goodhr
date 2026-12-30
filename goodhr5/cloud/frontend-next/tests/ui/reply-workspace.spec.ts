@@ -24,6 +24,10 @@ test.use({
 /** setup 隔绝实际服务，准备两个同公司岗位、一个跨公司岗位与不存在岗位的账号。 */
 async function setup(page: Page, empty = false) {
   const base = await mockUniformAdmin(page);
+  // 本组模拟云端操作。并行跑用例时，本机探测可能超时，关闭独立提示后继续操作工作台。
+  await page.addLocatorHandler(page.getByRole("dialog", { name: "本地程序未连接", exact: true }), async () => {
+    await page.keyboard.press("Escape");
+  });
   const state = {
     jobs: [] as ReplyJob[],
     email: "",
@@ -431,7 +435,7 @@ for (const width of [1366, 390]) {
     await setup(page, true);
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/admin/auto-reply");
-    await expect(page.getByRole("button", { name: "去岗位管理" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "去新建岗位" })).toBeVisible();
     await page.screenshot({ path: "artifacts/empty-reply-" + width + ".png", animations: "disabled" });
   });
 }
@@ -673,7 +677,13 @@ for (const width of [1366, 390]) {
     await expect(note).toHaveAttribute("placeholder", /优先索要简历.*微信/);
     await page.screenshot({ path: "artifacts/note-" + width + ".png", animations: "disabled" });
     await note.fill("开头叫亲，语气温和");
-    await root.getByLabel("对外岗位说明").fill("协助老师备课");
+    const jd = root.getByRole("textbox", { name: "岗位 JD", exact: true });
+    await expect(jd).toHaveAttribute("placeholder", /粘贴.*岗位职责.*任职要求.*薪资福利.*工作时间和地点/);
+    await expect(root.getByText("AI 会据此回复候选人，请只填可公开的信息。")).toBeVisible();
+    await jd.fill("");
+    await jd.focus();
+    await page.screenshot({ path: "artifacts/jd-" + width + ".png", animations: "disabled" });
+    await jd.fill("协助老师备课\n工作时间为周一至周五");
     await root.getByRole("button", { name: "自定义待确认点" }).click();
     await root.getByLabel("待确认点内容 1").fill("有教学经验");
     await expect(root.getByRole("heading", { name: "待确认点", exact: true })).toBeVisible();
@@ -681,6 +691,7 @@ for (const width of [1366, 390]) {
     await root.getByRole("button", { name: "保存设置", exact: true }).click();
     await expect.poll(() => writes).toBe(1);
     await expect(root.getByRole("button", { name: "保存设置", exact: true })).toBeDisabled();
+    expect(state.jobs[1].settings?.position_description).toBe("协助老师备课\n工作时间为周一至周五");
     expect(state.jobs[1].settings?.ai_note).toBe("开头叫亲，语气温和");
     expect(state.jobs[0].settings?.ai_note).toBeUndefined();
     expect(state.jobs[1].settings?.conditions[0].content).toBe("有教学经验");
@@ -691,6 +702,222 @@ for (const width of [1366, 390]) {
     expect(state.starts + state.logs + state.sends).toBe(0);
   });
 }
+
+/** slowAssistant 暂停合成 AI 响应，留出手填、切岗或保存的时间，验证慢请求不会覆盖新草稿。 */
+async function slowAssistant(page: Page, width: number) {
+  const { state } = await setup(page);
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  state.jobs.forEach(job => {
+    job.settings = { position_description: "", conditions: [], phrase_overrides: [], phrases_version: "fixture",
+      poll_interval_seconds: 5, max_threads_per_checkpoint: 3 };
+  });
+  await page.route(/\/api\/auto-reply\/workspace/, async route => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (req.method() === "PUT") return route.fallback();
+    if (req.method() === "GET") return route.fulfill({ headers, json: { jobs: state.jobs, library: { phrases: [], condition_options: [] } } });
+    const { jobs, companies } = req.postDataJSON();
+    companies[0].address = "成都";
+    jobs[0].faq_answers.rest = "大小周";
+    jobs[0].settings.ai_note = "开头叫亲";
+    await gate;
+    await route.fulfill({ headers, json: { jobs, companies, touched: ["j0"], open: "settings",
+      message: "改好了", changes: ["公司地址改为成都", "休息改为大小周", "开头叫亲"] } });
+  });
+  await page.setViewportSize({ width, height: 880 });
+  await page.goto("/admin/auto-reply");
+  const root = page.getByRole("region", { name: "自动回复工作台" });
+  const toggle = root.getByRole("button", { name: "AI 设置助手", exact: true });
+  if (width === 390) await toggle.click();
+  const input = root.getByLabel("告诉 AI 怎么改");
+  await input.fill("公司地址改为成都，课程顾问大小周，开头叫亲");
+  await input.press("Enter");
+  await expect(root.getByText("正在核对岗位和设置…")).toBeVisible();
+  if (width === 390) await root.getByLabel("收起 AI 助手").click();
+  return { root, state, release, toggle, input };
+}
+
+for (const width of [1366, 390]) test("等待设置助手时可切岗和手填，同项保留手填，撤销只撤 AI " + width, async ({page}) => {
+  const { root, release, toggle, state } = await slowAssistant(page, width);
+  try {
+    await expect(root.getByLabel("招聘平台", {exact:true})).toBeEnabled();
+    await expect(root.getByLabel("所属公司", {exact:true})).toBeEnabled();
+    await expect(root.getByRole("button", { name: "全选本公司" })).toBeEnabled();
+    await expect(root.getByRole("button", { name: "测试回答" })).toBeEnabled();
+    await root.getByRole("button", { name: "编辑岗位 课程助教" }).click();
+    await root.getByLabel("每周休几天？", {exact:true}).fill("每周一休息");
+    await root.getByRole("button", { name: "公司资料", exact:true }).click();
+    const address = root.getByLabel("公司地址");
+    await address.fill("重庆");
+    await root.getByLabel("公开联系方式").fill("刘老师");
+    await expect(root.getByRole("button", { name: "保存设置" })).toBeEnabled();
+    await page.screenshot({path: "artifacts/parallel-edit-" + width + ".png", animations: "disabled"});
+    release();
+    await expect(root.getByText(/有些内容你刚改过/)).toHaveCount(1);
+    await expect(address).toHaveValue("重庆");
+    await expect(root.getByLabel("公开联系方式")).toBeFocused();
+    await root.getByRole("button", { name: "编辑岗位 课程顾问" }).click();
+    await expect(root.getByLabel("每周休几天？", {exact:true})).toHaveValue("大小周");
+    if (width === 390) await toggle.click();
+    await root.getByRole("button", { name: "撤销上次 AI 修改" }).click();
+    await expect(root.getByLabel("每周休几天？", {exact:true})).toHaveValue("每周一休息");
+    await root.getByRole("button", { name: "编辑岗位 课程顾问" }).click();
+    await expect(root.getByLabel("每周休几天？", {exact:true})).toHaveValue("周末双休");
+    await root.getByRole("button", { name: "公司资料", exact:true }).click();
+    await expect(address).toHaveValue("重庆");
+    await expect(root.getByLabel("公开联系方式")).toHaveValue("刘老师");
+    expect(state.starts + state.sends).toBe(0);
+  } finally { release(); }
+});
+
+test("先保存手填设置，迟到的助手结果不会写回新草稿", async ({page}) => {
+  const { root, state, release, input } = await slowAssistant(page, 1366);
+  try {
+    const rest = root.getByLabel("每周休几天？", {exact:true});
+    await rest.fill("每周二休息");
+    const save = root.getByRole("button", {name:"保存设置"});
+    await save.click();
+    await expect.poll(() => state.jobs[0].version).toBe(2);
+    release();
+    await expect(root.getByText(/本次 AI 修改未应用/)).toBeVisible();
+    await expect(input).toBeEnabled();
+    await expect(rest).toHaveValue("每周二休息");
+    await expect(save).toBeDisabled();
+    expect(state.jobs[0].faq_answers.rest).toBe("每周二休息");
+    expect(state.jobs[0].settings?.ai_note).toBeUndefined();
+  } finally { release(); }
+});
+
+test("测试回答期间助手返回，测试输入和打开时的草稿不会丢失", async ({page}) => {
+  const { root, release } = await slowAssistant(page, 1366);
+  try {
+    await root.getByRole("button", { name: "测试回答" }).click();
+    const trial = page.getByRole("dialog", { name: "测试回答" });
+    const input = trial.getByLabel("模拟候选人提问");
+    await input.fill("这个月怎么休息");
+    release();
+    await expect(root.getByLabel("每周休几天？", {exact:true})).toHaveValue("大小周");
+    await expect(input).toHaveValue("这个月怎么休息");
+    await page.keyboard.press("Escape");
+    await expect(trial).toBeHidden();
+    await expect(root.getByLabel("每周休几天？", {exact:true})).toHaveValue("大小周");
+  } finally { release(); }
+});
+
+/** prepareSimulation 模拟一次岗位出题与分题试答，校验每道问题的实际顺序及同岗位历史。 */
+async function prepareSimulation(page: Page, width: number) {
+  const { state } = await setup(page);
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
+  const questions = Array.from({ length: 20 }, (_, i) => `课程顾问第${i + 1}项工作是什么？`);
+  const run = { generations: 0, active: 0, calls: [] as string[], fail: 0, hold: 0, malformed: false };
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/auto-reply/positions/*/preview", async route => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const payload = req.postDataJSON();
+    expect(req.url()).toContain("/positions/j0/preview");
+    expect(payload.faq_answers.rest).toBe("每周三休息");
+    expect(payload.company_profile_id).toBe("a");
+    expect(payload.version).toBe(1);
+    if (payload.generate_questions) {
+      run.generations++;
+      expect(payload.history).toBeUndefined();
+      expect(payload.ai_note).toBeUndefined();
+      expect(payload.question).toBeUndefined();
+      return route.fulfill({ headers, json: { questions: run.malformed ? questions.slice(1) : questions } });
+    }
+    const index = questions.indexOf(payload.question);
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(payload.history).toEqual(questions.slice(0, index).slice(-6).map(question => ({ question, answer: "答复" + question })));
+    run.calls.push(payload.question);
+    run.active++;
+    expect(run.active).toBe(1);
+    if (run.hold === index + 1) await gate;
+    run.active--;
+    if (run.fail === index + 1) {
+      run.fail = 0;
+      return route.fulfill({ headers, status: 402, json: { ok: false, error: { code: "AI_BALANCE_INSUFFICIENT", message: "模拟额度不足" } } });
+    }
+    return route.fulfill({ headers, json: { reply: "答复" + payload.question } });
+  });
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  await page.goto("/admin/auto-reply");
+  const root = page.getByRole("region", { name: "自动回复工作台" });
+  await root.getByLabel("每周休几天？", {exact:true}).fill("每周三休息");
+  await root.getByRole("button", { name: "测试回答" }).click();
+  const trial = page.getByRole("dialog", { name: "测试回答" });
+  const start = trial.getByRole("button", { name: "模拟候选人提问 20 次" });
+  return { state, run, release, trial, start, questions };
+}
+
+for (const width of [1366, 390]) test("模拟候选人按当前草稿出题一次，逐题回答 20 次 " + width, async ({ page }) => {
+  const { state, run, release, trial, start, questions } = await prepareSimulation(page, width);
+  run.hold = 2;
+  const input = trial.getByLabel("模拟候选人提问");
+  await input.fill("未发出的手填问题");
+  await expect(start).toBeInViewport();
+  await page.screenshot({path:"artifacts/sim-start-" + width + ".png", animations:"disabled"});
+  try {
+    await start.click();
+    await expect.poll(() => run.calls.length).toBe(2);
+    await expect(trial.getByText("第 2 / 20 题")).toBeVisible();
+    await expect(trial.getByRole("button", {name:"停止", exact:true})).toBeInViewport();
+    await expect(input).toBeDisabled();
+    await page.screenshot({path:"artifacts/sim-running-" + width + ".png", animations:"disabled"});
+    expect(run.calls).toEqual(questions.slice(0,2));
+  } finally { release(); }
+  await expect(trial.getByText("已完成 20 / 20 题")).toBeVisible({timeout:20000});
+  await expect(input).toHaveValue("未发出的手填问题");
+  await expect(trial.getByText("答复" + questions[19], {exact:true})).toBeInViewport();
+  expect(run.generations).toBe(1);
+  expect(run.calls).toEqual(questions);
+  expect(state.starts + state.logs + state.sends).toBe(0);
+  expect(state.jobs[0].faq_answers.rest).toBe("周末双休");
+  await page.screenshot({path:"artifacts/sim-done-" + width + ".png", animations:"disabled"});
+});
+
+test("模拟出题异常不试答，余额不足暂停，从失败题继续且不重做已成功的问题", async ({page}) => {
+  const { run, trial, start, questions } = await prepareSimulation(page, 1366);
+  run.malformed = true;
+  await start.click();
+  await expect(page.getByText("题目没生成完整，请重新开始模拟。")).toBeVisible();
+  expect(run.calls).toHaveLength(0);
+  run.malformed = false;
+  run.fail = 3;
+  await start.click();
+  await expect(trial.getByText("已暂停 · 2 / 20 题")).toBeVisible();
+  await expect(page.getByText("模拟额度不足")).toHaveCount(1);
+  expect(run.calls).toEqual(questions.slice(0,3));
+  await trial.getByRole("button", { name:"继续模拟" }).click();
+  await expect(trial.getByText("已完成 20 / 20 题")).toBeVisible({ timeout:20000 });
+  expect(run.generations).toBe(2);
+  expect(run.calls).toEqual([...questions.slice(0,3), ...questions.slice(2)]);
+});
+
+for (const action of ["停止", "切岗", "关闭", "清空"]) test("模拟提问中途" + action + "后不再续发", async ({page}) => {
+  const { run, release, trial, start, questions } = await prepareSimulation(page, 1366);
+  run.hold = 2;
+  try {
+    await start.click();
+    await expect.poll(() => run.calls.length).toBe(2);
+    if (action === "关闭") await page.keyboard.press("Escape");
+    if (action === "停止") await trial.getByRole("button", { name: "停止", exact:true }).click();
+    if (action === "清空") await trial.getByRole("button", { name: "清空测试对话" }).click();
+    if (action === "切岗") {
+      await trial.getByRole("combobox", { name: "测试岗位" }).click();
+      await page.locator('.ant-select-item-option[title="课程助教"]').click();
+    }
+    if (action === "关闭") await expect(trial).toBeHidden();
+    else if (action === "停止") await expect(trial.getByText("已暂停 · 1 / 20 题")).toBeVisible();
+    else await expect(trial.getByText("回复示例 · 不消耗 AI")).toBeVisible();
+  } finally { release(); }
+  await expect.poll(() => run.active).toBe(0);
+  if (action !== "关闭") await expect(trial.getByText("答复" + questions[1], {exact:true})).toHaveCount(0);
+  expect(run.calls).toEqual(questions.slice(0,2));
+});
 
 for (const width of [1366, 390]) {
   test("测试回答只带同岗最近六轮，切换岗位清空，失败只提示一次 " + width, async ({ page }) => {
