@@ -224,6 +224,7 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 		ON CONFLICT (position_id) DO UPDATE SET
 			tenant_id=EXCLUDED.tenant_id,
 			company_profile_id=EXCLUDED.company_profile_id,
+			faq_answers=CASE WHEN position_auto_reply_configs.company_profile_id IS DISTINCT FROM EXCLUDED.company_profile_id THEN '{}'::jsonb ELSE position_auto_reply_configs.faq_answers END,
 			enabled=EXCLUDED.enabled,
 			position_description=EXCLUDED.position_description,
 			resume_request_message=EXCLUDED.resume_request_message,
@@ -317,24 +318,27 @@ func preserveAutoReplyConditionIDs(ctx context.Context, tx *sql.Tx, item *Positi
 // GetPositionAutoReplyConfig 读取岗位自动回复配置和有序条件。
 func (s *PostgresAutoReplyStore) GetPositionAutoReplyConfig(ctx context.Context, tenantID, positionID string) (PositionAutoReplyConfig, error) {
 	var item PositionAutoReplyConfig
-	var overrides []byte
+	var overrides, faq []byte
 	err := s.db.QueryRowContext(ctx, `
 		SELECT position_id, tenant_id, COALESCE(company_profile_id::text,''), enabled,
 			position_description, resume_request_message, poll_interval_seconds,
-			max_threads_per_checkpoint, version, COALESCE(updated_by_user_id::text,''), created_at, updated_at, phrase_overrides
+			max_threads_per_checkpoint, version, COALESCE(updated_by_user_id::text,''), created_at, updated_at, phrase_overrides, faq_answers
 		FROM position_auto_reply_configs
 		WHERE tenant_id=$1 AND position_id=$2
 	`, tenantID, positionID).Scan(
 		&item.PositionID, &item.TenantID, &item.CompanyProfileID, &item.Enabled,
 		&item.PositionDescription, &item.ResumeRequestMessage, &item.PollIntervalSeconds,
 		&item.MaxThreadsPerCheckpoint, &item.Version, &item.UpdatedByUserID,
-		&item.CreatedAt, &item.UpdatedAt, &overrides,
+		&item.CreatedAt, &item.UpdatedAt, &overrides, &faq,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PositionAutoReplyConfig{}, ErrNotFound
 	}
 	if err != nil {
 		return PositionAutoReplyConfig{}, err
+	}
+	if err = json.Unmarshal(faq, &item.FAQ); err != nil {
+		return item, err
 	}
 	if err = json.Unmarshal(overrides, &item.PhraseOverrides); err != nil {
 		return item, err

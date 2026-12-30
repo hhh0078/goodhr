@@ -42,6 +42,7 @@ type PositionReplyCondition struct {
 
 // PositionAutoReplyConfig 表示岗位自动回复开关和配置快照。
 type PositionAutoReplyConfig struct {
+	FAQ                     map[string]string        `json:"faq_answers,omitempty"`
 	ConfirmedFacts          []string                 `json:"confirmed_facts,omitempty"`
 	PositionID              string                   `json:"position_id"`
 	TenantID                string                   `json:"tenant_id"`

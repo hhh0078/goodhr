@@ -34,14 +34,14 @@
       <form method="post" action="/api/public/auto-reply-supplement">
         <input type="hidden" name="credential" value="{{.Token}}">
         <label for="answer">补充答复</label>
-        <p class="hint" id="answer-hint">请填写可以公开的岗位或公司信息。</p>
+        <p class="hint" id="answer-hint">只补到当前岗位。请填写可以公开的信息。</p>
         <textarea id="answer" name="answer" rows="4" maxlength="2000" required aria-describedby="answer-hint{{if .Message}} answer-error{{end}}">{{.Answer}}</textarea>
         {{if .Message}}<p id="answer-error" class="error" role="alert">{{.Message}}</p>{{end}}
         <button type="submit">提交补充</button>
       </form>
     {{else}}
       <p class="message">{{.Message}}</p>
-      {{if .ShowWorkspace}}<p><a href="/admin/positions">打开 GoodHR 工作台</a></p>{{end}}
+      {{if .ShowWorkspace}}<p><a href="/admin/auto-reply?tab=shared">打开 GoodHR 自动回复</a></p>{{end}}
     {{end}}
   </main>
 </body>

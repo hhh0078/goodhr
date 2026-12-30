@@ -42,6 +42,7 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
   const [conflict, setConflict] = useState(false);
   const savingRef = useRef(false);
   const loadedEnabled = useRef(false);
+  const initialCompany=useRef("");
   const id = useId();
   const platformSupported = isAutoReplyPlatformSupported(position.platform_id);
   useEffect(() => {
@@ -51,6 +52,7 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
       .then(([loaded, companies]) => {
         if (!active) return;
         loadedEnabled.current = loaded.enabled;
+        initialCompany.current=loaded.company_profile_id;
         setConfig(loaded); setProfiles(companies); setConflict(false);
       })
       .catch(cause => { if (active) setLoadError(cause instanceof Error ? cause.message : "岗位配置没读出来，请再试一次。"); })
@@ -64,6 +66,8 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
     if (config.enabled && !allowAutoReply) { onRequireMax(); return; }
     if (config.enabled && !profiles.some(row => row.id === config.company_profile_id)) { notify("先给这个岗位选一家公司，再开启自动回复。", "warning"); return; }
     if (duplicateConditionContent(config.conditions)) { notify("有重复条件，请重新检查选择。", "warning"); return; }
+    if(initialCompany.current&&config.company_profile_id!==initialCompany.current&&!await confirm("更换公司？","保存后将清空本岗位原公司的常见问答。请一并核对对外岗位说明。"))return;
+    if(savingRef.current)return;
     savingRef.current = true; setSaving(true);
     try {
       const saved = await savePositionAutoReplyConfig(config);

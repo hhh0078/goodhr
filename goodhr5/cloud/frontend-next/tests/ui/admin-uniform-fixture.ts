@@ -124,6 +124,7 @@ export async function mockUniformAdmin(page: Page, empty = false, withMessages =
     else if (path === "/api/system/default-prompts") data = { prompts: {} };
     else if (/^\/api\/auto-reply\/positions\/[^/]+\/status$/.test(path)) data = { configured_enabled: false, enabled: false, version: 1, subscription: { allow_auto_reply: true } };
     else if (path === "/api/v1/local/auto-reply/status") data = { ok: true, data: { status: "stopped" } };
+    else if (/^\/api\/integrations\/goodtalent\/v1\/records\/candidates\/uniform-candidate-\d+$/.test(path)) data = {data:{sources:[],files:[],notes:[]}};
     else if (path === "/api/auto-reply/questions/summary") data = { pending_count: 0, positions: [] };
     else if (path === "/api/auto-reply/questions") data = { pending_count: 0, questions: [], next_cursor: "" };
     else if (path === "/api/config/user-ai") data = { config: { enabled: true, model: "synthetic-model", base_url: "https://goodhr.58it.cn/api/ai-compatible/v1/chat/completions", api_key: "synthetic-api-key-only", api_key_set: true } };

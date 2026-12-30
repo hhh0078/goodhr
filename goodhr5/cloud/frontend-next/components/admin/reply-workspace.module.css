@@ -1,0 +1,470 @@
+/* 本文件沿用后台主题，组织自动回复的岗位卡、问答编辑区、试答气泡与启动确认在不同屏幕的布局。 */
+.workspace,
+.stack,
+.section,
+.mail,
+.review,
+.side,
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace {
+  font-size: 13px;
+  color: var(--goodhr-text);
+  max-width: 1260px;
+  margin-inline: auto;
+  container-type: inline-size;
+  padding-bottom: 4px;
+}
+.header,
+.between,
+.tools,
+.copy,
+.footer,
+.fact,
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.header,
+.between,
+.footer,
+.fact {
+  justify-content: space-between;
+}
+.header {
+  padding: 4px 8px 0 2px;
+}
+.tools {
+  max-width: 100%;
+}
+.header h2,
+.workspace h3,
+.workspace p,
+.mail p,
+.stack p {
+  margin: 0;
+}
+.header h2 {
+  font-size: 19px;
+  letter-spacing: 0.03em;
+  line-height: 32px;
+}
+.workspace h3 {
+  font-size: 15px;
+  line-height: 24px;
+  font-weight: 650;
+}
+.workspace p,
+.workspace small,
+.mail p,
+.stack p,
+.review {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--goodhr-text-secondary);
+}
+.state,
+.safe,
+.filled,
+.different {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--goodhr-primary-dark);
+  font-size: 12px;
+}
+.safe,
+.state {
+  padding: 3px 9px;
+  background: var(--goodhr-primary-soft);
+  border-radius: 18px;
+  white-space: nowrap;
+}
+.state[data-live="false"] {
+  color: var(--goodhr-text-secondary);
+  background: #e9eeeb;
+}
+.state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tabs {
+  border-bottom: 1px solid var(--goodhr-border);
+  gap: 20px;
+}
+.tabs button,
+.job {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  appearance: none;
+  border: none;
+  color: inherit;
+  padding: 0;
+}
+.tabs button {
+  padding: 3px 1px 10px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--goodhr-text-secondary);
+}
+.tabs button[aria-current],
+.tabs button:hover {
+  color: var(--goodhr-primary-dark);
+  border-color: var(--goodhr-primary);
+  font-weight: 600;
+}
+.section,
+.footer {
+  padding: 16px;
+  background: white;
+  border: 1px solid var(--goodhr-border);
+  border-radius: 14px;
+}
+.section > .between + .between {
+  margin-top: -5px;
+}
+.platform {
+  font-weight: 600;
+  color: var(--goodhr-text-secondary);
+  margin-right: 4px;
+}
+.first {
+  background: var(--goodhr-primary-soft);
+  padding: 12px;
+  border-radius: 10px;
+}
+.first p {
+  margin: 4px 0 10px;
+}
+.first .tools {
+  max-width: 465px;
+  flex-wrap: nowrap;
+}
+.picker {
+  min-width: 144px;
+  width: auto;
+  max-width: 240px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 246px), 1fr));
+  gap: 8px;
+}
+.tile {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--goodhr-border);
+  min-width: 0;
+  padding-right: 8px;
+}
+.tile[data-chosen="true"],
+.choice[aria-pressed="true"] {
+  background: var(--goodhr-primary-soft) !important;
+  border-color: var(--goodhr-primary) !important;
+  color: var(--goodhr-primary-dark) !important;
+}
+.tile:has(.job:enabled:hover) {
+  border-color: var(--goodhr-primary);
+}
+.job {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  text-align: start;
+  gap: 10px;
+  padding: 12px;
+  min-width: 0;
+}
+.job:disabled {
+  cursor: default;
+}
+.job > span:first-child {
+  flex: none;
+  font-size: 17px;
+  color: var(--goodhr-primary);
+}
+.job b,
+.job small {
+  display: block;
+  line-height: 1.6;
+}
+.job b {
+  font-size: 14px;
+}
+.circle {
+  width: 16px;
+  height: 16px;
+  border: 1px solid #afc5b8;
+  border-radius: 50%;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.side {
+  position: sticky;
+  top: 12px;
+}
+.side h3 :global(.anticon) {
+  color: var(--goodhr-primary);
+}
+.copy {
+  justify-content: flex-start;
+}
+.editorHeader {
+  display: grid;
+  gap: 8px;
+  align-items: center;
+}
+.copyButton {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.copyButton span {
+  min-width: 0;
+}
+.question,
+.fact {
+  border-top: 1px solid var(--goodhr-border);
+  padding-top: 12px;
+  gap: 8px;
+}
+.question .choice {
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.different {
+  color: #975c19;
+}
+.variation {
+  display: grid;
+  grid-template-columns: 1fr 1fr max-content;
+  gap: 8px;
+  align-items: center;
+}
+.variation span:first-child {
+  color: var(--goodhr-text-secondary);
+}
+.more,
+.sample[aria-pressed="true"] {
+  color: var(--goodhr-primary-dark) !important;
+  background: var(--goodhr-primary-soft) !important;
+}
+.chat {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 12px;
+  gap: 5px;
+  background: var(--goodhr-bg);
+  border-radius: 11px;
+  align-items: flex-start;
+  min-height: 162px;
+}
+.chat div {
+  max-width: 90%;
+  line-height: 1.65;
+  padding: 9px 13px;
+  background: white;
+  border: 1px solid var(--goodhr-border);
+  border-radius: 3px 14px 14px;
+}
+.chat small:nth-child(3) {
+  align-self: flex-end;
+  margin-top: 10px;
+}
+.chat div:last-child {
+  align-self: flex-end;
+  background: #d9f3e5;
+  border-color: #d9f3e5;
+  color: #164831;
+  border-radius: 14px 3px 14px 14px;
+  white-space: pre-wrap;
+}
+.footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  box-shadow: 0 -4px 12px #173a2608;
+  padding: 12px 16px;
+}
+.footer p {
+  margin-top: 2px;
+}
+.sharedNote {
+  padding: 8px;
+  background: var(--goodhr-bg);
+  border-radius: 8px;
+  color: var(--goodhr-text-secondary);
+}
+.mail {
+  padding: 12px;
+  background: var(--goodhr-bg);
+  border-radius: 12px;
+  gap: 8px;
+  margin-top: 12px;
+}
+.review {
+  margin-block-end: 12px;
+  gap: 5px;
+}
+.review strong {
+  color: var(--goodhr-text);
+  font-size: 14px;
+}
+.review b {
+  font-weight: 500;
+  color: var(--goodhr-primary-dark);
+}
+.reviewJob {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--goodhr-border);
+}
+.reviewJob summary {
+  color: var(--goodhr-primary-dark);
+  cursor: pointer;
+}
+.reviewJob details[open] {
+  width: 100%;
+}
+@container (min-width:940px) {
+  .workspace .section {
+    gap: 10px;
+    padding: 14px 16px;
+  }
+  .editorHeader:has(.copy) {
+    grid-template-columns: max-content minmax(0, 1fr);
+  }
+  .editorHeader .copy {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+  .editorHeader .copy small {
+    display: none;
+  }
+  .copy .picker {
+    min-width: 116px;
+  }
+  .copyButton {
+    max-width: 100%;
+    white-space: nowrap;
+  }
+  .copyButton span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .question {
+    padding-top: 9px;
+    gap: 6px;
+  }
+  .chat {
+    min-height: 138px;
+    padding: 10px;
+  }
+}
+@container (max-width:750px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side {
+    position: static;
+  }
+  .section {
+    padding: 12px;
+  }
+  .footer {
+    padding: 10px 12px;
+  }
+  .footer .tools {
+    margin-left: auto;
+  }
+  .picker {
+    width: 150px;
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+@container (max-width:480px) {
+  .header {
+    padding-inline: 0 6px;
+  }
+  .header .tools {
+    gap: 8px;
+  }
+  .header .tools :global(.ant-btn),
+  .tools :global(.ant-btn) {
+    padding-inline: 10px;
+  }
+  .tiles {
+    grid-template-columns: 1fr;
+  }
+  .footer .tools {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .footer .tools :global(.ant-btn-primary) {
+    flex: 1;
+  }
+  .footer .tools :global(.ant-btn-text) {
+    font-size: 12px;
+    padding-inline: 2px;
+  }
+  .footer p {
+    display: inline;
+    margin-inline-start: 6px;
+  }
+  .tools .picker {
+    width: 132px;
+  }
+  .copy .picker {
+    width: calc(100% - 117px);
+  }
+  .copy small {
+    width: 100%;
+  }
+  .tools .platform {
+    width: 100%;
+  }
+  .tiles .job {
+    padding: 9px;
+  }
+  .section {
+    gap: 10px;
+  }
+  .tabs {
+    gap: 16px;
+  }
+  .question .choice {
+    padding-inline: 10px;
+  }
+  .fact > div {
+    width: 100%;
+  }
+  .more {
+    min-height: 32px;
+    height: auto;
+    white-space: normal;
+  }
+}

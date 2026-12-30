@@ -202,8 +202,12 @@ func TestQuestionMailSupplement(t *testing.T) {
 		t.Fatal("同一凭证通过旧邮件和网页 POST 仍需保持幂等", w.Code, aiCalls)
 	}
 	company, err := f.store.GetCompanyProfile(ctx, f.tenant, f.company)
-	if err != nil || strings.Count(company.ExtraInfo, fact) != 1 || strings.Contains(company.ExtraInfo, "旧邮件尝试覆盖") {
-		t.Fatal("真实公司正文出现漏写、重复或覆盖", company.ExtraInfo, err)
+	if err != nil || strings.Contains(company.ExtraInfo, fact) || strings.Contains(company.ExtraInfo, "旧邮件尝试覆盖") {
+		t.Fatal("邮件不应修改整家公司", company.ExtraInfo, err)
+	}
+	material, err := f.store.questionFactContext(ctx, f.tenant, f.pos)
+	if err != nil || strings.Count(material.PositionDescription, fact) != 1 || strings.Contains(material.PositionDescription, "旧邮件尝试覆盖") {
+		t.Fatal("邮件仅能向原岗位补充一次", material, err)
 	}
 
 	if _, err = f.db.Exec("UPDATE auto_reply_question_mail_grants SET expires_at=now() WHERE token_hash=$1", replyImportHash(secondToken)); err != nil {
@@ -222,5 +226,37 @@ func TestQuestionMailSupplement(t *testing.T) {
 	}
 	if w := web(http.MethodGet, firstURL, nil); w.Code != http.StatusGone {
 		t.Fatal("旧凭证穿透到重开版本", w.Code)
+	}
+	// 重新指定提醒邮箱后，通知发往经过验证的地址，答复仍然以原负责人的身份处理。
+	const verified = "verified@example.test"
+	if err = f.store.issueMailboxCode(ctx, f.user, verified, "312658"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.store.verifyMailboxCode(ctx, f.user, verified, "312658"); err != nil {
+		t.Fatal(err)
+	}
+	if w := notice(path, secret); w.Code != 200 || mailer.email != verified || mailer.calls != 2 {
+		t.Fatal("绑定后未正确投递到专用提醒邮箱", w.Code, mailer.email, mailer.calls)
+	}
+	fresh := button.FindStringSubmatch(mailer.html)
+	if len(fresh) != 2 {
+		t.Fatal("绑定后的邮件没有补充入口")
+	}
+	key := replyImportHash(fresh[1])
+	grant, err := scanQuestionMailGrant(f.db.QueryRow(questionMailGrantQuery, key))
+	if err != nil || grant.Email != email {
+		t.Fatal("收件邮箱错误替换了岗位登录身份", grant.Email, err)
+	}
+	if _, err = f.db.Exec("UPDATE auto_reply_mailboxes SET sent_at=now()-interval '2 minutes' WHERE user_id=$1", f.user); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.store.issueMailboxCode(ctx, f.user, "second@example.test", "312659"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.store.verifyMailboxCode(ctx, f.user, "second@example.test", "312659"); err != nil {
+		t.Fatal(err)
+	}
+	if w := web(http.MethodGet, pageURL+"?key="+fresh[1], nil); w.Code != http.StatusGone {
+		t.Fatal("换绑后旧邮件仍可以提交补充", w.Code)
 	}
 }

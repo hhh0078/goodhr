@@ -87,6 +87,11 @@ func (s *AutoReplyService) Position(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch parts[1] {
+	case "preview":
+		if r.Method == http.MethodPost {
+			s.replyPreview(w, r, parts[0])
+			return
+		}
 	case "questions":
 		if r.Method == http.MethodGet {
 			s.listQuestions(w, r, parts[0])

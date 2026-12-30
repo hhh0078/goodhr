@@ -1,8 +1,8 @@
 /** 文件作用说明：经设备通道控制服务器自动回复，展示云端运行状态与岗位配置入口。 */
 "use client";
 import { Alert, Badge, Button, Flex, Input, Switch, Tag, Tooltip, Typography } from "antd";
-import { CommentOutlined, PlayCircleOutlined, SettingOutlined, StopOutlined } from "@ant-design/icons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { CommentOutlined, PlayCircleOutlined, SettingOutlined } from "@ant-design/icons";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAdmin } from "./AdminApp";
 import AutoReplyPositionDialog from "./AutoReplyPositionDialog";
@@ -11,13 +11,15 @@ import AutoReplyLogs from "./AutoReplyLogs";
 import AdminDialog from "./AdminDialog";
 import PositionFloatingStatus, { openPositionFloatingWindow, type PositionAnalysisStatus, type PositionFloatingStatusValue } from "./PositionFloatingStatus";
 import { ensureLocalAgentReady, getToken, localRequest } from "@/lib/admin-api";
-import AutoReplyTestNotice from "./AutoReplyTestNotice";
+import ReplyWorkspace from "./ReplyWorkspace";
+import ReplyMailbox from "./ReplyMailbox";
+import {verifyReplyPlan,platformLabels,replyFields,type ReplyPlan} from "@/lib/reply-workspace";
 import { canUseAutoReply } from "@/lib/subscription";
 import { AUTO_REPLY_ROLLOUT_CLOSED, AUTO_REPLY_ROLLOUT_MESSAGE, isAutoReplyPlatformSupported } from "@/lib/auto-reply-rollout";
-import { loadReplyInboxSummary, type ReplyInboxSummary } from "@/lib/auto-reply-inbox";
+
 import { isInsufficientStartBalance } from "@/lib/position-start-guard";
 import { clearAutoReplyLogs, loadPositionAutoReplyConfig, loadPositionAutoReplyStatus, savePositionAutoReplyConfig, type PositionAutoReplyStatus } from "@/lib/auto-reply";
-import styles from "./auto-reply-inbox.module.css";
+import styles from "./reply-workspace.module.css";
 
 type ReplyTask = {
   status: PositionFloatingStatusValue;
@@ -48,7 +50,11 @@ function replyAnalysis(task: ReplyTask | null): PositionAnalysisStatus | null {
 }
 
 /** AutoReplyGlobalControl 串行读取服务器全局任务，刷新页面后仍能停止已在运行的自动回复。 */
-export function AutoReplyGlobalControl() {
+export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalone?:boolean;onConfigured?:()=>void}) {
+  const {replySummary:{summary,summaryError,summaryLoading,refreshInbox}}=useAdmin();
+  const [plan,setPlan]=useState<ReplyPlan|null>(null);
+  const [revision,setRevision]=useState(0);
+  const [dirty,setDirty]=useState(false);
   const { agentBase, subscription, notify, confirm, user, ensureStartBalance, showInsufficientBalance } = useAdmin();
   const router = useRouter();
   const [task, setTask] = useState<ReplyTask | null>(null);
@@ -61,11 +67,6 @@ export function AutoReplyGlobalControl() {
   const [inboxOpen, setInboxOpen] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
   const autoOpenQuestions = useRef(false);
-  const [summary, setSummary] = useState<ReplyInboxSummary | null>(null);
-  const [summaryError, setSummaryError] = useState("");
-  const [summaryLoading, setSummaryLoading] = useState(false);
-  const summaryRead = useRef<AbortController | null>(null);
-  const summaryGeneration = useRef(0);
   const owner = user?.email || "";
   const operation = useRef(false);
   const currentAgent = useRef(agentBase);
@@ -76,28 +77,6 @@ export function AutoReplyGlobalControl() {
   const failureReason = task?.error_message?.trim() || (task?.current_step !== "finished" ? task?.current_step?.trim() : "") || "这次没跑顺，请检查本地程序和招聘页面。";
   const currentStep = task?.status === "failed" ? failureReason : task?.current_step;
 
-  /** readSummary 独立读取云端待办计数，未连接本机时也可使用，慢请求不叠加。 */
-  const readSummary = useCallback(async () => {
-    if (!owner || summaryRead.current) return;
-    const controller = new AbortController();
-    summaryRead.current = controller;
-    const generation = summaryGeneration.current;
-    const timeout = window.setTimeout(() => controller.abort(), 15000);
-    setSummaryLoading(true);
-    try {
-      const data = await loadReplyInboxSummary(controller.signal);
-      if (generation === summaryGeneration.current) { setSummary(data); setSummaryError(""); }
-    } catch (cause) {
-      if (generation === summaryGeneration.current) setSummaryError(controller.signal.aborted ? "待确认数量读取超时，打开面板后可以重试。" : cause instanceof Error ? cause.message : "待确认数量暂时没读到。");
-    } finally {
-      window.clearTimeout(timeout);
-      if (summaryRead.current === controller) { summaryRead.current = null; setSummaryLoading(false); }
-    }
-  }, [owner]);
-
-  /** refreshInbox 在打开面板或完成答复后重读服务器数量，不自行猜测扣减。 */
-  const refreshInbox = useCallback(() => { void readSummary(); }, [readSummary]);
-
   useEffect(() => {
     if (inboxOpen && autoOpenQuestions.current && summary && !summaryError && !summaryLoading) {
       autoOpenQuestions.current = false;
@@ -105,19 +84,7 @@ export function AutoReplyGlobalControl() {
     }
   }, [inboxOpen, summary, summaryError, summaryLoading]);
 
-  useEffect(() => {
-    summaryGeneration.current += 1; summaryRead.current?.abort(); summaryRead.current = null;
-    setSummary(null); setSummaryError(""); setInboxOpen(false); setQuestionsOpen(false); autoOpenQuestions.current = false;
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
-    /** pollSummary 只轮询轻量汇总，隐藏页面时不读取候选人详情。 */
-    async function pollSummary() {
-      if (document.visibilityState === "visible") await readSummary();
-      if (!disposed) timer = setTimeout(() => void pollSummary(), 10000);
-    }
-    void pollSummary();
-    return () => { disposed = true; clearTimeout(timer); summaryGeneration.current += 1; summaryRead.current?.abort(); summaryRead.current = null; };
-  }, [readSummary]);
+  useEffect(()=>{setInboxOpen(false);setQuestionsOpen(false);setDirty(false);setPlan(null);setAccountOpen(false);setReplyAccount("");autoOpenQuestions.current=false},[owner]);
   useEffect(() => {
     setTask(null); setStatusError(""); setAccountOpen(false); setReplyAccount("");
     if (!agentBase) return;
@@ -138,7 +105,8 @@ export function AutoReplyGlobalControl() {
   }, [agentBase]);
 
   /** changeRunning 经设备请求服务器启动或安全停止，失败时保留当前状态并给出重试提示。 */
-  async function changeRunning(account?: string) {
+  async function changeRunning(account?: string,review?:ReplyPlan) {
+    if (running && (account||review) || !running && !account && !review) return;
     // 灰度提示先于套餐、本机连接和账号确认；既有运行仍可安全停止。
     if (AUTO_REPLY_ROLLOUT_CLOSED && !running) { notify(AUTO_REPLY_ROLLOUT_MESSAGE, "info"); return; }
     if (!agentBase || operation.current) return;
@@ -154,11 +122,14 @@ export function AutoReplyGlobalControl() {
     try {
       if (!stopping) {
         if (!await ensureStartBalance()) { setAccountOpen(false); return; }
-        if (!account?.trim()) { setAccountOpen(true); return; }
+        if (review) { setPlan(review);setAccountOpen(true); return; }
+        if(!plan||!account?.trim())return;
         floating = openPositionFloatingWindow();
         await ensureLocalAgentReady(base);
         if (base !== currentAgent.current) throw new Error("本地连接已变化，请重新开始");
         if (!token || token !== getToken()) throw new Error("账号已变化，请重新打开自动回复。");
+        await verifyReplyPlan(base,plan);
+        if(token!==getToken()||base!==currentAgent.current)throw new Error("连接或账号已变化，请重新开始。");
         await clearAutoReplyLogs(true);
         if (token !== getToken() || base !== currentAgent.current) throw new Error("连接或账号已变化，请重新开始。");
         setLogsRevision(value => value + 1);
@@ -217,15 +188,21 @@ export function AutoReplyGlobalControl() {
       if (base === currentAgent.current) notify(cause instanceof Error ? cause.message : "这次没安排成功，可以稍后再试。", "error");
     } finally { operation.current = false; setBusy(false); }
   }
+  const workspace=<ReplyWorkspace key={owner} onConfigured={onConfigured} standalone={standalone} busy={busy} running={running} ready={task!==null&&!statusError}
+    error={statusError||(task?.status==="failed"?failureReason:"")} onDirty={setDirty} revision={revision}
+    retry={blockedCount>0?<Button disabled={busy} onClick={()=>void retryReports()}>重试待办（{blockedCount}）</Button>:null}
+    onInbox={()=>{setQuestionsOpen(true);refreshInbox()}} onStop={()=>void changeRunning()} onReview={value=>void changeRunning(undefined,value)}
+    logs={<AutoReplyLogs key={owner+logsRevision} active={standalone||inboxOpen} onClear={()=>void clearLogsManually()} clearing={logClearing} disabled={busy}/>}/>;
   return <>
+    {standalone?workspace:<>
     <Flex vertical gap={8} style={{ minWidth: 0, maxWidth: "min(320px, 55vw)" }}>
     <Flex align="center" gap={8} wrap>
     <Tooltip title={summaryError || "打开自动回复，查看运行状态和待确认补充"}>
       <span style={{ paddingInlineEnd: 8 }}><Badge showZero size="small" offset={[0, 7]} color={!summaryError && summary?.pending_count === 0 ? "var(--goodhr-text-secondary)" : undefined}
         count={summaryError ? "?" : summary ? summary.pending_count : "…"} overflowCount={99} title={summaryError || (summary ? `${summary.pending_count} 项待确认补充` : "正在核对待确认数量")}>
-        <Button data-testid="auto-reply-global" aria-label="自动回复工作台" icon={running ? <CommentOutlined aria-hidden="true" /> : <PlayCircleOutlined aria-hidden="true" />}
+        <Button type="primary" data-testid="auto-reply-global" aria-label="自动回复工作台" icon={running ? <CommentOutlined aria-hidden="true" /> : <PlayCircleOutlined aria-hidden="true" />}
           loading={busy} onClick={() => { autoOpenQuestions.current = true; setInboxOpen(true); refreshInbox(); if (AUTO_REPLY_ROLLOUT_CLOSED && !running) notify(AUTO_REPLY_ROLLOUT_MESSAGE, "info"); }}>
-          {running ? "自动回复运行中" : "开始自动回复"}
+          {running ? "自动回复运行中" : "自动回复"}
         </Button>
       </Badge></span>
     </Tooltip>
@@ -234,31 +211,28 @@ export function AutoReplyGlobalControl() {
       title="自动回复已停止" description={<>{failureReason}<br />{AUTO_REPLY_ROLLOUT_CLOSED ? "打开自动回复工作台，仍可查看待确认问题和配置。" : "处理后点击“开始自动回复”重试。"}</>}
       style={{ overflowWrap: "anywhere" }} />}
     </Flex>
-    <AdminDialog open={inboxOpen} title="自动回复" cancelText="关闭" maxWidth="lg" loading={busy} onClose={() => setInboxOpen(false)}>
-      <div className={styles.runBar}>
-        <div className={styles.runInfo}><AutoReplyTestNotice compact /></div>
-        <div className={styles.runActions}>
-          <Tag color={running ? "success" : task?.status === "failed" ? "error" : undefined}>{running ? "运行中" : task?.status === "failed" ? "已停止" : agentBase ? "未启动" : "本机未连接"}</Tag>
-          <Badge showZero count={summaryError ? "?" : summary ? summary.pending_count : "…"} size="small" overflowCount={999}><Button onClick={() => { setQuestionsOpen(true); refreshInbox(); }}>待补充消息</Button></Badge>
-          {blockedCount > 0 && <Button disabled={busy} onClick={() => void retryReports()}>重试待办（{blockedCount}）</Button>}
-          <Button type="primary" danger={running} icon={running ? <StopOutlined aria-hidden="true" /> : <PlayCircleOutlined aria-hidden="true" />}
-            loading={busy} disabled={AUTO_REPLY_ROLLOUT_CLOSED && !running ? false : !agentBase || task === null} onClick={() => void changeRunning()}>{running ? "停止自动回复" : "开始自动回复"}</Button>
-        </div>
-      </div>
-      {(statusError || task?.status === "failed") && <Alert type="error" showIcon title={statusError || failureReason} />}
-      <AutoReplyLogs key={`${owner}:${logsRevision}`} active={inboxOpen} onClear={() => void clearLogsManually()} clearing={logClearing} disabled={busy} />
-    </AdminDialog>
-    <AdminDialog open={inboxOpen && questionsOpen} title="待补充消息" cancelText="关闭" maxWidth="md" onClose={() => setQuestionsOpen(false)}>
-      <AutoReplyInbox key={owner} summary={summary} loading={summaryLoading} error={summaryError} active={inboxOpen && questionsOpen} onRetry={refreshInbox} onApplied={refreshInbox} />
+    <AdminDialog open={inboxOpen} title="自动回复" cancelText="关闭" maxWidth="lg" loading={busy}
+      onClose={async()=>{if(!dirty||await confirm("关闭自动回复？","还有未保存的修改。关闭后将放弃本次修改。")){setInboxOpen(false);setDirty(false)}}}>
+      {inboxOpen&&workspace}
+    </AdminDialog></>}
+    <AdminDialog open={(standalone || inboxOpen) && questionsOpen} title="待补充消息" cancelText="关闭" maxWidth="md" onClose={() => setQuestionsOpen(false)}>
+      <AutoReplyInbox key={owner} summary={summary} loading={summaryLoading} error={summaryError} active={(standalone || inboxOpen) && questionsOpen} onRetry={refreshInbox} onApplied={()=>{refreshInbox();setRevision(n=>n+1)}} />
     </AdminDialog>
     <AdminDialog open={accountOpen} title="确认当前招聘账号" confirmText="清空日志并开始" loading={busy}
-      confirmDisabled={!replyAccount.trim()} onClose={() => setAccountOpen(false)} onConfirm={() => void changeRunning(replyAccount)}>
-      <Typography.Paragraph>先打开并登录招聘平台，再填写当前账号名或手机号。我只处理这个平台里已开启自动回复的岗位。</Typography.Paragraph>
-      <Alert type="warning" showIcon title="开始时将会清空日志。" description="确认后清空当前账号的运行日志，再开始自动回复。" />
+      confirmDisabled={!replyAccount.trim()||!plan||running||!agentBase||!!statusError} onClose={() => setAccountOpen(false)} onConfirm={() => void changeRunning(replyAccount)}>
+      {plan&&<div className={styles.review}>
+       <strong>{platformLabels[plan.platform]} · 本次将回复 {plan.jobs.length} 个岗位</strong>
+       {plan.jobs.map(j=><div className={styles.reviewJob} key={j.id}><b>{j.name} · {plan.companies[j.company_profile_id]}</b>
+         {Object.keys(j.faq_answers).length?<details><summary>已填 {Object.keys(j.faq_answers).length} 项 · 核对答案</summary>
+          {replyFields.filter(([key])=>j.faq_answers[key]).map(([key,title])=><div key={key}>{title} {j.faq_answers[key]}</div>)}</details>:<span>未填常见问答</span>}</div>)}
+       <Typography.Text type="secondary">先在招聘浏览器中登录这个平台。开始后会处理已有未读和新消息，也可能向候选人发送回复。</Typography.Text>
+      </div>}
+      <Alert type="warning" showIcon title="开始时将会清空日志。" style={{marginBottom:12}} />
       <label htmlFor="auto-reply-account">当前招聘账号</label>
       <Input id="auto-reply-account" value={replyAccount} maxLength={200} autoComplete="off" placeholder="招聘页面当前登录的账号名或手机号"
         onChange={(event) => setReplyAccount(event.target.value)} style={{ marginBlock: 8 }} />
-      <Alert type="info" showIcon title="聊天记录按这个账号分开保存。换账号前先停止，再修改这里。" />
+      <Typography.Text type="secondary">聊天记录按这个账号分开保存。换账号前先停止，再修改这里。</Typography.Text>
+      {accountOpen&&<ReplyMailbox optional/>}
     </AdminDialog>
     <PositionFloatingStatus autoReply pipWindow={pipWindow} status={task?.status || "stopped"} currentStep={currentStep || "正在等待候选人消息"}
       analysis={replyAnalysis(task)} scannedCount={Number(task?.scanned_count) || 0} greetedCount={Number(task?.greeted_count) || 0}
@@ -267,7 +241,7 @@ export function AutoReplyGlobalControl() {
 }
 
 /** PositionAutoReplyControl 展示本人岗位的开关和配置，失败时保留配置入口供修正。 */
-export function PositionAutoReplyControl({ position }: { position: { id: string; name: string; requirement?: string; platform_id?: string } }) {
+export function PositionAutoReplyControl({ position, revision }: { revision?: number; position: { id: string; name: string; requirement?: string; platform_id?: string } }) {
   const { subscription, notify, confirm } = useAdmin();
   const router = useRouter();
   const [status, setStatus] = useState<PositionAutoReplyStatus | null>(null);
@@ -283,7 +257,7 @@ export function PositionAutoReplyControl({ position }: { position: { id: string;
     void loadPositionAutoReplyStatus(position.id).then((value) => { if (!disposed) setStatus(value); })
       .catch((cause) => { if (!disposed) setError(cause instanceof Error ? cause.message : "自动回复状态没读出来"); });
     return () => { disposed = true; };
-  }, [position.id]);
+  }, [position.id, revision]);
   /** requireMembership 说明开启门槛并由用户选择是否查看套餐。 */
   async function requireMembership() {
     if (await confirm("自动回复需要 Max", "Max 或全功能体验会员可以自动回复。现在去看看套餐吗？")) router.push("/admin/subscription");
@@ -299,18 +273,18 @@ export function PositionAutoReplyControl({ position }: { position: { id: string;
       if (enabled && !config.company_profile_id) { setOpen(true); return; }
       await savePositionAutoReplyConfig({ ...config, enabled });
       setStatus(await loadPositionAutoReplyStatus(position.id)); setError("");
-      notify(enabled ? "这个岗位已开启自动回复，顶部可以开始。" : "这个岗位的自动回复已关闭。", "success");
+      notify(enabled ? "已选中这个岗位，去「自动回复」里确认启动。" : "这个岗位的自动回复已关闭。", "success");
     } catch (cause) { notify(cause instanceof Error ? cause.message : "开关没改成功，请再试一次。", "error"); }
     finally { operation.current = false; setBusy(false); }
   }
   return <>
     <Flex align="center" gap={8} wrap style={{ marginTop: 8 }} data-testid="position-auto-reply">
-      <Tooltip title={error || (!platformSupported ? AUTO_REPLY_ROLLOUT_MESSAGE : "关闭后，当前会话处理完就不再接新消息")}>
+      <Tooltip title={error || (!platformSupported ? AUTO_REPLY_ROLLOUT_MESSAGE : "也可以在「自动回复」里批量选岗位和填答案")}>
         <Switch aria-label={`${position.name}自动回复开关`} checked={Boolean(status?.configured_enabled)} loading={busy}
           disabled={!status || (!platformSupported && !status.configured_enabled)} onChange={(enabled) => void toggle(enabled)} />
       </Tooltip>
-      <Typography.Text type="secondary"><CommentOutlined aria-hidden="true" /> {platformSupported ? "自动回复" : "自动回复暂未开放"}</Typography.Text>
-      <Button type="text" icon={<SettingOutlined aria-hidden="true" />} onClick={() => setOpen(true)} aria-label={`${position.name}自动回复设置`}>设置</Button>
+      <Typography.Text type="secondary"><CommentOutlined aria-hidden="true" /> {platformSupported ? status?.configured_enabled ? "已加入自动回复" : "自动回复" : "自动回复暂未开放"}</Typography.Text>
+      <Button type="text" icon={<SettingOutlined aria-hidden="true" />} onClick={() => setOpen(true)} aria-label={`${position.name}自动回复设置`}>高级设置</Button>
     </Flex>
     <AutoReplyPositionDialog open={open} position={position} allowAutoReply={allowAutoReply} notify={notify} confirm={confirm}
       onRequireMax={() => void requireMembership()} onClose={() => setOpen(false)} onSaved={(enabled) => {

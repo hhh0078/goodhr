@@ -1,11 +1,13 @@
 /** 本文件负责新版后台身份、悬浮布局、分类菜单、顶部状态和全局消息。 */
 "use client";
+import { useReplySummary } from "./useReplySummary";
 import { trackAdminArrival } from "@/lib/conversion-analytics";
 
 import { reconcileResumeDrafts } from "@/lib/resume-draft-purge";
 import {
   Alert,
   App,
+  Badge,
   Button,
   Card,
   Drawer,
@@ -17,6 +19,7 @@ import {
   Typography,
 } from "antd";
 import {
+  CommentOutlined,
   SafetyOutlined as AdminPanelSettingsRoundedIcon,
   FileTextOutlined as ArticleRoundedIcon,
   // CreditCardOutlined as CreditCardRoundedIcon, // 订阅会员菜单恢复时一并启用。
@@ -93,6 +96,7 @@ import {
 } from "@/lib/wechat-official";
 
 type AdminContextValue = {
+  replySummary: ReturnType<typeof useReplySummary>;
   user: any;
   subscription: SubscriptionStatus;
   appConfig: any;
@@ -128,6 +132,7 @@ const menuGroups: MenuGroup[] = [
     label: "招聘资源",
     items: [
       ["/admin/positions", "岗位管理", WorkRoundedIcon],
+      ["/admin/auto-reply", "自动回复", CommentOutlined],
       ["/admin/resumes", "简历库", ArticleRoundedIcon],
     ],
   },
@@ -698,8 +703,10 @@ export default function AdminApp({ children }: { children: ReactNode }) {
     };
   }, [notify, refreshAgent, refreshSession, router]);
 
+  const replySummary = useReplySummary(user?.email || "");
   const contextValue = useMemo(
     () => ({
+      replySummary,
       user,
       subscription,
       appConfig,
@@ -717,6 +724,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
       confirm,
     }),
     [
+      replySummary,
       user,
       subscription,
       appConfig,
@@ -801,7 +809,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
           children: group.items.map(([href, label, Icon]) => ({
             key: href,
             icon: <Icon aria-hidden="true" />,
-            label: <span data-onboarding={href === "/admin/positions" ? "menu-positions" : href === "/admin/agent-download" ? "menu-agent-download" : undefined}>{label}</span>,
+            label: <span data-onboarding={href === "/admin/positions" ? "menu-positions" : href === "/admin/agent-download" ? "menu-agent-download" : undefined}>{label}{href === "/admin/auto-reply" && <Badge style={{marginInlineStart:8}} size="small" count={replySummary.summaryError ? "?" : replySummary.summary?.pending_count} />}</span>,
           })),
         }))}
         onClick={({ key }) => {

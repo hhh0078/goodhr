@@ -37,7 +37,8 @@ func (s *PostgresAutoReplyStore) createQuestionMailGrants(ctx context.Context, n
 	rows, err := tx.QueryContext(ctx, `SELECT q.id,q.version,q.question FROM auto_reply_notice_summaries n
 	 JOIN auto_reply_cloud_questions q ON q.tenant_id=n.tenant_id AND q.position_id=n.position_id
 	 JOIN positions p ON p.id=n.position_id
-	 JOIN users u ON u.id=p.user_id AND u.tenant_id=n.tenant_id AND u.status='active' AND lower(u.email)=lower(n.recipient_email)
+	 JOIN users u ON u.id=p.user_id AND u.tenant_id=n.tenant_id AND u.status='active' AND lower(n.recipient_email)=lower(COALESCE((SELECT m.email FROM auto_reply_mailboxes m WHERE m.user_id=u.id AND m.verified_at IS NOT NULL AND m.email<>''),u.email))
+ AND NOT EXISTS(SELECT 1 FROM auto_reply_mailboxes m WHERE m.user_id=u.id AND m.verified_at>n.created_at)
 	 WHERE n.id=$1 AND n.status='pending' AND q.id::text=ANY($2::text[]) AND q.question<>'' AND q.status IN ('pending','failed')
 	   AND EXISTS(SELECT 1 FROM auto_reply_cloud_question_sources x WHERE x.question_id=q.id AND x.tenant_id=n.tenant_id AND x.user_id=u.id)
 	 ORDER BY array_position($2::text[],q.id::text)`, noticeID, pq.Array(ids))
@@ -77,7 +78,8 @@ const questionMailGrantQuery = `SELECT n.tenant_id,p.name,u.email,q.id,q.positio
  JOIN auto_reply_notice_summaries n ON n.id=g.notice_id
  JOIN auto_reply_cloud_questions q ON q.id=g.question_id AND q.tenant_id=n.tenant_id AND q.position_id=n.position_id AND q.version=g.question_version
  JOIN positions p ON p.id=n.position_id
- JOIN users u ON u.id=p.user_id AND u.tenant_id=n.tenant_id AND u.status='active' AND lower(u.email)=lower(n.recipient_email)
+ JOIN users u ON u.id=p.user_id AND u.tenant_id=n.tenant_id AND u.status='active' AND lower(n.recipient_email)=lower(COALESCE((SELECT m.email FROM auto_reply_mailboxes m WHERE m.user_id=u.id AND m.verified_at IS NOT NULL AND m.email<>''),u.email))
+ AND NOT EXISTS(SELECT 1 FROM auto_reply_mailboxes m WHERE m.user_id=u.id AND m.verified_at>n.created_at)
  WHERE g.token_hash=$1 AND g.expires_at>now() AND q.question<>''
    AND EXISTS(SELECT 1 FROM auto_reply_cloud_question_sources x WHERE x.question_id=q.id AND x.tenant_id=n.tenant_id AND x.user_id=u.id)`
 

@@ -167,6 +167,7 @@ export default function PositionsPage() {
   const screeningAccount = `${user?.tenant_id || ""}:${user?.id || user?.email || ""}`;
   const [businessPositionID,setBusinessPositionID]=useState("");
   const [items, setItems] = useState<any[]>([]);
+  const [replyRevision, setReplyRevision] = useState(0);
   const [positionScope, setPositionScope] = useState("true");
   const loadGeneration = useRef(0);
   const [loading, setLoading] = useState(true);
@@ -1674,7 +1675,7 @@ export default function PositionsPage() {
               {wechatOfficialStatus.gift_granted || user?.wechat_follow_gift_granted ? "关注公众号" : "关注领会员"}
             </Button>
           ) : null}
-          <AutoReplyGlobalControl />
+          <AutoReplyGlobalControl onConfigured={() => setReplyRevision(value => value + 1)} />
           {!showCreateGuide ? (
             <Button data-onboarding="position-create" disabled={loading} onClick={openCreate}
               type="primary" icon={<PlusOutlined aria-hidden="true" />}>
@@ -1834,7 +1835,7 @@ export default function PositionsPage() {
                     </>
                   ) : null}
                 </Typography.Paragraph>
-                {isCurrentUserPosition(item, user?.email) && item.automation_configured !== false ? <PositionAutoReplyControl position={{ id: String(item.id), name: String(item.name || "当前岗位"), platform_id: String(item.platform_id || ""), requirement: String(item.ai_config?.position_requirement || "") }} /> : null}
+                {isCurrentUserPosition(item, user?.email) && item.automation_configured !== false ? <PositionAutoReplyControl revision={replyRevision} position={{ id: String(item.id), name: String(item.name || "当前岗位"), platform_id: String(item.platform_id || ""), requirement: String(item.ai_config?.position_requirement || "") }} /> : null}
                 <Typography.Paragraph
                   className={`${styles.text} ${styles.s12}`}
                 >

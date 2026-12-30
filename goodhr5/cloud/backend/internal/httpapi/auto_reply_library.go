@@ -181,6 +181,8 @@ func (config PositionAutoReplyConfig) forAgent() PositionAutoReplyConfig {
 			seen[p.ID] = true
 		}
 	}
+	config.PositionDescription = withReplyAnswers(config.PositionDescription, config.FAQ)
+	config.FAQ = nil
 	config.DefaultPhrases = nil
 	config.PhraseOverrides = nil
 	config.ConditionOptions = nil

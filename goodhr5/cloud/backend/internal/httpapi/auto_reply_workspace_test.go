@@ -1,0 +1,211 @@
+// 本文件在隔离 PostgreSQL 及模拟服务中验证自动回复工作台、试答、收件邮箱和多岗位复用。
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// runReplyAction 用合成登录身份访问指定处理器，不连接招聘浏览器或第三方服务。
+func runReplyAction(t *testing.T, handler http.HandlerFunc, method, path string, body any, code int) string {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(method, path, strings.NewReader(string(raw)))
+	r.Header.Set("Authorization", "Bearer rollout-web-token")
+	w := httptest.NewRecorder()
+	handler(w, r)
+	if w.Code != code {
+		t.Fatalf("%s %s 应为 %d，得到 %d %s", method, path, code, w.Code, w.Body.String())
+	}
+	return w.Body.String()
+}
+
+// TestReplyWorkspaceAtomic 验证遗漏、越权、版本冲突及开关撤销，旧正文和显式问答分别存放。
+func TestReplyWorkspaceAtomic(t *testing.T) {
+	f, s, _ := newQuestionMailFixture(t)
+	ctx := context.Background()
+	if _, err := f.db.Exec(`ALTER TABLE positions ADD COLUMN IF NOT EXISTS is_open BOOLEAN DEFAULT true,ADD COLUMN IF NOT EXISTS automation_configured BOOLEAN DEFAULT true,ADD COLUMN IF NOT EXISTS ai_config JSONB DEFAULT '{}'`); err != nil {
+		t.Fatal(err)
+	}
+	var second string
+	if err := f.db.QueryRow("INSERT INTO positions(user_id,name) VALUES($1,'课程助教') RETURNING id", f.user).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`WITH colleague AS(INSERT INTO users(tenant_id,email) VALUES($1,'other@example.test') RETURNING id)
+ INSERT INTO positions(user_id,name) SELECT id,'不应读到' FROM colleague`, f.tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO positions(user_id,name,is_open,automation_configured) VALUES($1,'已关闭',false,true),($1,'未配置平台',true,false)`, f.user); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/auto-reply/workspace"
+	var response struct {
+		Jobs []replyWorkspaceJob `json:"jobs"`
+	}
+	raw := runReplyAction(t, s.Workspace, "GET", path, nil, 200)
+	if err := json.Unmarshal([]byte(raw), &response); err != nil || len(response.Jobs) != 2 || strings.Contains(raw, "不应读到") {
+		t.Fatal(raw, err)
+	}
+	first := map[string]any{"id": f.pos, "version": 1, "enabled": true, "company_profile_id": f.company, "faq_answers": map[string]string{"rest": " 周末双休 "}}
+	next := map[string]any{"id": second, "version": 0, "enabled": true, "company_profile_id": f.company, "faq_answers": map[string]string{"hours": "朝九晚五"}}
+	body := map[string]any{"platform_id": "liepin", "jobs": []any{first}}
+	runReplyAction(t, s.Workspace, "PUT", path, body, 409)
+	body["jobs"] = []any{first, next}
+	next["version"] = 1
+	runReplyAction(t, s.Workspace, "PUT", path, body, 409)
+	next["version"] = 0
+	next["company_profile_id"] = f.tenant
+	runReplyAction(t, s.Workspace, "PUT", path, body, 403)
+	next["company_profile_id"] = f.company
+	next["faq_answers"] = map[string]string{"hidden": "拒绝"}
+	runReplyAction(t, s.Workspace, "PUT", path, body, 400)
+	next["faq_answers"] = map[string]string{"hours": "朝九晚五"}
+	runReplyAction(t, s.Workspace, "PUT", path, body, 200)
+	runReplyAction(t, s.Workspace, "PUT", path, body, 409)
+	cfg, err := f.store.GetPositionAutoReplyConfig(ctx, f.tenant, f.pos)
+	if err != nil || cfg.Version != 2 || cfg.PositionDescription != "原有岗位职责" || cfg.FAQ["rest"] != "周末双休" || !strings.Contains(cfg.forAgent().PositionDescription, "每周休息安排：周末双休") || cfg.forAgent().FAQ != nil {
+		t.Fatal("问答快照不正确", cfg, err)
+	}
+	first["version"] = 2
+	next["version"] = 1
+	next["enabled"] = false
+	runReplyAction(t, s.Workspace, "PUT", path, body, 200)
+	other, err := f.store.GetPositionAutoReplyConfig(ctx, f.tenant, second)
+	if err != nil || other.Enabled || other.FAQ["hours"] != "朝九晚五" {
+		t.Fatal("撤销选择未保留问答", other, err)
+	}
+	q, _, err := f.store.beginQuestionAnswer(ctx, f.tenant, f.pos, f.question.ID, "周一面试", f.question.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	material, err := f.store.questionFactContext(ctx, f.tenant, f.pos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fact = "周一面试。"
+	q, err = f.store.finishQuestionAnswer(ctx, f.tenant, f.pos, q.ID, q.Version, f.company, "position", fact, "", material)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.Exec("UPDATE positions SET is_open=false WHERE id=$1", f.pos); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := f.store.pendingAnswers(ctx, f.tenant, f.user, "device", "liepin", "account"); err != nil || len(pending) > 0 {
+		t.Fatal("关闭岗位不应再对外补答", pending, err)
+	}
+	if _, err = f.db.Exec("UPDATE positions SET is_open=true WHERE id=$1", f.pos); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := f.store.pendingAnswers(ctx, f.tenant, f.user, "device", "liepin", "account"); err != nil || len(pending) != 1 {
+		t.Fatal("已选岗位应有一条补答", pending, err)
+	}
+	const shared = "/api/auto-reply/supplements"
+	facts := runReplyAction(t, s.Supplements, "GET", shared, nil, 200)
+	if !strings.Contains(facts, fact) || strings.Contains(facts, "候选人") {
+		t.Fatal(facts)
+	}
+	target := map[string]any{"id": second, "version": other.Version}
+	copyBody := map[string]any{"id": q.ID, "version": q.Version, "targets": []any{target}}
+	if _, err = f.db.Exec("UPDATE position_auto_reply_configs SET company_profile_id=NULL WHERE position_id=$1", second); err != nil {
+		t.Fatal(err)
+	}
+	runReplyAction(t, s.Supplements, "POST", shared, copyBody, 409)
+	if _, err = f.db.Exec("UPDATE position_auto_reply_configs SET company_profile_id=$2 WHERE position_id=$1", second, f.company); err != nil {
+		t.Fatal(err)
+	}
+	runReplyAction(t, s.Supplements, "POST", shared, copyBody, 200)
+	runReplyAction(t, s.Supplements, "POST", shared, copyBody, 409)
+	target["version"] = other.Version + 1
+	runReplyAction(t, s.Supplements, "POST", shared, copyBody, 200)
+	other, err = f.store.GetPositionAutoReplyConfig(ctx, f.tenant, second)
+	if err != nil || other.Enabled || strings.Count(other.PositionDescription, fact) != 1 || other.FAQ["hours"] != "朝九晚五" {
+		t.Fatal("复用改变其它资料或重复写入", err, other)
+	}
+	if _, err = f.db.Exec("UPDATE position_auto_reply_configs SET position_description='' WHERE position_id=$1", f.pos); err != nil {
+		t.Fatal(err)
+	}
+	runReplyAction(t, s.Supplements, "POST", shared, copyBody, 409)
+}
+
+// TestReplyWorkspacePreview 验证试答仅使用公开资料，用户草稿不写入正式岗位。
+func TestReplyWorkspacePreview(t *testing.T) {
+	f, s, _ := newQuestionMailFixture(t)
+	store := NewMemoryAIConfigStore()
+	if _, err := store.SaveUserConfig("fact-hr@example.test", AIConfig{Enabled: true, BaseURL: "https://ai.example.test", APIKey: "example", Model: "mock"}); err != nil {
+		t.Fatal(err)
+	}
+	s.ai = NewAIConfigService(s.auth, store, s.systemConfigs)
+	calls := 0
+	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		b, _ := io.ReadAll(req.Body)
+		if !strings.Contains(string(b), "周末双休") || !strings.Contains(string(b), "原有岗位职责") {
+			t.Error("没有读取问答和岗位对外资料")
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"双休"}}]}`))}, nil
+	})
+	path := "/api/auto-reply/positions/" + f.pos + "/preview"
+	body := map[string]any{"version": 1, "company_profile_id": f.company, "question": "休几天？", "faq_answers": map[string]string{"rest": "周末双休"}}
+	if raw := runReplyAction(t, s.Position, "POST", path, body, 200); !strings.Contains(raw, "双休") {
+		t.Fatal(raw)
+	}
+	body["version"] = 0
+	runReplyAction(t, s.Position, "POST", path, body, 409)
+	cfg, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
+	if err != nil || calls != 1 || len(cfg.FAQ) != 0 || cfg.Version != 1 {
+		t.Fatal("试答影响真实配置", calls, cfg.Version, err)
+	}
+}
+
+// TestReplyMailboxIdentity 验证原邮箱直接使用，验证码只能用一次，换绑不更改登录邮箱及未验证的收件地址。
+func TestReplyMailboxIdentity(t *testing.T) {
+	f, s, _ := newQuestionMailFixture(t)
+	mailer := &questionMailRecorder{}
+	s.mailer = mailer
+	s.auth.systemConfigs = s.systemConfigs
+	if err := s.systemConfigs.Save(SystemConfig{ConfigKey: "system.app_config", ConfigValue: `{"email_domain_whitelist":["qq.com"]}`, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/auto-reply/mailbox"
+	const login = "fact-hr@example.test"
+	if raw := runReplyAction(t, s.Mailbox, "GET", path, nil, 200); !strings.Contains(raw, login) {
+		t.Fatal(raw)
+	}
+	in := map[string]string{"action": "send", "email": "fake@example.test"}
+	runReplyAction(t, s.Mailbox, "POST", path, in, 400)
+	in["email"] = "test-only@qq.com"
+	runReplyAction(t, s.Mailbox, "POST", path, in, 200)
+	runReplyAction(t, s.Mailbox, "POST", path, in, 400)
+	code := regexp.MustCompile("[0-9]{6}").FindString(mailer.plain)
+	if code == "" || mailer.calls != 1 || mailer.email != in["email"] {
+		t.Fatal("模拟邮件内容错误")
+	}
+	in["action"] = "verify"
+	in["code"] = "wrong"
+	runReplyAction(t, s.Mailbox, "POST", path, in, 400)
+	if raw := runReplyAction(t, s.Mailbox, "GET", path, nil, 200); !strings.Contains(raw, login) {
+		t.Fatal(raw)
+	}
+	in["code"] = code
+	runReplyAction(t, s.Mailbox, "POST", path, in, 200)
+	runReplyAction(t, s.Mailbox, "POST", path, in, 400)
+	if raw := runReplyAction(t, s.Mailbox, "GET", path, nil, 200); !strings.Contains(raw, in["email"]) {
+		t.Fatal(raw)
+	}
+	wx := "synthetic@" + wechatAccountDomain
+	if _, err := f.db.Exec("INSERT INTO users(tenant_id,email) VALUES($1,$2)", f.tenant, wx); err != nil {
+		t.Fatal(err)
+	}
+	if address, err := f.store.replyMailbox(context.Background(), f.tenant, wx); err != nil || address != "" {
+		t.Fatal("微信内部账号不能作为收件地址", address, err)
+	}
+}

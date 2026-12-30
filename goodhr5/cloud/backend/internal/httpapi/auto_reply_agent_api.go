@@ -108,7 +108,7 @@ func (s *AutoReplyService) agentPositionSnapshots(w http.ResponseWriter, r *http
 	}
 	items := make([]map[string]any, 0)
 	for _, position := range positions {
-		if !strings.EqualFold(strings.TrimSpace(position.PlatformID), platformID) {
+		if !strings.EqualFold(position.UserEmail, requestContext.Session.Email) || !position.IsOpen || position.BusinessOnly || !strings.EqualFold(strings.TrimSpace(position.PlatformID), platformID) {
 			continue
 		}
 		config, configErr := s.store.GetPositionAutoReplyConfig(r.Context(), requestContext.Tenant.ID, position.ID)
@@ -142,6 +142,10 @@ func (s *AutoReplyService) agentPositionSnapshot(w http.ResponseWriter, r *http.
 	}
 	requestContext, position, ok := s.positionRequestContext(w, r, positionID, true, true)
 	if !ok {
+		return
+	}
+	if !position.IsOpen {
+		writeAutoReplyError(w, 409, "AUTO_REPLY_NOT_ENABLED", "岗位已关闭")
 		return
 	}
 	if rejectAutoReplyRollout(w, position.PlatformID) {

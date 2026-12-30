@@ -55,12 +55,17 @@ func (s *AutoReplyService) agentSendNotification(w http.ResponseWriter, r *http.
 		writeAutoReplyError(w, http.StatusBadRequest, "NOTICE_INVALID", "一封提醒最多带八个待确认问题")
 		return
 	}
-	if isWechatAccount(requestContext.Session.Email) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "email_sent": false, "warning": "微信账号暂不发送邮件，请到自动回复工作台查看待确认问题。"})
+	recipient, mailErr := s.store.replyMailbox(r.Context(), requestContext.Tenant.ID, requestContext.Session.Email)
+	if mailErr != nil {
+		writeAutoReplyStoreError(w, mailErr, "提醒邮箱暂时没读到")
+		return
+	}
+	if recipient == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "email_sent": false, "warning": "尚未绑定提醒邮箱，请到自动回复工作台查看待确认问题。"})
 		return
 	}
 	dedupeKey := autoReplyNoticeDedupeKey(position.ID, item)
-	id, existingStatus, err := s.store.claimAutoReplyNotice(r.Context(), requestContext.Tenant.ID, position.ID, requestContext.Session.Email, dedupeKey)
+	id, existingStatus, err := s.store.claimAutoReplyNotice(r.Context(), requestContext.Tenant.ID, position.ID, recipient, dedupeKey)
 	if err != nil {
 		writeAutoReplyStoreError(w, err, "这条提醒还没登记好，请稍后重试")
 		return
@@ -78,10 +83,10 @@ func (s *AutoReplyService) agentSendNotification(w http.ResponseWriter, r *http.
 	if s.mailer != nil {
 		supplementSent := false
 		if len(questionIDs) > 0 {
-			supplementSent, err = s.sendQuestionSupplementEmail(r.Context(), id, position.Name, item.CandidateName, requestContext.Session.Email, questionIDs)
+			supplementSent, err = s.sendQuestionSupplementEmail(r.Context(), id, position.Name, item.CandidateName, recipient, questionIDs)
 		}
 		if err == nil && !supplementSent {
-			err = s.mailer.SendCustomHTML(requestContext.Session.Email, "GoodHR 自动回复需要接手："+position.Name, "<p>"+strings.ReplaceAll(html.EscapeString(plain), "\n", "<br>")+"</p>", plain)
+			err = s.mailer.SendCustomHTML(recipient, "GoodHR 自动回复需要接手："+position.Name, "<p>"+strings.ReplaceAll(html.EscapeString(plain), "\n", "<br>")+"</p>", plain)
 		}
 		if err == nil {
 			status = "sent"

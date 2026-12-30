@@ -1,0 +1,101 @@
+/** 本文件提供自动回复工作台的岗位快照、常用问题与启动前的只读校验。 */
+import { cloudRequest, currentLocalPageURL } from "./admin-api";
+import { isLoginURL, pickPlatformAuthConfig } from "./platform-login";
+import { isAutoReplyPlatformSupported } from "./auto-reply-rollout";
+
+export type ReplyJob = {
+  id: string;
+  name: string;
+  platform_id: string;
+  company_profile_id: string;
+  version: number;
+  enabled: boolean;
+  faq_answers: Record<string, string>;
+  position_description: string;
+  requirement: string;
+};
+export type ReplyPlan = { platform: string; jobs: ReplyJob[]; companies: Record<string, string> };
+export const platformLabels: Record<string, string> = {
+  boss: "BOSS直聘",
+  liepin: "猎聘企业端",
+  hliepin: "猎聘猎头端",
+  zhaopin: "智联招聘",
+};
+export const replyFields: [string, string, string[]][] = [
+  ["rest", "每周休几天？", ["周末双休", "每周单休", "大小周", "排班轮休"]],
+  ["holiday", "法定节假日能休息吗？", ["按法定节假日放假", "轮班调休"]],
+  ["hours", "几点上班、几点下班？", ["09:00–18:00", "09:30–18:30", "弹性工作"]],
+  ["overtime", "平时需要加班吗？", []],
+  ["pay", "底薪多少，工资怎么算？", []],
+  ["commission", "提成怎么算？", []],
+  ["probation", "试用期多久，工资多少？", []],
+  ["benefits", "五险一金怎么交？", []],
+  ["payday", "每月几号发工资？", []],
+  ["location", "工作地点在哪里？", []],
+  ["commute", "有交通补贴吗？", []],
+  ["meals", "包吃住吗？", []],
+  ["interview", "线上还是现场面试？", ["线上面试", "现场面试"]],
+  ["interview_time", "什么时候可以面试？", []],
+  ["start", "需要多久到岗？", []],
+];
+
+/** loadReplyJobs 只接收完整的本人岗位记录，残缺的列表不能被当成全量保存。 */
+export async function loadReplyJobs(): Promise<ReplyJob[]> {
+  const data = await cloudRequest("/api/auto-reply/workspace");
+  if (
+    !Array.isArray(data?.jobs) ||
+    data.jobs.some(
+      (j: ReplyJob) => !j?.id || !Number.isInteger(j.version) || typeof j.enabled !== "boolean" || !j.faq_answers,
+    )
+  )
+    throw new Error("岗位没读完整，请重试。");
+  return data.jobs.filter((j: ReplyJob) => isAutoReplyPlatformSupported(j.platform_id));
+}
+
+/** jobChanges 只提交可编辑字段，原说明、条件、话术由各自的编辑器维护。 */
+export function jobChanges(jobs: ReplyJob[]) {
+  return jobs.map(({ id, version, company_profile_id, enabled, faq_answers }) => ({
+    id,
+    version,
+    company_profile_id,
+    enabled,
+    faq_answers,
+  }));
+}
+
+/** verifyReplyPlan 清空日志前再次核对本人岗位、版本和当前招聘浏览器的域名，不读取招聘页面内容。 */
+export async function verifyReplyPlan(base: string, plan: ReplyPlan) {
+  const [jobs, configs] = await Promise.all([
+    loadReplyJobs(),
+    cloudRequest("/api/platforms/config/", { auth: false }),
+  ]);
+  const live = jobs.filter((j) => j.platform_id === plan.platform && j.enabled);
+  if (
+    !live.length ||
+    live.length !== plan.jobs.length ||
+    live.some(
+      (j) =>
+        !plan.jobs.some(
+          (k) => k.id === j.id && k.version === j.version && k.company_profile_id === j.company_profile_id,
+        ),
+    )
+  )
+    throw new Error("参与的岗位或答案有更新，请返回核对后再开始。");
+  const auth = pickPlatformAuthConfig(configs.platforms || configs.configs || [], plan.platform);
+  const current = await currentLocalPageURL(base);
+  /** host 只比较完整主机名，空值及无效地址不参与匹配。 */
+  function host(url: string) {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+  }
+  const name = host(current);
+  if (
+    !name ||
+    isLoginURL(current, auth) ||
+    ![...auth.pages, ...auth.public_pages].some((p) => host(p.url || "") === name)
+  )
+    throw new Error("请先在 GoodHR 招聘浏览器里打开并登录" + platformLabels[plan.platform] + "，再回来确认。");
+}

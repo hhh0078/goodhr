@@ -23,6 +23,7 @@ export default function AutoReplyInbox({ summary, loading, error, active, onRetr
     {error && <Alert type="warning" showIcon title={error} action={<Button loading={loading} onClick={onRetry}>重试</Button>} style={{ marginBottom: 12 }} />}
     {!summary && !error && <div role="status"><Spin size="small" /> <Typography.Text type="secondary">正在读取待确认问题…</Typography.Text></div>}
     {summary && !hasQuestions && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂时没有待确认记录，遇到需要你补充的信息时，我会放在这里。" />}
+    {hasQuestions&&<Typography.Paragraph type="secondary">答复只补到提问的岗位。其他岗位也适用时，到「已补充」里选择复用。</Typography.Paragraph>}
     {hasQuestions && <PositionReplyQuestions view={view} active={active} onApplied={onApplied} />}
   </section>;
 }

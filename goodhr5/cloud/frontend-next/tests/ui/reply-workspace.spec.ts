@@ -1,0 +1,279 @@
+/** 本文件仅以合成的云端与本机回包测试批量问答、试答、可跳过提醒、复用和实际启动边界。 */
+import { test, expect, type Page } from "@playwright/test";
+import { mockUniformAdmin, uniformOrigin } from "./admin-uniform-fixture";
+import type { ReplyJob } from "../../lib/reply-workspace";
+
+test.use({
+  storageState: {
+    cookies: [],
+    origins: [
+      {
+        origin: uniformOrigin,
+        localStorage: [
+          { name: "goodhr5_access_token", value: "reply-synthetic" },
+          {
+            name: "goodhr5_local_agent_detect_cache",
+            value: JSON.stringify({ baseURL: "http://127.0.0.1:43129", checkedAt: Date.now() }),
+          },
+        ],
+      },
+    ],
+  },
+});
+
+/** setup 隔绝实际服务，准备两个同公司岗位、一个跨公司岗位与不存在岗位的账号。 */
+async function setup(page: Page, empty = false) {
+  const base = await mockUniformAdmin(page);
+  const state = {
+    jobs: [] as ReplyJob[],
+    email: "",
+    sends: 0,
+    starts: 0,
+    logs: 0,
+    previews: 0,
+    wrong: false,
+    shared: [] as string[],
+    conflict: false,
+    stops: 0,
+  };
+  if (!empty)
+    state.jobs = ["课程顾问", "课程助教", "教研老师", "人事专员"].map((name, i) => ({
+      name,
+      id: "j" + i,
+      platform_id: "boss",
+      company_profile_id: i === 3 ? "b" : "a",
+      enabled: i === 0,
+      version: 1,
+      faq_answers:
+        i === 0
+          ? ({ rest: "周末双休", holiday: "按法定节假日放假", hours: "09:00–18:00" } as Record<string, string>)
+          : ({} as Record<string, string>),
+      position_description: "",
+      requirement: "",
+    }));
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "*",
+    "access-control-allow-headers": "*",
+  };
+  await page.route(
+    /\/api\/(?:auto-reply\/|v1\/local\/auto-reply\/|v1\/page\/url|platforms\/config\/)/,
+    async (route) => {
+      const req = route.request(),
+        method = req.method(),
+        path = new URL(req.url()).pathname;
+      if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
+      let data: unknown;
+      if (path.endsWith("/workspace")) {
+        if (method === "PUT") {
+          if (state.conflict) return route.fulfill({ headers, status: 409, json: { message: "岗位有变化" } });
+          const items = req.postDataJSON().jobs;
+          expect(items).toHaveLength(state.jobs.length);
+          state.jobs = state.jobs.map((j) => ({
+            ...j,
+            ...items.find((c: ReplyJob) => c.id === j.id),
+            version: j.version + 1,
+          }));
+        }
+        data = { jobs: state.jobs };
+      } else if (path.endsWith("/company-profiles"))
+        data = {
+          company_profiles: [
+            { id: "a", name: "山禾教育", address: "北京" },
+            { id: "b", name: "星河科技" },
+          ],
+        };
+      else if (path.endsWith("/mailbox")) {
+        if (method === "POST") {
+          const body = req.postDataJSON();
+          if (body.action === "send") state.sends++;
+          else {
+            expect(body.code).toBe("123456");
+            state.email = body.email;
+          }
+        }
+        data = { email: state.email };
+      } else if (path.endsWith("/preview")) {
+        state.previews++;
+        expect(req.postDataJSON().question).toBe("周末上班吗？");
+        data = { reply: "您好，我们是周末双休。" };
+      } else if (path.endsWith("/supplements")) {
+        if (method === "POST") state.shared = req.postDataJSON().targets.map((j: ReplyJob) => j.id);
+        data = {
+          items: [
+            {
+              id: "f",
+              position_id: "j0",
+              position_name: "课程顾问",
+              company_profile_id: "a",
+              version: 1,
+              fact: "面试可以安排在周一下午。",
+            },
+          ],
+        };
+      } else if (path.endsWith("/page/url"))
+        data = {
+          ok: true,
+          data: { url: state.wrong ? "https://other.example.invalid/" : "https://example.invalid/chat" },
+        };
+      else if (path.endsWith("/platforms/config/"))
+        data = {
+          platforms: [
+            {
+              platform_id: "boss",
+              auth: { pages: [{ url: "https://example.invalid/chat" }] },
+              public: { pages: [{ url: "https://example.invalid/login", code: "login" }] },
+            },
+          ],
+        };
+      else if (path.endsWith("/logs")) {
+        if (method === "DELETE") state.logs++;
+        data = { ok: true, items: [], deleted_count: 0 };
+      } else if (path.endsWith("/start")) {
+        state.starts++;
+        expect(req.postDataJSON().platform_account_id).toBe("演示用户");
+        data = { ok: true, data: { status: "running" } };
+      } else if (path.endsWith("/stop")) {
+        state.stops++;
+        data = { ok: true, data: { status: "stopped" } };
+      } else if (path.endsWith("/status"))
+        data = { ok: true, data: { status: state.starts > state.stops ? "running" : "stopped" } };
+      else return route.fallback();
+      return route.fulfill({ headers, json: data });
+    },
+  );
+  return { base, state };
+}
+
+for (const width of [1366, 390]) {
+  test("工作台完整操作 " + width, async ({ page }) => {
+    const { base, state } = await setup(page);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+    await page.goto("/admin/auto-reply");
+    const root = page.getByRole("region", { name: "自动回复工作台", exact: true });
+    await expect(root.getByText("课程助教", { exact: true })).toBeVisible();
+    await root.getByRole("button", { name: /课程助教 还没/ }).click();
+    await root.getByRole("button", { name: /答案填空/ }).click();
+    await expect(root.getByText("各岗位答案不同")).toHaveCount(0);
+    for (const close of await page.locator(".ant-notification-notice-close").all())
+      if (await close.isVisible()) await close.click();
+    await expect(page.locator(".ant-notification-notice")).toHaveCount(0);
+    await page.screenshot({ path: "artifacts/reply-" + width + ".png", animations: "disabled", fullPage: true });
+    const box = await root.boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+    await root.getByRole("combobox", { name: "填写范围" }).click();
+    await page.getByText("只改 · 课程助教", { exact: true }).last().click();
+    await root.getByRole("button", { name: "每周单休", exact: true }).click();
+    await root.getByRole("button", { name: /答案填空/ }).click();
+    await expect(root.getByRole("button", { name: "每周单休" })).toHaveAttribute("aria-pressed", "true");
+    await root.getByRole("button", { name: "保存设置", exact: true }).click();
+    await expect.poll(() => state.jobs[1].faq_answers.rest).toBe("每周单休");
+    expect(state.jobs[0].faq_answers.rest).toBe("周末双休");
+    expect(state.jobs[1].faq_answers.hours).toBe("09:00–18:00");
+    expect(state.jobs[3].enabled).toBe(false);
+    await root.getByRole("combobox", { name: "填写范围" }).click();
+    await page.getByText("统一填 · 2 个岗位", { exact: true }).last().click();
+    await expect(root.getByText("各岗位答案不同")).toBeVisible();
+    await root.getByLabel("模拟候选人提问").fill("周末上班吗？");
+    await root.getByRole("button", { name: "试答", exact: true }).click();
+    await expect(root.getByText("您好，我们是周末双休。", { exact: true })).toBeVisible();
+    expect(state.starts + state.logs + state.sends).toBe(0);
+    await root.getByRole("button", { name: "开始自动回复" }).click();
+    const dialog = page.getByRole("dialog", { name: "确认当前招聘账号" });
+    await expect(dialog.getByText(/本次将回复 2 个岗位/)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "先跳过" })).toBeVisible();
+    await expect(page.locator(".ant-notification-notice")).toHaveCount(0);
+    await expect(dialog.getByText("待补充邮件提醒")).toBeInViewport();
+    await page.screenshot({ path: "artifacts/review-" + width + ".png", animations: "disabled" });
+    if (width === 390) {
+      await dialog.getByLabel("提醒邮箱").fill("demo@example.invalid");
+      await dialog.getByRole("button", { name: "发送验证码" }).click();
+      await dialog.getByLabel("邮箱验证码").fill("123456");
+      await dialog.getByRole("button", { name: "验证并绑定" }).click();
+      await expect(dialog.getByText("demo@example.invalid")).toBeVisible();
+    } else await dialog.getByRole("button", { name: "先跳过" }).click();
+    await dialog.getByLabel("当前招聘账号").fill("演示用户");
+    state.wrong = true;
+    await dialog.getByRole("button", { name: "清空日志并开始" }).click();
+    await expect(page.getByText(/请先在 GoodHR 招聘浏览器里/)).toBeVisible();
+    expect(state.starts + state.logs).toBe(0);
+    state.wrong = false;
+    await dialog.getByRole("button", { name: "清空日志并开始" }).click();
+    await expect(root.getByRole("button", { name: "停止自动回复" })).toBeVisible();
+    expect(state.starts).toBe(1);
+    expect(state.logs).toBe(1);
+    await root.getByRole("button", { name: "停止自动回复" }).click();
+    await expect.poll(() => state.stops).toBe(1);
+    await root.getByRole("button", { name: "已补充", exact: true }).click();
+    await root.getByText("复用到其他岗位").click();
+    const select = page.getByRole("dialog", { name: "复用到同公司岗位" });
+    await expect(select.getByText(/人事专员/)).toHaveCount(0);
+    await select.getByText(/课程助教/).click();
+    await select.getByRole("button", { name: /添加到 1/ }).click();
+    await expect.poll(() => state.shared).toEqual(["j1"]);
+    expect(base.errors).toEqual([]);
+    expect(base.unknown).toEqual([]);
+  });
+  test("工作台空状态 " + width, async ({ page }) => {
+    await setup(page, true);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/admin/auto-reply");
+    await expect(page.getByRole("button", { name: "去岗位管理" })).toBeVisible();
+    await page.screenshot({ path: "artifacts/empty-reply-" + width + ".png", animations: "disabled" });
+  });
+}
+test("邮箱登录自动沿用，冲突保留草稿，未保存不开启", async ({ page }) => {
+  const { state } = await setup(page);
+  state.email = "verified@example.invalid";
+  await page.goto("/admin/auto-reply");
+  await page.getByRole("button", { name: "开始自动回复" }).click();
+  await expect(page.getByText(state.email)).toBeVisible();
+  await expect(page.getByLabel("提醒邮箱")).toHaveCount(0);
+  await page.getByRole("button", { name: /取\s*消/ }).click();
+  state.conflict = true;
+  await page.getByRole("button", { name: "每周单休" }).click();
+  await page.getByRole("button", { name: "开始自动回复" }).click();
+  await expect(page.getByText(/资料刚有更新/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "每周单休" })).toHaveAttribute("aria-pressed", "true");
+  expect(state.starts + state.logs + state.sends).toBe(0);
+});
+
+/** 在无公司、无预设答案的首次使用场景验证可直接创建和选择，不会默认代发。 */
+test("新用户直接填公司名称，勾选岗位后答案仍为空", async ({ page }) => {
+  const { state } = await setup(page);
+  state.jobs.forEach((job) => {
+    job.enabled = false;
+    job.company_profile_id = "";
+    job.faq_answers = {};
+    job.version = 0;
+  });
+  let profile: { id: string; name: string } | null = null;
+  await page.route("**/api/auto-reply/company-profiles", (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "*",
+      "access-control-allow-methods": "*",
+    };
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ headers, status: 204 });
+    if (req.method() === "POST") {
+      profile = { id: "first", name: req.postDataJSON().name };
+      return route.fulfill({ headers, json: { company_profile: profile } });
+    }
+    return route.fulfill({ headers, json: { company_profiles: profile ? [profile] : [] } });
+  });
+  await page.setViewportSize({ width: 1366, height: 860 });
+  await page.goto("/admin/auto-reply");
+  await page.getByLabel("公司名称").fill("知禾设计");
+  await page.screenshot({ path: "artifacts/first-1366.png", animations: "disabled" });
+  await page.getByRole("button", { name: "保存公司" }).click();
+  const job = page.getByRole("button", { name: /课程顾问 还没/ });
+  await job.click();
+  await expect(job).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "周末双休" })).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "保存设置" }).click();
+  await expect.poll(() => state.jobs[0].company_profile_id).toBe("first");
+  expect(state.jobs[0].faq_answers).toEqual({});
+  expect(state.jobs[1].company_profile_id).toBe("");
+  expect(state.starts + state.sends + state.previews).toBe(0);
+});

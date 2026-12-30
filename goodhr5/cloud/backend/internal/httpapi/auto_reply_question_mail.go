@@ -68,7 +68,7 @@ func (s *AutoReplyService) publicQuestionSupplement(w http.ResponseWriter, r *ht
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	successPage := questionMailPage{Title: "补充成功", Message: "答复已保存，可以关掉这个页面了。"}
+	successPage := questionMailPage{Title: "补充成功", Message: "答复已保存到这个岗位。如果其他岗位也适用，可以登录后选择要复用的岗位。", ShowWorkspace: true}
 	if r.URL.Path == questionMailSuccessPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		renderQuestionMailPage(w, http.StatusOK, successPage)
 		return
@@ -164,7 +164,7 @@ func (s *AutoReplyService) publicQuestionSupplement(w http.ResponseWriter, r *ht
 	}
 	q := grant.Question
 	if claimed {
-		q, err = s.archiveQuestionAnswer(ctx, grant.TenantID, grant.Email, grant.PositionName, q)
+		q, err = s.archiveQuestionAnswer(ctx, grant.TenantID, grant.Email, grant.PositionName, q, true)
 		if err != nil || q.Status != "resolved" {
 			page.Message = q.Error
 			if page.Message == "" {

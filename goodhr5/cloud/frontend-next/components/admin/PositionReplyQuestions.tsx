@@ -14,7 +14,9 @@ const statusText: Record<string, string> = { pending: "待回复", processing: "
 
 /** QuestionTitle 点击问题标题展开真实候选人原话；被清理的来源保持明确的空状态。 */
 function QuestionTitle({ row }: { row: ReplyQuestion }) {
-  return <Collapse ghost className={styles.questionTitle} items={[{ key: row.id, label: row.question, children:
+  const {replySummary:{summary}}=useAdmin();
+  const source=summary?.positions.find(p=>p.position_id===row.position_id);
+  return <Collapse ghost className={styles.questionTitle} items={[{ key: row.id, label: <div>{row.question}{source&&<div style={{fontWeight:400,fontSize:12,color:"var(--goodhr-text-secondary)"}}>{source.position_name}</div>}</div>, children:
     row.source_messages.length ? row.source_messages.map((source, index) => <div className={styles.source} key={source.message_id || index}>
       <div className={styles.sourceName}>{source.candidate_name || "候选人"}</div>
       <div className={styles.sourceText}>{source.text || "这条原话暂时没有正文。"}</div>
@@ -113,7 +115,7 @@ export default function PositionReplyQuestions({ view, active, onApplied }: Prop
     const current = ++epoch.current;
     try {
       const data = await cloudRequest(`/api/auto-reply/positions/${encodeURIComponent(row.position_id)}/questions/reply`, {
-        method: "POST", body: { id: row.id, answer, version: draft?.version ?? row.version },
+        method: "POST", body: { id: row.id, answer, position_only: true, version: draft?.version ?? row.version },
       });
       if (current !== epoch.current || getToken() !== token) return;
       const saved = normalizeReplyQuestion(data.question);
@@ -125,7 +127,7 @@ export default function PositionReplyQuestions({ view, active, onApplied }: Prop
       if (resolved) setDrafts(items => { const next = { ...items }; delete next[row.id]; return next; });
       // 本次归档失败仍是自己的同一份答复，接受服务端领取版本以便直接重试；并发更新仍由后续轮询再次拦住。
       else setDrafts(items => items[row.id] ? { ...items, [row.id]: { ...items[row.id], version: saved.version } } : items);
-      notify(resolved ? "已补入对应资料，这条已从工作台移除。" : saved.error || "答复已保存，归档还没完成，可以稍后再试。", resolved ? "success" : "warning");
+      notify(resolved ? "已补到这个岗位，可在「已补充」里复用给其他岗位。" : saved.error || "答复已保存，归档还没完成，可以稍后再试。", resolved ? "success" : "warning");
       onApplied();
       await load(true);
     } catch (cause) {

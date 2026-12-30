@@ -102,7 +102,7 @@ func newRolloutHTTPFixture(t *testing.T) (editableFactFixture, *AutoReplyService
 	tenants.members[f.tenant] = []TenantMember{{Email: email, Role: "admin", Status: "active"}}
 
 	positions := NewMemoryPositionStore()
-	positions.positions[f.pos] = Position{ID: f.pos, UserEmail: email, PlatformID: "liepin", Name: "开发工程师"}
+	positions.positions[f.pos] = Position{ID: f.pos, UserEmail: email, PlatformID: "liepin", Name: "开发工程师", IsOpen: true}
 	wallet := NewMemoryAIWalletStore()
 	wallet.balances[email] = minimumPositionAIBalanceUnits
 	s := &AutoReplyService{

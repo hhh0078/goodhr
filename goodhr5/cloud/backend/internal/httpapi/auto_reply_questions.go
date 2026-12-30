@@ -213,9 +213,10 @@ func (s *AutoReplyService) replyQuestion(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var in struct {
-		ID      string `json:"id"`
-		Answer  string `json:"answer"`
-		Version int    `json:"version"`
+		ID           string `json:"id"`
+		Answer       string `json:"answer"`
+		PositionOnly bool   `json:"position_only"`
+		Version      int    `json:"version"`
 	}
 	if decodeAutoReplyJSON(w, r, &in) != nil {
 		return
@@ -226,7 +227,7 @@ func (s *AutoReplyService) replyQuestion(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if claimed {
-		q, err = s.archiveQuestionAnswer(r.Context(), ac.Tenant.ID, ac.Session.Email, pos.Name, q)
+		q, err = s.archiveQuestionAnswer(r.Context(), ac.Tenant.ID, ac.Session.Email, pos.Name, q, in.PositionOnly)
 		if err != nil {
 			writeAutoReplyStoreError(w, err, "答复版本已有变化，请刷新后重试")
 			return
@@ -236,11 +237,14 @@ func (s *AutoReplyService) replyQuestion(w http.ResponseWriter, r *http.Request,
 }
 
 // archiveQuestionAnswer 让工作台与邮件共用事实归档、资料版本校验和重试处理。
-func (s *AutoReplyService) archiveQuestionAnswer(ctx context.Context, tenant, email, positionName string, q replyQuestion) (replyQuestion, error) {
+func (s *AutoReplyService) archiveQuestionAnswer(ctx context.Context, tenant, email, positionName string, q replyQuestion, positionOnly bool) (replyQuestion, error) {
 	material, err := s.store.questionFactContext(ctx, tenant, q.PositionID)
 	var target, fact string
 	if err == nil {
 		target, fact, err = s.classifyQuestionFact(ctx, email, positionName, q, material)
+		if err == nil && positionOnly {
+			target = "position"
+		}
 	}
 	failure := ""
 	if err != nil {
@@ -328,6 +332,9 @@ func (s *PostgresAutoReplyStore) finishQuestionAnswer(ctx context.Context, tenan
 		if current == "" || current != company {
 			failure = "岗位关联公司已有变化，请核对后重试"
 		}
+	} else if target == "position" && len(expected) > 0 {
+		// 保留归档当时的公司编号供本人复用时核对，不写公司公用资料。
+		company = expected[0].Company.ID
 	} else {
 		company = ""
 	}

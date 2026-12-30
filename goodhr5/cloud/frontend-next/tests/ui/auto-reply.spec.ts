@@ -31,6 +31,11 @@ async function fixture(page: Page, agentOnline = true) {
     if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
     let data: unknown;
     if (path.endsWith("/auto-reply/start")) { expect(request.postDataJSON().platform_account_id).toBe("合成招聘账号"); state.starts++; state.running = true; data = { ok: true, data: { status: "running", task_id: "synthetic-auto-reply" } }; }
+    else if (path === "/api/auto-reply/workspace") {
+      if (method==="PUT") state.config.enabled=request.postDataJSON().jobs.find((job:{id:string})=>job.id==="uniform-position-1").enabled;
+      data = { jobs: [{id:"uniform-position-1", name:"合成岗位", platform_id:"boss", company_profile_id:"company-one", enabled:state.config.enabled, version:1, faq_answers:{},position_description:state.config.position_description,requirement:""}, {id:"another",name:"其他已选岗位",platform_id:"boss",company_profile_id:"company-one",enabled:true,version:1,faq_answers:{},position_description:"",requirement:""}] };
+    }
+    else if (path === "/api/auto-reply/mailbox") data={email:"uniform@example.invalid"};
     else if (path === "/api/auto-reply/logs") data = method === "DELETE" ? {ok:true,deleted_count:0} : {items:[],next_cursor:"",retention_limit:1000};
     else if (path === "/api/auto-reply/questions/summary") data = { pending_count: 0, positions: [] };
     else if (path === "/api/auto-reply/questions") data = { questions: [], next_cursor: "", pending_count: 0 };
@@ -164,6 +169,22 @@ async function openReplyWorkspace(page: Page) {
   return dialog;
 }
 
+/** 工作台保存后应立即同步岗位卡的选择状态，无需刷新，也不自动发消息。 */
+test("批量设置同步岗位卡",async({page})=>{
+  const {state}=await fixture(page);
+  await page.goto("/admin/positions");
+  const card=page.locator('.ant-card[data-position-id="uniform-position-1"]');
+  await expect(card.getByRole("switch")).not.toBeChecked();
+  const workspace=await openReplyWorkspace(page);
+  await workspace.getByRole("button",{name:/合成岗位 已有岗位说明/}).click();
+  await workspace.getByRole("button",{name:"保存设置",exact:true}).click();
+  await expect.poll(()=>state.config.enabled).toBe(true);
+  await expect(workspace.getByRole("button",{name:"开始自动回复"})).toBeEnabled();
+  await workspace.getByRole("button",{name:"关闭",exact:true}).last().click();
+  await expect(card.getByRole("switch")).toBeChecked();
+  expect(state.starts).toBe(0);
+});
+
 /** openReplyQuestions 打开工作台后进入独立补充弹框，兼容汇总读取失败时的手动入口。 */
 async function openReplyQuestions(page: Page) {
   const workspace = await openReplyWorkspace(page);
@@ -234,7 +255,7 @@ for (const width of [1440,390]) test(`待确认统一入口 ${width}px 标题原
   await dialog.getByRole("button",{name:/可以确认事项1吗？/}).click();
   await expect(dialog.getByText("候选人的合成原话1",{exact:true})).toBeVisible();
   await dialog.getByText("待确认补充",{exact:true}).scrollIntoViewIfNeeded();
-  await expect(page.getByText("已补入对应资料，这条已从工作台移除。",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("已补到这个岗位，可在「已补充」里复用给其他岗位。",{exact:true})).toHaveCount(0);
   mkdirSync(output,{recursive:true});await page.screenshot({path:resolve(output,`inbox-${width}.png`),fullPage:true,animations:"disabled"});
   const bounds=await dialog.boundingBox();expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width);
   expect(state.starts).toBe(0);expect(inbox.replies).toBe(1);expect(base.unknown).toEqual([]);
@@ -316,7 +337,7 @@ for(const width of [1440,390]) test(`补充成功自动移出工作台 ${width}p
     await expect(dialog.getByRole("group",{name:"HR回复：可以确认事项2吗？",exact:true}).getByRole("button",{name:"保存回复",exact:true})).toBeDisabled();
     holdReads=true;releaseSave();
     await expect(editor).toHaveCount(0);await expect(dialog.getByRole("textbox",{name:"回复可以确认事项2吗？",exact:true})).toBeVisible();
-    await expect(page.getByText("已补入对应资料，这条已从工作台移除。",{exact:true})).toBeVisible();expect(attempts).toBe(1);
+    await expect(page.getByText("已补到这个岗位，可在「已补充」里复用给其他岗位。",{exact:true})).toBeVisible();expect(attempts).toBe(1);
     const readDone=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/auto-reply/questions"&&response.request().method()==="GET");
     holdReads=false;releaseRead();await readDone;
     await page.reload();const reopened=await openReplyQuestions(page);await reopened.getByText("全部记录",{exact:true}).click();
@@ -371,7 +392,7 @@ test("慢轮询不重叠，读取失败重试后保留岗位待确认问题的�
   let releaseFirst = () => {};
   // 开发模式会试挂载组件，所有初始读取共用闸门，避免已取消的首请求抢先放行。
   const firstResponse = new Promise<void>(resolve => { releaseFirst = resolve; });
-  const question = { id:"slow-question", question:"能否远程办公？", source_messages:[], status:"pending", version: 1 };
+  const question = { id:"slow-question",position_id:"uniform-position-1", question:"能否远程办公？", source_messages:[], status:"pending", version: 1 };
   await page.route("**/api/auto-reply/questions/summary", async route => route.fulfill({ headers: { "access-control-allow-origin":"*" }, json: { pending_count: 1, positions:[{position_id:"uniform-position-1",position_name:"合成岗位",platform_id:"boss",is_open:true,pending_count:1}] } }));
   await page.route(/\/api\/auto-reply\/questions(?:\?|$)/, async route => {
     const headers = { "access-control-allow-origin":"*", "access-control-allow-headers":"*" };
@@ -778,6 +799,7 @@ for (const width of [1366, 390]) test(`紧凑自动回复工作台与独立补�
   await expect(supplements).toBeVisible();
   await supplements.getByRole("button", { name: "关闭", exact: true }).last().click();
   await expect(supplements).toBeHidden();
+  await workspace.getByRole("button",{name:"运行日志",exact:true}).click();
   const logs = workspace.getByTestId("auto-reply-logs");
   await expect(logs.getByText("处理候选人会话 · 候选人会话暂时没读完整", { exact: true })).toBeVisible();
   await logs.locator("details > summary").first().click();

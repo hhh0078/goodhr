@@ -86,7 +86,7 @@ func TestAdminReplyLibraryRejectsLostEdits(t *testing.T) {
 // TestPostgresReplyLibraryMigration 验证原岗位索简历内容不丢，反复执行迁移及还原覆盖不会重新冻结默认话术。
 func TestPostgresReplyLibraryMigration(t *testing.T) {
 	db := candidatePostgresTestDB(t)
-	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'; ALTER TABLE positions ADD COLUMN user_id UUID REFERENCES users(id)`); err != nil {
+	if _, err := db.Exec(`ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'; ALTER TABLE positions ADD COLUMN user_id UUID REFERENCES users(id); ALTER TABLE positions ADD COLUMN platform_id text NOT NULL DEFAULT 'liepin'`); err != nil {
 		t.Fatal(err)
 	}
 	applyAutoReplyTestMigrations(t, db)
