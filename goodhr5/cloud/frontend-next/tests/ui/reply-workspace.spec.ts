@@ -190,7 +190,12 @@ async function setup(page: Page, empty = false) {
         state.stops++;
         data = { ok: true, data: { status: "stopped" } };
       } else if (path.endsWith("/status"))
-        data = { ok: true, data: state.failure ? { status: "failed", error_message: state.failure } : { status: state.starts > state.stops ? "running" : "stopped" } };
+        data = {
+          ok: true,
+          data: state.failure
+            ? { status: "failed", error_message: state.failure }
+            : { status: state.starts > state.stops ? "running" : "stopped" },
+        };
       else return route.fallback();
       return route.fulfill({ headers, json: data });
     },
@@ -201,7 +206,8 @@ async function setup(page: Page, empty = false) {
 for (const width of [1366, 390]) {
   test("消息入口未找到时展示下一步和两次检查，旧日志不要求切页 " + width, async ({ page }) => {
     const { state } = await setup(page);
-    state.failure = "没找到 BOSS 直聘的消息悬浮按钮。请在 GoodHR 打开的浏览器里确认已登录，看到消息按钮后再试。";
+    state.failure =
+      "没找到 BOSS 直聘的消息悬浮按钮。请在 GoodHR 打开的浏览器里确认已登录，看到消息按钮后再试。";
     const log = { title: "initialize_auto_reply_page", occurred_at: "2026-12-30T06:05:22Z", status: "failed" };
     state.logRows = [
       {
@@ -241,7 +247,11 @@ for (const width of [1366, 390]) {
     for (const part of ["第 1 次检查", "原地等待 3 秒", "第 2 次检查"]) {
       await expect(rows.first().getByRole("note")).toContainText(part);
     }
-    await page.screenshot({ path: "artifacts/inbox-" + width + ".png", animations: "disabled", fullPage: true });
+    await page.screenshot({
+      path: "artifacts/inbox-" + width + ".png",
+      animations: "disabled",
+      fullPage: true,
+    });
     await rows.last().locator("summary").click();
     await expect(rows.last().getByRole("note")).toContainText("旧版本");
     await expect(root).not.toContainText(/准备消息页|消息页准备失败|推荐牛人/);
@@ -354,7 +364,11 @@ for (const width of [1366, 390]) {
     for (const close of await page.locator(".ant-notification-notice-close").all())
       if (await close.isVisible()) await close.click();
     await expect(page.locator(".ant-notification-notice")).toHaveCount(0);
-    await page.screenshot({ path: "artifacts/reply-" + width + ".png", animations: "disabled", fullPage: true });
+    await page.screenshot({
+      path: "artifacts/reply-" + width + ".png",
+      animations: "disabled",
+      fullPage: true,
+    });
     const box = await root.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
     await root.getByRole("combobox", { name: "填写范围" }).click();
@@ -473,3 +487,135 @@ test("新用户直接填公司名称，勾选岗位后答案仍为空", async ({
   expect(state.jobs[1].company_profile_id).toBe("");
   expect(state.starts + state.sends + state.previews).toBe(0);
 });
+
+for (const width of [1366, 390]) {
+  test("自动回复对话草稿与手填共用并可撤销 " + width, async ({ page }) => {
+    const { state } = await setup(page);
+    let writes = 0,
+      asks = 0;
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "*",
+      "access-control-allow-headers": "*",
+    };
+    const profiles = [
+      {
+        id: "a",
+        name: "山禾教育",
+        address: "北京",
+        contact: "人事部",
+        overview: "教育服务",
+        extra_info: "",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "b",
+        name: "星河科技",
+        address: "深圳",
+        contact: "",
+        overview: "",
+        extra_info: "",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ];
+    const library = {
+      condition_options: ["接受出差"],
+      phrases: [{ id: "greeting", title: "首次问候", scene: "初次聊天", category: "开场", content: "你好" }],
+    };
+    for (const name of ["运营专员", "语文老师", "教研主管", "实习生", "招生顾问"])
+      state.jobs.push({ ...state.jobs[1], id: name, name });
+    state.jobs = state.jobs.map((j) => ({
+      ...j,
+      settings: {
+        phrases_version: "fixture",
+        conditions: [],
+        phrase_overrides: [],
+        position_description: "",
+        poll_interval_seconds: 5,
+        max_threads_per_checkpoint: 3,
+      },
+    }));
+    await page.route(/\/api\/auto-reply\/(workspace|company-profiles)/, async (route) => {
+      const req = route.request();
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      if (req.url().includes("company-profiles"))
+        return route.fulfill({ headers, json: { company_profiles: profiles } });
+      if (req.method() === "POST") {
+        asks++;
+        const { jobs, companies } = req.postDataJSON();
+        expect(jobs[0].faq_answers.rest).toBe("每周单休");
+        expect(companies[0].confirmed_facts).toBeUndefined();
+        jobs[1].faq_answers.rest = "大小周";
+        jobs[1].settings.phrase_overrides = [{ ...library.phrases[0], content: "欢迎咨询" }];
+        companies[0].address = "杭州";
+        return route.fulfill({
+          headers,
+          json: {
+            message: "已改到左侧草稿，保存后生效。",
+            changes: ["课程助教 · 修改话术 · 首次问候 → 欢迎咨询", "山禾教育 · 地址 → 杭州"],
+            touched: ["j1"],
+            jobs,
+            companies,
+          },
+        });
+      }
+      if (req.method() === "PUT") {
+        writes++;
+        const body = req.postDataJSON();
+        expect(body.jobs[0].settings).toBeUndefined();
+        expect(body.companies).toHaveLength(1);
+        profiles[0] = body.companies[0];
+        state.jobs = state.jobs.map((j) => ({
+          ...j,
+          ...body.jobs.find((row: ReplyJob) => row.id === j.id),
+          version: 2,
+        }));
+      }
+      return route.fulfill({ headers, json: { jobs: state.jobs, can_delete_company: true, library } });
+    });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+    await page.goto("/admin/auto-reply");
+    const root = page.getByRole("region", { name: "自动回复工作台", exact: true });
+    await expect(root.getByText("需要多久到岗？", { exact: true })).toBeVisible();
+    await expect(root.getByRole("button", { name: "沟通话术" })).toBeVisible();
+    await page.screenshot({ path: "artifacts/desk-" + width + ".png", animations: "disabled" });
+    await root.getByRole("button", { name: "每周单休", exact: true }).click();
+    const toggle = root.getByRole("button", { name: "AI 设置助手", exact: true });
+    for (let i = 0; i < 2; i++) {
+      if (width === 390) await toggle.click();
+      const field = root.getByLabel("告诉 AI 怎么改");
+      await field.fill("把课程助教改为大小周，首次问候改为欢迎咨询，公司地址改为杭州");
+      await field.press("Enter");
+      await expect(root.getByText("欢迎咨询", { exact: true })).toBeVisible();
+      if (width === 390) await toggle.click();
+      if (i === 0) {
+        await root.getByRole("button", { name: "撤销上次 AI 修改" }).click();
+        await expect(root.getByRole("button", { name: "每周单休", exact: true })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+      }
+    }
+    expect(writes).toBe(0);
+    expect(asks).toBe(2);
+    await page.screenshot({ path: "artifacts/desk-chat-" + width + ".png", animations: "disabled" });
+    await root.getByLabel("收起 AI 助手").click();
+    await expect(root.getByLabel("告诉 AI 怎么改")).toBeHidden();
+    await root.getByRole("button", { name: "公司资料", exact: true }).click();
+    await expect(root.getByLabel("公司地址")).toHaveValue("杭州");
+    await root.getByLabel("公开联系方式").fill("张老师");
+    await root.getByRole("button", { name: "岗位设置", exact: true }).click();
+    await root.getByLabel("对外岗位说明").fill("协助老师备课");
+    await root.getByRole("button", { name: "自定义条件" }).click();
+    await root.getByLabel("条件内容 1").fill("有教学经验");
+    await root.getByRole("button", { name: "保存设置", exact: true }).click();
+    await expect.poll(() => writes).toBe(1);
+    await expect(root.getByRole("button", { name: "保存设置", exact: true })).toBeDisabled();
+    expect(state.jobs[1].settings?.conditions[0].content).toBe("有教学经验");
+    expect(state.jobs[1].settings?.phrase_overrides[0].content).toBe("欢迎咨询");
+    expect(state.jobs[1].faq_answers.rest).toBe("大小周");
+    expect(profiles[0].contact).toBe("张老师");
+    expect(profiles[0].address).toBe("杭州");
+    expect(state.starts + state.logs + state.sends).toBe(0);
+  });
+}

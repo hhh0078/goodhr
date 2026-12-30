@@ -98,12 +98,16 @@ func (s *AIConfigService) requestAITest(ctx context.Context, config aiConfigRequ
 
 // requestAIText 复用已校验的用户接口、响应解析和超时控制，执行一次文字请求。
 func (s *AIConfigService) requestAIText(ctx context.Context, config aiConfigRequest, messages []AIMsg) (string, error) {
-	payload, err := json.Marshal(map[string]any{
-		"model":       strings.TrimSpace(config.Model),
-		"messages":    messages,
-		"temperature": 0,
-		"stream":      false,
-	})
+	return s.requestAICompletion(ctx, config, messages, false)
+}
+
+// requestAICompletion 仅当调用方约定结构化返回时请求 JSON，其余文字请求保留原参数。
+func (s *AIConfigService) requestAICompletion(ctx context.Context, config aiConfigRequest, messages []AIMsg, structured bool) (string, error) {
+	bodyFields := map[string]any{"model": strings.TrimSpace(config.Model), "messages": messages, "temperature": 0, "stream": false}
+	if structured {
+		bodyFields["response_format"] = map[string]string{"type": "json_object"}
+	}
+	payload, err := json.Marshal(bodyFields)
 	if err != nil {
 		return "", fmt.Errorf("AI 测试参数生成失败：%w", err)
 	}

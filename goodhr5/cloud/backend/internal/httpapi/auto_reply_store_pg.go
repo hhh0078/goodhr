@@ -32,9 +32,17 @@ func (s *PostgresAutoReplyStore) SaveCompanyProfile(ctx context.Context, tenantI
 	if err != nil {
 		return CompanyProfile{}, err
 	}
+	return saveReplyCompany(ctx, s.db, tenantID, userID, item)
+}
+
+// saveReplyCompany 在单独保存与整份草稿中复用公司版本保护，新增时由数据库分配编号。
+func saveReplyCompany(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, tenantID, userID string, item CompanyProfile) (CompanyProfile, error) {
+	var err error
 	var saved CompanyProfile
 	if strings.TrimSpace(item.ID) == "" {
-		err = s.db.QueryRowContext(ctx, `
+		err = db.QueryRowContext(ctx, `
 			INSERT INTO tenant_company_profiles (
 				tenant_id, name, address, contact, overview, extra_info,
 				created_by_user_id, updated_by_user_id
@@ -51,7 +59,7 @@ func (s *PostgresAutoReplyStore) SaveCompanyProfile(ctx context.Context, tenantI
 		if item.UpdatedAt.IsZero() {
 			return CompanyProfile{}, errReplyStateConflict
 		}
-		err = s.db.QueryRowContext(ctx, `
+		err = db.QueryRowContext(ctx, `
 			UPDATE tenant_company_profiles
 			SET name=$3, address=$4, contact=$5, overview=$6, extra_info=$7,
 				updated_by_user_id=$8, updated_at=now()
@@ -157,13 +165,30 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 		return PositionAutoReplyConfig{}, err
 	}
 	defer tx.Rollback()
-	if err = ensurePositionAndCompanyForAutoReply(ctx, tx, item); err != nil {
+	lib, err := writePositionReplyTx(ctx, tx, userID, item, legacyResumeMessage, nil, expectedVersion...)
+	if err != nil {
 		return PositionAutoReplyConfig{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return PositionAutoReplyConfig{}, err
+	}
+	saved, err := s.GetPositionAutoReplyConfig(ctx, item.TenantID, item.PositionID)
+	if err == nil {
+		applyReplyLibrary(&saved, lib)
+	}
+	return saved, err
+}
+
+// writePositionReplyTx 让单岗和批量编辑复用同一套版本、话术及条件校验。仅工作台显式传入本次问答，旧入口仍保留历史答案。
+func writePositionReplyTx(ctx context.Context, tx *sql.Tx, userID string, item PositionAutoReplyConfig, legacyResumeMessage string, answers map[string]string, expectedVersion ...int) (autoReplyLibrary, error) {
+	var err error
+	if err = ensurePositionAndCompanyForAutoReply(ctx, tx, item); err != nil {
+		return autoReplyLibrary{}, err
 	}
 	// 同一岗位串行保存；配置尚不存在时也由岗位行锁保护首次写入。
 	var lockedID, platformID string
 	if err = tx.QueryRowContext(ctx, `SELECT id::text,platform_id FROM positions WHERE id=$1 FOR UPDATE`, item.PositionID).Scan(&lockedID, &platformID); err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
 	var currentVersion int
 	var previouslyEnabled bool
@@ -173,11 +198,11 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 	// 顺序固定为岗位、配置、话术库；归档不会反向锁岗位，避免引入互相等待。
 	err = tx.QueryRowContext(ctx, `SELECT version,phrase_overrides,enabled,faq_answers,coalesce(company_profile_id::text,''),position_description FROM position_auto_reply_configs WHERE position_id=$1 FOR UPDATE`, item.PositionID).Scan(&currentVersion, &previousJSON, &previouslyEnabled, &previousFAQ, &previousCompany, &previousDescription)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
 	// 在同一行锁内判定真正的开启变化，旧客户端省略版本也不能竞态开启；已有开启配置仍可编辑或关闭。
 	if !autoReplyPlatformOpen(platformID) && item.Enabled && !previouslyEnabled {
-		return PositionAutoReplyConfig{}, errAutoReplyRolloutClosed
+		return autoReplyLibrary{}, errAutoReplyRolloutClosed
 	}
 	version, compareVersion := item.Version, item.Version > 0
 	// 新客户端明确传入0时也保护首次保存；未传版本的旧客户端保持兼容。
@@ -185,57 +210,69 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 		version, compareVersion = expectedVersion[0], true
 	}
 	if compareVersion && version != currentVersion {
-		return PositionAutoReplyConfig{}, newAutoReplyValidationError("岗位配置刚刚有更新，请重新打开设置后再保存")
+		return autoReplyLibrary{}, newAutoReplyValidationError("岗位配置刚刚有更新，请重新打开设置后再保存")
 	}
 	// 同公司改写对外说明时按数据库现有问答核对，切换公司会清空原问答，不受旧内容限制。
-	if previousCompany == item.CompanyProfileID && strings.TrimSpace(item.PositionDescription) != previousDescription && len(previousFAQ) > 0 {
+	if answers != nil {
+		if err = validateCustomFAQSize(item.PositionDescription, answers, ""); err != nil {
+			return autoReplyLibrary{}, err
+		}
+	} else if previousCompany == item.CompanyProfileID && strings.TrimSpace(item.PositionDescription) != previousDescription && len(previousFAQ) > 0 {
 		var answers map[string]string
 		if err = json.Unmarshal(previousFAQ, &answers); err != nil {
-			return PositionAutoReplyConfig{}, err
+			return autoReplyLibrary{}, err
 		}
 		if err = validateCustomFAQSize(item.PositionDescription, answers, ""); err != nil {
-			return PositionAutoReplyConfig{}, err
+			return autoReplyLibrary{}, err
 		}
 	}
 	// 与管理员更新使用同一行锁，避免基于旧默认值保存覆盖。
 	var rawLibrary string
 	if err = tx.QueryRowContext(ctx, `SELECT config_value::text FROM system_configs WHERE config_key=$1 AND enabled FOR SHARE`, autoReplyLibraryKey).Scan(&rawLibrary); err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
 	lib, err := parseAutoReplyLibrary(rawLibrary)
 	if err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
-	if item.PhrasesVersion != "" && item.PhrasesVersion != lib.revision() {
-		return PositionAutoReplyConfig{}, errAutoReplyLibraryConflict
+	if (answers != nil || item.PhrasesVersion != "") && item.PhrasesVersion != lib.revision() {
+		return autoReplyLibrary{}, errAutoReplyLibraryConflict
 	}
 	var previous []ReplyPhrase
 	if len(previousJSON) > 0 {
 		if err = json.Unmarshal(previousJSON, &previous); err != nil {
-			return PositionAutoReplyConfig{}, err
+			return autoReplyLibrary{}, err
 		}
 	}
 	item.ResumeRequestMessage = legacyResumeMessage
 	if err = prepareReplyOverrides(&item, previous, lib); err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
 	overrides, err := json.Marshal(item.PhraseOverrides)
 	if err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
 	if err = preserveAutoReplyConditionIDs(ctx, tx, &item); err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
+	}
+	var rawAnswers any
+	if answers != nil {
+		raw, marshalErr := json.Marshal(answers)
+		if marshalErr != nil {
+			return autoReplyLibrary{}, marshalErr
+		}
+		rawAnswers = string(raw)
 	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO position_auto_reply_configs (
 			position_id, tenant_id, company_profile_id, enabled, position_description,
 			resume_request_message, poll_interval_seconds, max_threads_per_checkpoint,
-			version, updated_by_user_id, phrase_overrides
-		) VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,1,$9,$10::jsonb)
+			version, updated_by_user_id, phrase_overrides, faq_answers
+		) VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,1,$9,$10::jsonb,COALESCE($11::jsonb,'{}'::jsonb))
 		ON CONFLICT (position_id) DO UPDATE SET
 			tenant_id=EXCLUDED.tenant_id,
 			company_profile_id=EXCLUDED.company_profile_id,
-			faq_answers=CASE WHEN position_auto_reply_configs.company_profile_id IS DISTINCT FROM EXCLUDED.company_profile_id THEN '{}'::jsonb ELSE position_auto_reply_configs.faq_answers END,
+			faq_answers=COALESCE($11::jsonb, CASE WHEN position_auto_reply_configs.company_profile_id IS DISTINCT FROM EXCLUDED.company_profile_id THEN '{}'::jsonb ELSE position_auto_reply_configs.faq_answers END),
 			enabled=EXCLUDED.enabled,
 			position_description=EXCLUDED.position_description,
 			resume_request_message=EXCLUDED.resume_request_message,
@@ -247,12 +284,12 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 			updated_at=now()
 	`, item.PositionID, item.TenantID, item.CompanyProfileID, item.Enabled,
 		strings.TrimSpace(item.PositionDescription), strings.TrimSpace(item.ResumeRequestMessage),
-		item.PollIntervalSeconds, item.MaxThreadsPerCheckpoint, userID, string(overrides))
+		item.PollIntervalSeconds, item.MaxThreadsPerCheckpoint, userID, string(overrides), rawAnswers)
 	if err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM position_reply_conditions WHERE position_id=$1`, item.PositionID); err != nil {
-		return PositionAutoReplyConfig{}, err
+		return autoReplyLibrary{}, err
 	}
 	for index, condition := range item.Conditions {
 		condition.SortOrder = index
@@ -272,17 +309,10 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 		`, item.TenantID, item.PositionID, condition.Type, strings.TrimSpace(condition.Content),
 			normalizeAutoReplyDedupeKey(condition.Content), index, condition.Enabled, userID, condition.ID, createdBy, createdAt)
 		if err != nil {
-			return PositionAutoReplyConfig{}, err
+			return autoReplyLibrary{}, err
 		}
 	}
-	if err = tx.Commit(); err != nil {
-		return PositionAutoReplyConfig{}, err
-	}
-	saved, err := s.GetPositionAutoReplyConfig(ctx, item.TenantID, item.PositionID)
-	if err == nil {
-		applyReplyLibrary(&saved, lib)
-	}
-	return saved, err
+	return lib, nil
 }
 
 // preserveAutoReplyConditionIDs 保留当前岗位条件的稳定编号，兼容未提交编号的旧客户端，拒绝外部或重复编号。

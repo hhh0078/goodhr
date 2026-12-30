@@ -2,7 +2,8 @@
 "use client";
 import { Alert, Badge, Button, Empty, Input, Select, Skeleton, Tooltip } from "antd";
 import {
-  BankOutlined,
+  RobotOutlined,
+  SearchOutlined,
   CheckCircleFilled,
   PlusOutlined,
   SettingOutlined,
@@ -24,7 +25,9 @@ import {
 import {
   answeredQuestions,
   jobChanges,
-  loadReplyJobs,
+  loadReplyDesk,
+  companyChanges,
+  type ReplyLibrary,
   platformLabels,
   type ReplyJob,
   type ReplyPlan,
@@ -38,6 +41,9 @@ import PositionReplyCompanies from "./PositionReplyCompanies";
 import ReplyMailbox from "./ReplyMailbox";
 import ReplySupplements from "./ReplySupplements";
 import { ReplyQuestionsEditor } from "./ReplyQuestionsEditor";
+import { ReplyCompanyFields, ReplyJobFields } from "./ReplyDraftFields";
+import ReplyAssistant, { type DraftView } from "./ReplyAssistant";
+import desk from "./reply-desk.module.css";
 import styles from "./reply-workspace.module.css";
 
 type Props = {
@@ -83,6 +89,14 @@ export default function ReplyWorkspace({
   const [jobs, setJobs] = useState<ReplyJob[]>([]);
   const [saved, setSaved] = useState<ReplyJob[]>([]);
   const [companies, setCompanies] = useState<CompanyProfile[]>([]);
+  const [savedCompanies, setSavedCompanies] = useState<CompanyProfile[]>([]);
+  const [library, setLibrary] = useState<ReplyLibrary>();
+  const [admin, setAdmin] = useState(false);
+  const [panel, setPanel] = useState("faq");
+  const [chat, setChat] = useState(true);
+  const [aiBusy, setAIBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const scroll = useRef<HTMLDivElement>(null);
   const [firstName, setFirstName] = useState("");
   const [company, setCompany] = useState("");
   const [platform, setPlatform] = useState("");
@@ -99,8 +113,11 @@ export default function ReplyWorkspace({
   const operation = useRef(false);
   const alive = useRef(true);
   const generation = useRef(0);
-  const dirty = jobs !== saved && JSON.stringify(jobChanges(jobs)) !== JSON.stringify(jobChanges(saved));
-  const locked = busy || running || saving || loading || !!loadError;
+  const changedCompanies = companyChanges(companies, savedCompanies);
+  const dirty =
+    changedCompanies.length > 0 ||
+    (jobs !== saved && JSON.stringify(jobChanges(jobs)) !== JSON.stringify(jobChanges(saved)));
+  const locked = aiBusy || busy || running || saving || loading || !!loadError;
   const platforms = Array.from(new Set(jobs.map((j) => j.platform_id)));
   const current = jobs.filter((j) => j.platform_id === platform);
   const available = current.filter((j) => !j.company_profile_id || j.company_profile_id === company);
@@ -108,8 +125,8 @@ export default function ReplyWorkspace({
   const selected = available.filter((j) => j.enabled && j.company_profile_id === company);
   const outside = chosen.length - selected.length;
   const companyNames = Object.fromEntries(companies.map((c) => [c.id, c.name]));
-  const preferences = useRef({ platform: "", company: "" });
-  preferences.current = { platform, company };
+  const preferences = useRef({ platform: "", company: "", focus: "", companyName: "" });
+  preferences.current = { platform, company, focus: focusID, companyName: companyNames[company]?.trim() || "" };
   const previousRevision = useRef(revision);
   const [outdated, setOutdated] = useState(false);
 
@@ -120,15 +137,19 @@ export default function ReplyWorkspace({
     setLoading(true);
     setLoadError("");
     try {
-      const [rows, profiles] = await Promise.all([loadReplyJobs(), loadCompanyProfiles()]);
+      const [{ rows, library, admin }, profiles] = await Promise.all([loadReplyDesk(), loadCompanyProfiles()]);
       if (seq !== generation.current || !alive.current || !token || token !== getToken()) return;
       const params = new URLSearchParams(window.location.search);
-      const focused = rows.find((j) => j.id === params.get("position"));
+      const focused = rows.find(
+        (j) => j.id === (preferences.current.platform ? preferences.current.focus : params.get("position")),
+      );
       const prior = preferences.current;
       const initial =
         rows.find((j) => j.platform_id === prior.platform) || focused || rows.find((j) => j.enabled) || rows[0];
       const companyID =
-        profiles.find((c) => c.id === prior.company)?.id ||
+        profiles.find(
+          (c) => c.id === prior.company || (prior.company.startsWith("new_") && c.name === prior.companyName),
+        )?.id ||
         focused?.company_profile_id ||
         rows.find((j) => j.platform_id === initial?.platform_id && j.enabled)?.company_profile_id ||
         initial?.company_profile_id ||
@@ -137,6 +158,9 @@ export default function ReplyWorkspace({
       setPlatform(initial?.platform_id || "");
       setCompany(companyID);
       setCompanies(profiles);
+      setSavedCompanies(profiles);
+      setLibrary(library);
+      setAdmin(admin);
       setFocusID(focused?.id || "");
       setJobs(rows);
       setSaved(rows);
@@ -152,6 +176,7 @@ export default function ReplyWorkspace({
   }, []);
   useEffect(() => {
     alive.current = true;
+    setChat(!window.matchMedia("(max-width: 1100px)").matches);
     if (standalone && new URLSearchParams(location.search).get("tab") === "shared") setTab("shared");
     void reload();
     return () => {
@@ -176,15 +201,14 @@ export default function ReplyWorkspace({
     window.addEventListener("beforeunload", leave);
     return () => window.removeEventListener("beforeunload", leave);
   }, [dirty, saving, onDirty]);
-  /** changePlatform 跨平台前明确处理尚未保存的草稿。 */
-  async function changePlatform(next: string) {
-    if (dirty && !(await confirm("切换招聘平台？", "当前修改还没有保存，继续切换会放弃这些修改。"))) return;
-    setJobs(saved);
-    setConflict(false);
+  /** changePlatform 保留跨平台草稿，切换后默认显示当前公司的勾选范围。 */
+  function changePlatform(next: string) {
     setPlatform(next);
+    setFocusID("");
+    setSearch("");
     setCompany(
-      saved.find((j) => j.platform_id === next && j.enabled)?.company_profile_id ||
-        saved.find((j) => j.platform_id === next && j.company_profile_id)?.company_profile_id ||
+      jobs.find((j) => j.platform_id === next && j.enabled)?.company_profile_id ||
+        jobs.find((j) => j.platform_id === next && j.company_profile_id)?.company_profile_id ||
         company,
     );
   }
@@ -198,6 +222,7 @@ export default function ReplyWorkspace({
       const profile = await saveCompanyProfile({ ...emptyCompanyProfile(), name: firstName.trim() });
       if (!alive.current || token !== getToken()) return;
       setCompanies([profile]);
+      setSavedCompanies([profile]);
       setCompany(profile.id);
       setFirstName("");
       notify("公司已保存，选好岗位就能填答案了。", "success");
@@ -212,7 +237,7 @@ export default function ReplyWorkspace({
   function select(ids: string[], value: boolean) {
     if (locked) return;
     if (!company) {
-      setManage(true);
+      setPanel("company");
       return;
     }
     setJobs(
@@ -226,7 +251,36 @@ export default function ReplyWorkspace({
   }
   /** save 保存操作不触发招聘动作；启动前一律以重读到的实际范围生成确认清单。 */
   async function save(review: boolean) {
-    if (operation.current || locked || !platform) return;
+    if (operation.current || locked || (!platform && !changedCompanies.length)) return;
+    const deleted = changedCompanies.filter((c) => c.deleted).map((c) => c.name);
+    const moved = jobs
+      .filter((j) => {
+        const c = saved.find((k) => j.id === k.id)?.company_profile_id;
+        return c && c !== j.company_profile_id;
+      })
+      .map((j) => j.name);
+    if (
+      (deleted.length || moved.length) &&
+      !(await confirm(
+        "核对公司资料",
+        [
+          deleted.length ? "将删除公司档案「" + deleted.join("、") + "」。" : "",
+          moved.length
+            ? "将更换「" +
+              moved.join("、") +
+              "」的公司，原问答会清空。请核对新问答和保留的岗位说明、话术与条件。"
+            : "",
+        ].join(""),
+      ))
+    )
+      return;
+    const others = platforms.filter(
+      (p) =>
+        p !== platform &&
+        jobs.some(
+          (j) => j.platform_id === p && JSON.stringify(j) !== JSON.stringify(saved.find((o) => o.id === j.id)),
+        ),
+    );
     if (review && (!chosen.length || chosen.some((j) => !companyNames[j.company_profile_id]))) {
       notify("请先选好公司和岗位。", "warning");
       return;
@@ -238,7 +292,15 @@ export default function ReplyWorkspace({
       if (dirty)
         await cloudRequest("/api/auto-reply/workspace", {
           method: "PUT",
-          body: { platform_id: platform, jobs: jobChanges(current) },
+          body: {
+            platform_id: platform,
+            jobs: jobChanges(
+              jobs.filter((j) => j.platform_id === platform || others.includes(j.platform_id)),
+              saved,
+            ),
+            ...(others.length ? { other_platforms: others } : {}),
+            ...(changedCompanies.length ? { companies: changedCompanies } : {}),
+          },
         });
       if (!alive.current || token !== getToken()) return;
       if (dirty) onConfigured?.();
@@ -251,7 +313,17 @@ export default function ReplyWorkspace({
       const actual = data.rows.filter((j) => j.platform_id === platform && j.enabled);
       if (
         actual.length !== chosen.length ||
-        actual.some((j) => !chosen.some((k) => k.id === j.id && k.company_profile_id === j.company_profile_id))
+        actual.some(
+          (j) =>
+            !chosen.some(
+              (k) =>
+                k.id === j.id &&
+                (k.company_profile_id === j.company_profile_id ||
+                  (k.company_profile_id.startsWith("new_") &&
+                    companyNames[k.company_profile_id]?.trim() ===
+                      data.profiles.find((c) => c.id === j.company_profile_id)?.name)),
+            ),
+        )
       ) {
         notify("岗位范围有更新，请核对后再继续。", "warning");
         return;
@@ -271,7 +343,67 @@ export default function ReplyWorkspace({
   }
   /** reset 仅在 HR 确认后丢弃本地修改并重新载入。 */
   async function reset() {
-    if (!dirty || (await confirm("重新载入设置？", "重新载入会放弃当前未保存的答案。"))) await reload();
+    if (!dirty || (await confirm("重新载入设置？", "重新载入会放弃当前未保存的全部修改。"))) await reload();
+  }
+  const focused = available.find((j) => j.id === focusID);
+  const editor = focused || selected[0] || available[0];
+  const individual = panel === "phrases" || panel === "settings";
+  const target = focused || (!selected.length ? editor : undefined);
+  const editJobs = target && !target.enabled ? [target] : selected;
+  const view = { jobs, companies, company, platform, focus: (individual ? editor : target)?.id || "" };
+  const filtered = available.filter((j) => j.name.toLowerCase().includes(search.trim().toLowerCase()));
+  /** switchPanel 将助手和手动入口指向相同的编辑区域。 */
+  function switchPanel(next: string) {
+    if (next === "inbox") {
+      onInbox();
+      return;
+    }
+    if (next === "mail") {
+      setMail(true);
+      return;
+    }
+    if (next === "logs" || next === "shared") {
+      setTab(next);
+      return;
+    }
+    setTab("edit");
+    setPanel(next === "trial" ? "faq" : next);
+    requestAnimationFrame(() => {
+      if (next === "trial") scroll.current?.querySelector("aside")?.scrollIntoView({ block: "nearest" });
+      else if (scroll.current) scroll.current.scrollTop = 0;
+    });
+  }
+  /** applyDraft 只替换助手已核对的草稿和当前查看范围。 */
+  function applyDraft(next: DraftView, open: string) {
+    setJobs(next.jobs);
+    setCompanies(next.companies);
+    setCompany(next.company);
+    setPlatform(next.platform);
+    setFocusID(next.focus);
+    setSearch("");
+    switchPanel(open);
+    if (window.matchMedia("(max-width: 1100px)").matches) setChat(false);
+  }
+  /** bind 切换公司时清除上一家公司的常见问答，其他岗位不受影响。 */
+  function bind(id: string) {
+    if (!editor || editor.company_profile_id === id) return;
+    setJobs(
+      jobs.map((j) =>
+        j.id === editor.id
+          ? { ...j, company_profile_id: id, faq_answers: j.company_profile_id ? {} : j.faq_answers }
+          : j,
+      ),
+    );
+    setCompany(id);
+    setFocusID(editor.id);
+  }
+  /** updateAnswers 首次填写未勾选岗位时只绑定公司，不自动开启。 */
+  function updateAnswers(rows: ReplyJob[]) {
+    setJobs(
+      rows.map((j) =>
+        !j.company_profile_id && Object.keys(j.faq_answers).length ? { ...j, company_profile_id: company } : j,
+      ),
+    );
   }
   const count = summaryError ? "?" : (summary?.pending_count ?? "…");
   return (
@@ -284,25 +416,42 @@ export default function ReplyWorkspace({
           </span>
         </div>
         <div className={styles.tools}>
-          <Tooltip
-            title={
-              dirty
-                ? "先保存问答，再编辑话术"
-                : !available.length
-                  ? "当前公司没有可选岗位"
-                  : "按岗位查看和编辑沟通话术"
-            }
-          >
-            <Button
-              type="primary"
-              ghost
-              icon={<MessageOutlined aria-hidden />}
-              disabled={dirty || locked || !available.length}
-              onClick={() => setPhraseJob(available.find((j) => j.id === focusID) || selected[0] || available[0])}
+          {library ? (
+            tab === "edit" &&
+            !chat && (
+              <Button
+                type="primary"
+                aria-label="AI 设置助手"
+                icon={<RobotOutlined aria-hidden />}
+                onClick={() => setChat(true)}
+              >
+                AI 设置助手
+              </Button>
+            )
+          ) : (
+            <Tooltip
+              title={
+                dirty
+                  ? "先保存问答，再编辑话术"
+                  : !available.length
+                    ? "当前公司没有可选岗位"
+                    : "按岗位查看和编辑沟通话术"
+              }
             >
-              沟通话术
-            </Button>
-          </Tooltip>
+              <Button
+                type="primary"
+                ghost
+                icon={<MessageOutlined aria-hidden />}
+                disabled={dirty || locked || !available.length}
+                onClick={() =>
+                  setPhraseJob(available.find((j) => j.id === focusID) || selected[0] || available[0])
+                }
+              >
+                沟通话术
+              </Button>
+            </Tooltip>
+          )}
+
           <Button onClick={() => setMail(true)} icon={<MailOutlined />}>
             邮件提醒
           </Button>
@@ -349,72 +498,220 @@ export default function ReplyWorkspace({
           action={<Button onClick={() => void reset()}>重试</Button>}
         />
       )}
-      {tab === "logs" ? (
-        <div className={styles.section}>{logs}</div>
-      ) : tab === "shared" ? (
+      {tab === "logs" && <div className={styles.section}>{logs}</div>}
+      {tab === "shared" && (
         <ReplySupplements jobs={saved} locked={locked || dirty} refresh={() => void reload()} />
-      ) : (
-        <>
-          {loading && !jobs.length ? (
-            <Skeleton active />
-          ) : !jobs.length && !loadError ? (
-            <div className={styles.section}>
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="还没有可回复的岗位。先建一个开放招聘的岗位，我就能帮你回消息了。"
+      )}
+      <div hidden={tab !== "edit"} className={desk.split} data-chat={!!library && chat}>
+        {loading && !jobs.length ? (
+          <Skeleton active />
+        ) : !jobs.length && !loadError && panel !== "company" ? (
+          <div className={styles.section}>
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="还没有可回复的岗位。先建一个开放招聘的岗位，我就能帮你回消息了。"
+            >
+              <Button
+                type="primary"
+                icon={<PlusOutlined aria-hidden />}
+                onClick={() => router.push("/admin/positions")}
               >
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined aria-hidden />}
-                  onClick={() => router.push("/admin/positions")}
-                >
-                  去岗位管理
-                </Button>
-              </Empty>
-              <p>支持 BOSS直聘、猎聘企业端、猎聘猎头端和智联招聘。</p>
-            </div>
-          ) : (
-            jobs.length > 0 && (
-              <>
-                <section className={styles.section}>
-                  <div className={styles.between}>
-                    <h3>哪些岗位交给我回复？</h3>
-                    <div className={styles.tools}>
-                      {platforms.length === 1 ? (
-                        <span className={styles.platform}>{platformLabels[platform]}</span>
-                      ) : (
-                        <Select
-                          aria-label="招聘平台"
-                          className={styles.picker}
-                          value={platform}
-                          disabled={locked}
-                          onChange={(v) => void changePlatform(v)}
-                          options={platforms.map((p) => ({ value: p, label: platformLabels[p] }))}
-                        />
-                      )}
-                      {companies.length > 0 && (
-                        <Select
-                          className={styles.picker}
-                          aria-label="所属公司"
-                          placeholder="选择公司"
-                          value={company || undefined}
-                          disabled={saving || loading}
-                          onChange={setCompany}
-                          options={companies.map((c) => ({ value: c.id, label: c.name }))}
-                        />
-                      )}
-                      {companies.length > 0 && (
-                        <Button
-                          icon={<BankOutlined aria-hidden />}
-                          disabled={locked || dirty}
-                          onClick={() => setManage(true)}
+                去岗位管理
+              </Button>
+            </Empty>
+            <p>支持 BOSS直聘、猎聘企业端、猎聘猎头端和智联招聘。</p>
+            {library && <Button onClick={() => switchPanel("company")}>先填写公司资料</Button>}
+          </div>
+        ) : (
+          <div className={desk.main}>
+            <div className={desk.edit}>
+              <nav className={desk.rail} aria-label="自动回复岗位">
+                <div className={desk.row}>
+                  <strong>回复岗位</strong>
+                  {available.length > 1 && (
+                    <Button
+                      type="link"
+                      size="small"
+                      disabled={locked || !company}
+                      onClick={() => {
+                        setFocusID("");
+                        select(
+                          available.map((j) => j.id),
+                          selected.length !== available.length,
+                        );
+                      }}
+                    >
+                      {selected.length === available.length ? "取消全选" : "全选本公司"}
+                    </Button>
+                  )}
+                </div>
+                {platforms.length > 0 && (
+                  <Select
+                    aria-label="招聘平台"
+                    value={platform}
+                    disabled={aiBusy || saving || loading}
+                    onChange={changePlatform}
+                    options={platforms.map((p) => ({ value: p, label: platformLabels[p] }))}
+                  />
+                )}
+                {!!companies.length && (
+                  <Select
+                    aria-label="所属公司"
+                    placeholder="选择公司"
+                    disabled={aiBusy || saving || loading}
+                    value={company || undefined}
+                    onChange={(id) => {
+                      setCompany(id);
+                      setFocusID("");
+                      setSearch("");
+                    }}
+                    options={companies.map((c) => ({ value: c.id, label: c.name || "新公司" }))}
+                  />
+                )}
+                {available.length > 5 && (
+                  <Input
+                    aria-label="搜索岗位"
+                    allowClear
+                    prefix={<SearchOutlined />}
+                    placeholder="搜索岗位"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                )}
+                <small>勾选参与回复，点名称编辑</small>
+                <div className={desk.list}>
+                  {selected.length > 1 && (
+                    <button
+                      type="button"
+                      className={desk.batch}
+                      aria-pressed={!focused && panel === "faq"}
+                      onClick={() => {
+                        setFocusID("");
+                        switchPanel("faq");
+                      }}
+                    >
+                      批量填写 · {selected.length} 个岗位
+                    </button>
+                  )}
+                  {filtered.map((j) => {
+                    const n = answeredQuestions(j.faq_answers).length;
+                    const status = n
+                      ? "已填 " + n + " 项常见问答"
+                      : j.position_description
+                        ? "已有岗位说明"
+                        : "还没填常见问答";
+                    return (
+                      <div
+                        key={j.id}
+                        data-active={
+                          panel !== "company" &&
+                          (individual
+                            ? editor?.id === j.id
+                            : target?.id === j.id ||
+                              (!focused && selected.length === 1 && selected[0].id === j.id))
+                        }
+                        className={desk.job}
+                      >
+                        <button
+                          className={desk.tick}
+                          type="button"
+                          disabled={locked || !companies.length}
+                          onClick={() => select([j.id], !j.enabled)}
+                          aria-pressed={j.enabled}
+                          aria-label={j.name + " " + status}
                         >
-                          公司资料
+                          {j.enabled ? <CheckCircleFilled /> : <span className={styles.circle} />}
+                        </button>
+                        <button
+                          type="button"
+                          className={desk.name}
+                          aria-label={"编辑岗位 " + j.name}
+                          title={j.name}
+                          onClick={() => {
+                            setFocusID(j.id);
+                            switchPanel(panel === "company" ? "faq" : panel);
+                          }}
+                        >
+                          <b>{j.name}</b>
+                          <small>{status}</small>
+                        </button>
+                        {!library && (
+                          <Button
+                            type="text"
+                            icon={<SettingOutlined />}
+                            aria-label={j.name + "高级设置"}
+                            disabled={locked || dirty}
+                            onClick={() => setAdvanced(j)}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!filtered.length && <small>{search ? "没找到这个岗位" : "这家公司暂无可选岗位"}</small>}
+                </div>
+              </nav>
+              <div className={desk.center}>
+                <div className={desk.panels}>
+                  {library &&
+                    [
+                      ["faq", "常见问答"],
+                      ["phrases", "沟通话术"],
+                      ["settings", "岗位设置"],
+                      ["company", "公司资料"],
+                    ].map(([key, title]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={panel === key}
+                        onClick={() => {
+                          if ((key === "settings" || key === "phrases") && editor) setFocusID(editor.id);
+                          switchPanel(key);
+                        }}
+                      >
+                        {title}
+                      </button>
+                    ))}
+                  {!library && companies.length > 0 && (
+                    <Button disabled={locked || dirty} onClick={() => setManage(true)}>
+                      公司资料
+                    </Button>
+                  )}
+                  {panel === "faq" && (
+                    <Button type="link" size="small" onClick={() => switchPanel("trial")}>
+                      预览试答
+                    </Button>
+                  )}
+                </div>
+                <div className={desk.content} ref={scroll}>
+                  {(conflict || outdated) && (
+                    <Alert
+                      type="warning"
+                      title="资料刚有更新，草稿还在。请核对后再保存。"
+                      action={
+                        <Button disabled={aiBusy} onClick={() => void reset()}>
+                          载入最新设置
                         </Button>
-                      )}
+                      }
+                    />
+                  )}
+                  {panel === "company" && library ? (
+                    <div inert={locked}>
+                      <ReplyCompanyFields
+                        rows={companies}
+                        id={company}
+                        inUse={jobs.some((j) => j.company_profile_id === company)}
+                        canDelete={admin}
+                        change={(rows, id) => {
+                          setCompanies(rows);
+                          setCompany(id);
+                          if (company !== id) {
+                            setFocusID("");
+                            setSearch("");
+                          }
+                        }}
+                      />
                     </div>
-                  </div>
-                  {companies.length === 0 ? (
+                  ) : !companies.length ? (
                     <div className={styles.first}>
                       <strong>先告诉我公司名称</strong>
                       <p>填一次就能给多个岗位用。公司地址和介绍可以稍后补充。</p>
@@ -440,146 +737,104 @@ export default function ReplyWorkspace({
                         </Button>
                       </div>
                     </div>
+                  ) : individual && library && editor?.settings ? (
+                    <div inert={locked} key={editor.id}>
+                      <div className={desk.context}>正在编辑 · {editor.name}</div>
+                      <ReplyJobFields
+                        job={editor}
+                        library={library}
+                        companies={companies}
+                        phrases={panel === "phrases"}
+                        bind={bind}
+                        change={(next) => setJobs(jobs.map((j) => (j.id === next.id ? next : j)))}
+                      />
+                    </div>
+                  ) : !available.length ? (
+                    <Empty description="换家公司，或先添加招聘岗位。" />
                   ) : (
-                    <div className={styles.between}>
-                      <p>
-                        {!available.length
-                          ? "这家公司在该平台没有可选岗位。换家公司看看。"
-                          : "选中后统一填答案，有例外可以单独改。保存不会发消息。"}
-                      </p>
-                      {available.length > 1 && (
-                        <Button
-                          type="link"
-                          size="small"
-                          disabled={locked || !company}
-                          onClick={() =>
-                            select(
-                              available.map((j) => j.id),
-                              selected.length !== available.length,
-                            )
-                          }
-                        >
-                          {selected.length === available.length ? "取消全选" : "全选本公司"}
-                        </Button>
+                    <>
+                      {target && !target.enabled && (
+                        <div className={desk.context}>正在编辑「{target.name}」，勾选后才参与回复。</div>
                       )}
-                    </div>
+                      <ReplyQuestionsEditor
+                        key={platform + company}
+                        jobs={jobs}
+                        selected={editJobs}
+                        profile={library ? companies.find((c) => c.id === company) : undefined}
+                        change={updateAnswers}
+                        locked={locked || !editJobs.length}
+                        focusID={target?.id || ""}
+                        setScope={setFocusID}
+                      />
+                    </>
                   )}
-                  <div className={styles.tiles}>
-                    {available.map((j) => (
-                      <div className={styles.tile} key={j.id} data-chosen={j.enabled}>
-                        <button
-                          type="button"
-                          disabled={locked || !companies.length}
-                          aria-pressed={j.enabled}
-                          className={styles.job}
-                          onClick={() => select([j.id], !j.enabled)}
-                        >
-                          {j.enabled ? <CheckCircleFilled /> : <span className={styles.circle} />}
-                          <span>
-                            <b>{j.name}</b>
-                            <small>
-                              {answeredQuestions(j.faq_answers).length
-                                ? "已填 " + answeredQuestions(j.faq_answers).length + " 项常见问答"
-                                : j.position_description
-                                  ? "已有岗位说明"
-                                  : "还没填常见问答"}
-                            </small>
-                          </span>
-                        </button>
-                        <Tooltip title={dirty ? "请先保存设置" : "岗位说明、筛选条件与话术"}>
-                          <Button
-                            type="text"
-                            size="small"
-                            icon={<SettingOutlined aria-hidden />}
-                            aria-label={j.name + "高级设置"}
-                            disabled={locked || dirty}
-                            onClick={() => setAdvanced(j)}
-                          >
-                            高级
-                          </Button>
-                        </Tooltip>
-                      </div>
-                    ))}
-                  </div>
-                  {outside > 0 && (
-                    <div className={styles.sharedNote}>
-                      同平台还有 {outside} 个已选岗位，一起参与回复。
-                      {chosen
-                        .filter((j) => j.company_profile_id !== company)
-                        .map((j) => (
-                          <Button
-                            key={j.id}
-                            type="link"
-                            size="small"
-                            onClick={() => setCompany(j.company_profile_id)}
-                          >
-                            {companyNames[j.company_profile_id]} · {j.name}
-                          </Button>
-                        ))}
-                    </div>
+                </div>
+              </div>
+            </div>
+            {!running && (
+              <footer className={desk.foot}>
+                <div>
+                  <b>
+                    已选 {chosen.length} 个岗位{outside > 0 ? "（含其他公司 " + outside + " 个）" : ""}
+                  </b>
+                  <p>
+                    {!agentBase
+                      ? "可以先保存，启动时需要连接本地程序。"
+                      : dirty
+                        ? "还有修改未保存，下一步会先保存设置。"
+                        : "确认前不会给候选人发消息。"}
+                  </p>
+                </div>
+                <div className={styles.tools}>
+                  {dirty && (
+                    <Button type="text" disabled={locked} onClick={() => void reset()}>
+                      撤销修改
+                    </Button>
                   )}
-                </section>
-                <ReplyQuestionsEditor
-                  key={platform + company}
-                  jobs={jobs}
-                  selected={selected}
-                  change={setJobs}
-                  locked={locked || !selected.length}
-                  focusID={focusID}
-                />
-                {(conflict || outdated) && (
-                  <Alert
-                    type="warning"
-                    title="资料刚有更新，草稿还在。请核对后再保存。"
-                    action={<Button onClick={() => void reset()}>载入最新设置</Button>}
-                  />
-                )}
-                {!running && (
-                  <footer className={styles.footer}>
-                    <div>
-                      <b>已选 {chosen.length} 个岗位</b>
-                      <p>
-                        {!agentBase
-                          ? "可以先保存，启动时需要连接本地程序。"
-                          : dirty
-                            ? "还有修改未保存，下一步会先保存设置。"
-                            : "确认前不会给候选人发消息。"}
-                      </p>
-                    </div>
-                    <div className={styles.tools}>
-                      {dirty && (
-                        <Button type="text" disabled={locked} onClick={() => void reset()}>
-                          撤销修改
-                        </Button>
-                      )}
-                      <Button
-                        aria-label="保存设置"
-                        disabled={!dirty || locked}
-                        loading={saving}
-                        onClick={() => void save(false)}
-                      >
-                        保存设置
-                      </Button>
-                      <Button
-                        type="primary"
-                        aria-label="开始自动回复"
-                        icon={<PlayCircleOutlined />}
-                        disabled={!chosen.length || locked || !ready || !agentBase}
-                        loading={busy || saving}
-                        onClick={() => void save(true)}
-                      >
-                        下一步，确认启动
-                      </Button>
-                    </div>
-                  </footer>
-                )}
-              </>
-            )
-          )}
-        </>
-      )}
+                  <Button
+                    type={dirty ? "primary" : "default"}
+                    aria-label="保存设置"
+                    disabled={!dirty || locked}
+                    loading={saving}
+                    onClick={() => void save(false)}
+                  >
+                    保存设置
+                  </Button>
+                  <Button
+                    type={dirty ? "default" : "primary"}
+                    aria-label="开始自动回复"
+                    icon={<PlayCircleOutlined />}
+                    disabled={!chosen.length || locked || !ready || !agentBase}
+                    loading={busy || saving}
+                    onClick={() => void save(true)}
+                  >
+                    下一步，确认启动
+                  </Button>
+                </div>
+              </footer>
+            )}
+          </div>
+        )}
+        {library && (
+          <ReplyAssistant
+            visible={chat}
+            view={view}
+            pending={aiBusy}
+            setPending={setAIBusy}
+            locked={locked}
+            close={() => setChat(false)}
+            apply={applyDraft}
+          />
+        )}
+      </div>
       <AutoReplyTestNotice compact />
-      <AdminDialog open={manage} title="公司资料" cancelText="完成" maxWidth="md" onClose={() => setManage(false)}>
+      <AdminDialog
+        open={manage}
+        title="公司资料"
+        cancelText="完成"
+        maxWidth="md"
+        onClose={() => setManage(false)}
+      >
         {manage && (
           <PositionReplyCompanies
             profiles={companies}
@@ -593,6 +848,7 @@ export default function ReplyWorkspace({
             onProfiles={(list) => {
               const added = list.find((c) => !companies.some((old) => old.id === c.id));
               setCompanies(list);
+              setSavedCompanies(list);
               if (added) {
                 setCompany(added.id);
                 setManage(false);

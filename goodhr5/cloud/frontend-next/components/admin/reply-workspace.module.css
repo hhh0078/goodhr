@@ -15,7 +15,7 @@
 .workspace {
   font-size: 13px;
   color: var(--goodhr-text);
-  max-width: 1260px;
+  max-width: none;
   margin-inline: auto;
   container-type: inline-size;
   padding-bottom: 4px;
@@ -212,14 +212,13 @@
 }
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(310px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
-.side {
-  position: sticky;
-  top: 12px;
-}
+.workspace .columns > .section,.workspace .side > .section{border:0;border-radius:0}
+.workspace .side > .section {border-top:1px solid var(--goodhr-border)}
+.side{position:static}
 .side h3 :global(.anticon) {
   color: var(--goodhr-primary);
 }

@@ -18,7 +18,21 @@ export function replyStatusText(message?: string) {
   }
 }
 
+import type { PositionAutoReplyConfig, ReplyPhrase, CompanyProfile } from "./auto-reply";
+
+export type DraftCompany = Omit<CompanyProfile, "confirmed_facts"> & { deleted?: boolean };
+export type ReplyLibrary = { phrases: ReplyPhrase[]; condition_options: string[] };
+export type ReplySettings = Pick<
+  PositionAutoReplyConfig,
+  | "position_description"
+  | "poll_interval_seconds"
+  | "max_threads_per_checkpoint"
+  | "conditions"
+  | "phrases_version"
+  | "phrase_overrides"
+>;
 export type ReplyJob = {
+  settings?: ReplySettings;
   id: string;
   name: string;
   platform_id: string;
@@ -84,26 +98,84 @@ export function answeredQuestions(answers: ReplyJob["faq_answers"]) {
 
 /** loadReplyJobs 只接收完整的本人岗位记录，残缺的列表不能被当成全量保存。 */
 export async function loadReplyJobs(): Promise<ReplyJob[]> {
-  const data = await cloudRequest("/api/auto-reply/workspace");
+  return checkedJobs(await cloudRequest("/api/auto-reply/workspace"));
+}
+
+/** loadReplyDesk 只在编辑时加载全部设置，启动核验沿用原轻量接口。 */
+export async function loadReplyDesk() {
+  const data = await cloudRequest("/api/auto-reply/workspace?details=1");
+  const rows = checkedJobs(data);
+  if (
+    data.library &&
+    rows.some(
+      (j) =>
+        !j.settings?.phrases_version ||
+        !Array.isArray(j.settings.phrase_overrides) ||
+        !Array.isArray(j.settings.conditions),
+    )
+  )
+    throw new Error("有岗位资料没有读完整，请重新加载。");
+  return { rows, library: data.library as ReplyLibrary | undefined, admin: data.can_delete_company === true };
+}
+
+/** checkedJobs 排除未开放平台，拒绝缺失版本和问答的数据。 */
+function checkedJobs(data: { jobs: ReplyJob[] }): ReplyJob[] {
   if (
     !Array.isArray(data?.jobs) ||
     data.jobs.some(
-      (j: ReplyJob) => !j?.id || !Number.isInteger(j.version) || typeof j.enabled !== "boolean" || !j.faq_answers,
+      (j: ReplyJob) =>
+        !j?.id || !Number.isInteger(j.version) || typeof j.enabled !== "boolean" || !j.faq_answers,
     )
   )
     throw new Error("岗位没读完整，请重试。");
   return data.jobs.filter((j: ReplyJob) => isAutoReplyPlatformSupported(j.platform_id));
 }
 
-/** jobChanges 只提交可编辑字段，原说明、条件、话术由各自的编辑器维护。 */
-export function jobChanges(jobs: ReplyJob[]) {
-  return jobs.map(({ id, version, company_profile_id, enabled, faq_answers }) => ({
-    id,
-    version,
-    company_profile_id,
-    enabled,
-    faq_answers,
-  }));
+/** jobChanges 只传编辑字段。未改动高级设置时，不重写条件或话术。 */
+export function jobChanges(jobs: ReplyJob[], original: ReplyJob[] = []) {
+  const previous = new Map(original.map((j) => [j.id, j]));
+  return jobs.map(({ id, version, company_profile_id, enabled, faq_answers, settings }) => {
+    const before = previous.get(id);
+    const from = before?.company_profile_id;
+    const rebind = from && from !== company_profile_id;
+    return {
+      id,
+      version,
+      company_profile_id,
+      enabled,
+      faq_answers,
+      ...(rebind ? { rebind_from: from } : {}),
+      ...(settings && (rebind || JSON.stringify(settings) !== JSON.stringify(before?.settings))
+        ? { settings }
+        : {}),
+    };
+  });
+}
+
+/** companyFields 限定可修改的公司资料，不带历史消息与内部字段。 */
+export function companyFields({
+  id,
+  name,
+  address,
+  contact,
+  overview,
+  extra_info,
+  updated_at,
+}: CompanyProfile): DraftCompany {
+  return { id, name, address, contact, overview, extra_info, updated_at };
+}
+
+/** companyChanges 仅生成增量，避免覆盖未改动的共享资料。 */
+export function companyChanges(rows: CompanyProfile[], original: CompanyProfile[]): DraftCompany[] {
+  return [
+    ...rows.map(companyFields).filter((c) => {
+      const o = original.find((i) => i.id === c.id);
+      return !o || JSON.stringify(c) !== JSON.stringify(companyFields(o));
+    }),
+    ...original
+      .filter((c) => !rows.some((i) => i.id === c.id))
+      .map((c) => ({ ...companyFields(c), deleted: true })),
+  ];
 }
 
 /** verifyReplyPlan 清空日志前再次核对本人岗位、版本和当前招聘浏览器的域名，不读取招聘页面内容。 */

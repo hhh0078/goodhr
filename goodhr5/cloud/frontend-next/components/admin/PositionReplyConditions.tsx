@@ -10,6 +10,7 @@ import styles from "./position-auto-reply.module.css";
 
 const typeOptions = [{ value: "required", label: "必须满足" }, { value: "confirm", label: "需要确认" }, { value: "bonus", label: "加分项" }];
 type Props = {
+  editable?: boolean;
   positionID: string;
   requirement: string;
   description: string;
@@ -28,7 +29,7 @@ function rawConditionOptions(requirement: string): ConditionSuggestion[] {
 }
 
 /** PositionReplyConditions 把生成结果留在选择区，等待 HR 勾选；关闭或切岗会取消本次生成。 */
-export default function PositionReplyConditions({ positionID, requirement, description, conditions, presets, onChange }: Props) {
+export default function PositionReplyConditions({ editable,positionID, requirement, description, conditions, presets, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<ConditionSuggestion[] | null>(null);
@@ -84,7 +85,7 @@ export default function PositionReplyConditions({ positionID, requirement, descr
       <Button icon={open ? <DownOutlined /> : <PlusOutlined />} aria-expanded={open} onClick={() => setOpen(!open)}>添加条件</Button>
       <Button icon={<ThunderboltOutlined />} loading={generating} aria-busy={generating} onClick={() => void generate()}>根据 AI 生成</Button>
     </Flex></div>
-    {chosen.length ? <div className={styles.selectedConditions}>{chosen.map(row =>
+    {editable?null:chosen.length ? <div className={styles.selectedConditions}>{chosen.map(row =>
       <div key={conditionContentKey(row.content)} className={styles.conditionRow}>
         <Checkbox checked onChange={() => toggle(row, false)}>{row.content}</Checkbox>
         <Select aria-label={row.content + "的条件类型"} value={row.type} options={typeOptions}

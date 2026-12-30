@@ -1,18 +1,13 @@
 /** 本文件负责常见问答的批量填写、单岗例外、同公司填空和与真实会话隔离的试答。 */
 "use client";
 import { Alert, Button, Flex, Input, Select } from "antd";
-import {
-  CopyOutlined,
-  DownOutlined,
-  UpOutlined,
-  MessageOutlined,
-  SendOutlined,
-  CheckOutlined,
-} from "@ant-design/icons";
+import { CopyOutlined, MessageOutlined, SendOutlined, CheckOutlined } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
 import { cloudRequest, getToken } from "@/lib/admin-api";
 import CustomReplyQuestions from "./CustomReplyQuestions";
 import {
+  companyFields,
+  type DraftCompany,
   customPrefix,
   customQuestions,
   questionID,
@@ -27,18 +22,29 @@ import styles from "./reply-workspace.module.css";
 type EditorProps = {
   jobs: ReplyJob[];
   selected: ReplyJob[];
+  profile?: DraftCompany;
   locked: boolean;
   change: (next: ReplyJob[]) => void;
   focusID: string;
+  setScope: (id: string) => void;
 };
 
 /** ReplyQuestionsEditor 单项不同值不隐式覆盖，整组编辑时默认只补齐空白。 */
-export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }: EditorProps) {
+export function ReplyQuestionsEditor({
+  jobs,
+  selected,
+  locked,
+  change,
+  focusID,
+  setScope,
+  profile,
+}: EditorProps) {
   const { notify, confirm } = useAdmin();
-  const [scope, setScope] = useState("");
+  const scope = focusID;
   const [source, setSource] = useState("");
-  const [more, setMore] = useState(false);
+
   const [custom, setCustom] = useState<string[]>([]);
+  const preview = useRef<HTMLElement>(null);
   const [sample, setSample] = useState("rest");
   const [trial, setTrial] = useState(focusID);
   const individual = selected.find((j) => j.id === scope);
@@ -78,7 +84,8 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
     let count = 0,
       skipped = 0;
     const next = jobs.map((j) => {
-      if (j.id === from.id || !editing.includes(j) || j.company_profile_id !== from.company_profile_id) return j;
+      if (j.id === from.id || !editing.includes(j) || j.company_profile_id !== from.company_profile_id)
+        return j;
       const faq_answers = { ...j.faq_answers };
       const keys = customQuestions(faq_answers);
       for (const [key, value] of Object.entries(from.faq_answers)) {
@@ -102,7 +109,10 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
     });
     if (count) change(next);
     if (skipped)
-      return notify("已补齐 " + count + " 处。每个岗位最多 30 道自定义题，跳过 " + skipped + " 处。", "warning");
+      return notify(
+        "已补齐 " + count + " 处。每个岗位最多 30 道自定义题，跳过 " + skipped + " 处。",
+        "warning",
+      );
     notify(
       count ? "已补齐 " + count + " 处空白，原答案都保留了。" : "没有需要补的空白，原答案已保留。",
       count ? "success" : "info",
@@ -219,7 +229,10 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
           editing={editing}
           locked={locked}
           change={change}
-          preview={setSample}
+          preview={(key) => {
+            setSample(key);
+            preview.current?.scrollIntoView({ block: "nearest" });
+          }}
         >
           {selected.length > 1 ? (
             <Select
@@ -267,19 +280,10 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
             </Button>
           </div>
         )}
-        {!job && <p>先在上面选岗位。答案留空也没关系，拿不准的我会请你补充。</p>}
-        {replyFields.slice(0, 3).map(question)}
-        {more && replyFields.slice(3).map(question)}
-        <Button
-          type="text"
-          className={styles.more}
-          onClick={() => setMore(!more)}
-          icon={more ? <UpOutlined /> : <DownOutlined />}
-        >
-          {more ? "收起更多问题" : "更多问题 · 薪资、福利、面试等 12 项"}
-        </Button>
+        {!job && <p>先选一个岗位。答案留空也没关系，拿不准的我会请你补充。</p>}
+        {replyFields.map(question)}
       </section>
-      <aside className={styles.side}>
+      <aside ref={preview} className={styles.side}>
         <section className={styles.section}>
           <div className={styles.between}>
             <h3>
@@ -300,6 +304,7 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
           <ReplyTrial
             key={(job?.id || "empty") + ":" + scopeKey}
             job={job}
+            profile={profile}
             sample={sample}
             setSample={setSample}
           />
@@ -312,10 +317,12 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
 /** ReplyTrial 点击示例仅在本地预览，手动提问才调用试答接口，修改资料时废弃旧回答。 */
 function ReplyTrial({
   job,
+  profile,
   sample,
   setSample,
 }: {
   job?: ReplyJob;
+  profile?: DraftCompany;
   sample: string;
   setSample: (value: string) => void;
 }) {
@@ -324,7 +331,13 @@ function ReplyTrial({
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const ref = useRef<AbortController | null>(null);
-  const signature = JSON.stringify([job?.faq_answers, job?.version, sample]);
+  const signature = JSON.stringify([
+    job?.faq_answers,
+    job?.version,
+    job?.position_description,
+    profile,
+    sample,
+  ]);
   useEffect(() => {
     setResult(undefined);
     setPending(false);
@@ -348,7 +361,10 @@ function ReplyTrial({
         method: "POST",
         body: {
           version: job.version,
-          company_profile_id: job.company_profile_id,
+          company_profile_id: job.company_profile_id || profile?.id || "",
+          ...(profile
+            ? { profile: companyFields(profile), position_description: job.position_description }
+            : {}),
           faq_answers: job.faq_answers,
           question,
         },

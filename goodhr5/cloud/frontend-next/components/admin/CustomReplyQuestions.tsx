@@ -111,10 +111,22 @@ export default function CustomReplyQuestions({ jobs, editing, locked, change, pr
         const answer = mixed ? "" : values[0];
         return (
           <div className={styles.customRow} key={key}>
-            <button className={styles.customText} type="button" title="查看回复示例" onClick={() => preview(raw)}>
+            <button
+              className={styles.customText}
+              type="button"
+              title="查看回复示例"
+              onClick={() => preview(raw)}
+            >
               <strong>{label}</strong>
               {mixed ? (
-                <span className={styles.different}>各岗位答案不同</span>
+                <>
+                  <span className={styles.different}>各岗位答案不同</span>
+                  {editing.map((job, index) => (
+                    <span key={job.id}>
+                      {job.name} · {values[index] || "未填写"}
+                    </span>
+                  ))}
+                </>
               ) : answer ? (
                 <span>{answer}</span>
               ) : (
