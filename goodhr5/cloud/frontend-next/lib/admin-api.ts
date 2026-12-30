@@ -64,8 +64,8 @@ export function getToken() {
 }
 
 /** cloudRequest 统一请求云端接口并处理鉴权与错误。 */
-export async function cloudRequest(path: string, options: RequestOptions = {}) {
-  const { body, auth = true, headers, ...rest } = options;
+export async function cloudRequest(path: string, options: RequestOptions & { responseType?: "xlsx" } = {}) {
+  const { body, auth = true, headers, responseType, ...rest } = options;
   const token = auth ? getToken() : "";
   let response: Response;
   try {
@@ -87,7 +87,17 @@ export async function cloudRequest(path: string, options: RequestOptions = {}) {
   } catch {
     throw new Error("无法连接云端服务，请检查网络后重试");
   }
-  return parseResponse(response, "云端请求失败", token);
+  // 只有 Excel 成功响应走文件下载，错误响应仍由统一的登录和错误提示逻辑处理。
+  if (responseType === "xlsx" && response.ok &&
+      response.headers.get("content-type")?.split(";")[0] === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+    const file = await response.blob();
+    if (!token || getToken() !== token) throw new Error("登录账号已变化，请重新导出。");
+    if (!file.size) throw new Error("表格内容为空，请重新导出。");
+    return file;
+  }
+  const result = await parseResponse(response, "云端请求失败", token);
+  if (responseType === "xlsx") throw new Error("没收到 Excel 文件，请稍后重试。");
+  return result;
 }
 
 /** logoutCloudSession 撤销本次点击时的网页登录；失效凭证视为已退出，暂时故障交由页面保留账号并重试。 */

@@ -2074,3 +2074,79 @@ test("迟到的轮询不会覆盖展开后的已读状态", async ({ page }) => 
   await expect(bell).toHaveAttribute("title", "消息中心");
   expect(state.errors).toEqual([]);
 });
+
+/** 验证导出只带已执行的查询条件、按入库日期跨页，失败后可直接重试，浏览器只下载成功响应。 */
+test("简历导出沿用筛选、自选日期和列，空结果保留选择", async ({ page }) => {
+  const state = await mockResumeSession(page);
+  const requests: Array<{ filters: Record<string, string>; fields: string[] }> = [];
+  await page.route("**/api/candidates/export", async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback();
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers().authorization).toBe("Bearer resume-test-only");
+    requests.push(route.request().postDataJSON());
+    const headers = { "access-control-allow-origin": "*" };
+    if (requests.length === 1) return route.fulfill({ status: 422, headers, json: { error: { message: "这段时间没有符合条件的简历" } } });
+    // 这里只验证二进制下载，完整表格由 Go 集成测试重新打开并核对。
+    return route.fulfill({ headers, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from("PK-test") });
+  });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/admin/resumes?q=原有&source_type=automatic&page=2&created_from=2026-10-01&created_to=2026-10-10");
+  const toolbar = page.getByTestId("resume-filters");
+  await toolbar.getByLabel("简历关键词").fill("还没查询");
+  const button = toolbar.getByRole("button", { name: "导出", exact: true });
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "导出简历" });
+  const submit = dialog.getByRole("button", { name: "确认导出" });
+  await expect(dialog.getByLabel("导出开始日期")).toHaveValue("2026-10-01");
+  await expect(dialog.getByLabel("导出结束日期")).toHaveValue("2026-10-10");
+  await expect(dialog.getByText("已选 3 项")).toBeVisible();
+  for (const name of ["姓名", "手机号", "邮箱"]) await expect(dialog.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  await dialog.getByLabel("导出结束日期").fill("2026-09-30");
+  await expect(submit).toBeDisabled();
+  await dialog.getByLabel("导出结束日期").fill("2026-10-01");
+  await dialog.getByRole("checkbox", { name: "邮箱" }).uncheck();
+  await dialog.getByRole("checkbox", { name: "微信号" }).check();
+  expect(requests).toHaveLength(0);
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toHaveText("这段时间没有符合条件的简历");
+  expect(requests[0]).toEqual({ filters: { q: "原有", source_type: "automatic", created_from: "2026-10-01", created_to: "2026-10-01" }, fields: ["candidate_name", "phone", "wechat"] });
+  const download = page.waitForEvent("download");
+  await submit.click();
+  expect((await download).suggestedFilename()).toBe("GoodHR-简历库-2026-10-01_2026-10-01.xlsx");
+  await expect(dialog).toBeHidden();
+  expect(requests).toEqual([requests[0], requests[0]]);
+  expect(state.errors).toEqual([]);
+});
+
+/** 桌面及手机均可快捷选日期、全选或清空，取消弹窗不发出导出请求。 */
+test("简历导出桌面和手机快捷操作", async ({ page }) => {
+  const state = await mockResumeSession(page);
+  mkdirSync(screenshotDirectory, { recursive: true });
+  for (const width of [1366, 390, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/admin/resumes");
+    await expect(page.getByText("原有候选人", { exact: true }).first()).toBeVisible();
+    const button = page.getByTestId("resume-filters").getByRole("button", { name: "导出", exact: true });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: resolve(screenshotDirectory, "export-list-" + width + ".png"), animations: "disabled" });
+    await button.click();
+    const dialog = page.getByRole("dialog", { name: "导出简历" });
+    await expect(dialog.getByRole("button", { name: "近 7 天" })).toHaveAttribute("aria-pressed", "true");
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("导出开始日期").hover();
+    await page.screenshot({ path: resolve(screenshotDirectory, "export-dialog-" + width + ".png"), animations: "disabled" });
+    await dialog.getByRole("button", { name: "今天" }).click();
+    await expect(dialog.getByLabel("导出开始日期")).toHaveValue(await dialog.getByLabel("导出结束日期").inputValue());
+    await dialog.getByRole("checkbox", { name: "全选" }).click();
+    await expect(dialog.getByText("已选 15 项")).toBeVisible();
+    await dialog.getByRole("checkbox", { name: "全选" }).click();
+    await expect(dialog.getByRole("button", { name: "确认导出" })).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "姓名" }).check();
+    await expect(dialog.getByRole("button", { name: "确认导出" })).toBeEnabled();
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toBeHidden();
+  }
+  expect(state.calls.filter((call) => call.path === "/api/candidates/export")).toHaveLength(0);
+  expect(state.errors).toEqual([]);
+});

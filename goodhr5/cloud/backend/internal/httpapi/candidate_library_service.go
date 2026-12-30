@@ -13,6 +13,10 @@ import (
 // Route 分发候选人子资源，确保新增查重、备注和推荐路径不被详情接口误处理。
 func (s *CandidateService) Route(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/candidates/")
+	if path == "export" {
+		s.exportCandidates(w, r)
+		return
+	}
 	if path == "folders" || strings.HasPrefix(path, "folders/") {
 		s.Folders(w, r)
 		return

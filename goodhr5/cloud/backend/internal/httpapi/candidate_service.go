@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -94,18 +95,8 @@ func (s *CandidateService) Collection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "入库日期请使用 YYYY-MM-DD 格式")
 		return
 	}
-	query := PositionCandidateQuery{
-		FolderID: strings.TrimSpace(r.URL.Query().Get("folder_id")), ActorEmail: session.Email,
-		Phone: strings.TrimSpace(r.URL.Query().Get("phone")), SourceType: strings.TrimSpace(r.URL.Query().Get("source_type")), Region: strings.TrimSpace(r.URL.Query().Get("region")), Education: strings.TrimSpace(r.URL.Query().Get("education_level")), WorkYears: strings.TrimSpace(r.URL.Query().Get("work_years")), WorkStatus: strings.TrimSpace(r.URL.Query().Get("work_status")), Tag: firstNonEmpty(strings.TrimSpace(r.URL.Query().Get("tag")), strings.TrimSpace(r.URL.Query().Get("tags"))), Creator: strings.TrimSpace(r.URL.Query().Get("creator")), CreatedFrom: r.URL.Query().Get("created_from"), CreatedTo: r.URL.Query().Get("created_to"),
-		PositionID: strings.TrimSpace(r.URL.Query().Get("position_id")),
-		Keyword:    firstNonEmpty(strings.TrimSpace(r.URL.Query().Get("keyword")), strings.TrimSpace(r.URL.Query().Get("q"))),
-		Page:       parsePositiveInt(r.URL.Query().Get("page")),
-		PageSize:   parsePositiveInt(r.URL.Query().Get("page_size")),
-	}
 	isAdmin, _ := s.tenantStore.IsTenantAdmin(tenant.ID, session.Email)
-	if !isAdmin {
-		query.UserEmail = session.Email
-	}
+	query := candidateListQuery(r.URL.Query(), session.Email, isAdmin)
 	items, result, builtinTotal, err := s.listWithBuiltin(tenant.ID, query)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list candidates")
@@ -124,6 +115,32 @@ func (s *CandidateService) Collection(w http.ResponseWriter, r *http.Request) {
 		"page":          result.Page,
 		"page_size":     result.PageSize,
 	})
+}
+
+// candidateListQuery 统一简历列表与导出的已生效筛选，团队、操作者和成员范围只取登录上下文。
+func candidateListQuery(params url.Values, actor string, isAdmin bool) PositionCandidateQuery {
+	query := PositionCandidateQuery{
+		FolderID:    strings.TrimSpace(params.Get("folder_id")),
+		ActorEmail:  actor,
+		Phone:       strings.TrimSpace(params.Get("phone")),
+		SourceType:  strings.TrimSpace(params.Get("source_type")),
+		Region:      strings.TrimSpace(params.Get("region")),
+		Education:   strings.TrimSpace(params.Get("education_level")),
+		WorkYears:   strings.TrimSpace(params.Get("work_years")),
+		WorkStatus:  strings.TrimSpace(params.Get("work_status")),
+		Tag:         firstNonEmpty(strings.TrimSpace(params.Get("tag")), strings.TrimSpace(params.Get("tags"))),
+		Creator:     strings.TrimSpace(params.Get("creator")),
+		CreatedFrom: params.Get("created_from"),
+		CreatedTo:   params.Get("created_to"),
+		PositionID:  strings.TrimSpace(params.Get("position_id")),
+		Keyword:     firstNonEmpty(strings.TrimSpace(params.Get("keyword")), strings.TrimSpace(params.Get("q"))),
+		Page:        parsePositiveInt(params.Get("page")),
+		PageSize:    parsePositiveInt(params.Get("page_size")),
+	}
+	if !isAdmin {
+		query.UserEmail = actor
+	}
+	return query
 }
 
 // ClearTeam 清空当前团队的全部候选人数据。

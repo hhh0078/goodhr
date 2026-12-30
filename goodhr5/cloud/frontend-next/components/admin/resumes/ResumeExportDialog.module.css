@@ -1,0 +1,15 @@
+/* 文件作用说明：在共享弹窗中排列导出日期与选项，窄屏保留完整字段名。 */
+.dates { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.dates input { min-width: 0; }
+.hint { font-size: 12px; color: var(--goodhr-text-secondary); line-height: 1.6; }
+.heading { padding-top: 12px; border-top: 1px solid var(--goodhr-border); }
+.fields.fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; padding-bottom: 4px; }
+.fields label { min-width: 0; }
+@media (max-width: 520px) {
+  .fields.fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dates input { padding-inline: 6px; }
+}
+@media (max-width: 350px) {
+  .fields.fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dates { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

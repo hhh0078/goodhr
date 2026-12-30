@@ -462,6 +462,26 @@ func (s *MemoryCandidateStore) ListPositionCandidates(tenantID string, query Pos
 	defer s.mu.Unlock()
 
 	page, pageSize := normalizeCandidatePage(query.Page, query.PageSize)
+	items := s.matchingCandidatesLocked(tenantID, query)
+	total := len(items)
+	start := (page - 1) * pageSize
+	if query.Offset != nil && *query.Offset >= 0 {
+		start = *query.Offset
+	}
+	if start >= total {
+		items = []PositionCandidate{}
+	} else {
+		end := start + pageSize
+		if end > total {
+			end = total
+		}
+		items = items[start:end]
+	}
+	return PositionCandidateListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// matchingCandidatesLocked 复用内存简历库权限、筛选与排序。调用方应先获取存储锁。
+func (s *MemoryCandidateStore) matchingCandidatesLocked(tenantID string, query PositionCandidateQuery) []PositionCandidate {
 	items := make([]PositionCandidate, 0)
 	for _, item := range s.profiles {
 		if item.TenantID != tenantID {
@@ -495,21 +515,7 @@ func (s *MemoryCandidateStore) ListPositionCandidates(tenantID string, query Pos
 		}
 		return items[i].CreatedAt.After(items[j].CreatedAt)
 	})
-	total := len(items)
-	start := (page - 1) * pageSize
-	if query.Offset != nil && *query.Offset >= 0 {
-		start = *query.Offset
-	}
-	if start >= total {
-		items = []PositionCandidate{}
-	} else {
-		end := start + pageSize
-		if end > total {
-			end = total
-		}
-		items = items[start:end]
-	}
-	return PositionCandidateListResult{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+	return items
 }
 
 // GetPositionCandidate 读取单个内存候选人记录。

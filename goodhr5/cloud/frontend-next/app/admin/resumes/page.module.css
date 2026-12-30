@@ -42,9 +42,24 @@
 .noteButton.noteButton:not(:disabled):not(:global(.ant-btn-disabled)):hover,
 .noteButton.noteButton:not(:disabled):not(:global(.ant-btn-disabled)):active { background: transparent; box-shadow: none; color: inherit; }
 .pagination :global(.ant-pagination) { display: flex; flex-wrap: wrap; row-gap: 8px; }
-@media (max-width: 1200px) { .toolbar { flex-wrap: wrap; } .toolbarActions { margin-left: auto; } .moreFilters { grid-template-columns: repeat(3, minmax(120px, 1fr)); } }
+@media (max-width: 1200px) { .moreFilters { grid-template-columns: repeat(3, minmax(120px, 1fr)); } }
 @media (max-width: 700px) { .moreFilters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .keyword.keyword { flex: 1 1 100%; width: auto; } .phone.phone, .position.position, .source.source { flex: 1 1 140px; width: auto; } }
 @media (max-width: 450px) { .moreFilters { grid-template-columns: minmax(0, 1fr); } .toolbarActions { flex-wrap: wrap; width: 100%; justify-content: flex-end; } }
 
 /* 候选人详情的大弹层中保留独立打开入口，不占用正文布局。 */
 .standaloneLink { position: absolute; top: 18px; right: 62px; z-index: 2; font-size: 12px; }
+
+/* 桌面端优先收窄搜索控件，给右侧操作留出空间。窄屏将操作换到下一行。 */
+@media (min-width: 1201px) {
+  .toolbar .searchControls { flex-wrap: nowrap; }
+  .searchControls > * { min-width: 0; }
+}
+@media (max-width: 1200px) {
+  .toolbar:global(.goodhr-compact-toolbar.goodhr-compact-toolbar) { flex-wrap: wrap; }
+  .toolbar .searchControls { flex-basis: 100%; }
+}
+@media (min-width: 350px) and (max-width: 480px) {
+  .toolbar .searchControls { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .searchControls > * { grid-column: span 2; min-width: 0; }
+  .searchControls .keyword, .searchControls .phone, .searchControls .source, .searchControls .position { grid-column: span 3; width: 100%; }
+}

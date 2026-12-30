@@ -579,11 +579,11 @@ func buildCandidateWhere(tenantID string, query PositionCandidateQuery) (string,
 	addFilter(query.Creator, "EXISTS(SELECT 1 FROM users creator_filter WHERE creator_filter.id=cp.created_by_user_id AND creator_filter.email ILIKE $%d)")
 	if query.CreatedFrom != "" {
 		args = append(args, query.CreatedFrom)
-		clauses = append(clauses, fmt.Sprintf("cp.created_at >= $%d::date", len(args)))
+		clauses = append(clauses, fmt.Sprintf("cp.created_at >= ($%d::date::timestamp AT TIME ZONE 'Asia/Shanghai')", len(args)))
 	}
 	if query.CreatedTo != "" {
 		args = append(args, query.CreatedTo)
-		clauses = append(clauses, fmt.Sprintf("cp.created_at < ($%d::date + interval '1 day')", len(args)))
+		clauses = append(clauses, fmt.Sprintf("cp.created_at < (($%d::date + interval '1 day') AT TIME ZONE 'Asia/Shanghai')", len(args)))
 	}
 
 	return strings.Join(clauses, " AND "), args

@@ -311,6 +311,9 @@ func candidateMatchesFilters(item PositionCandidate, query PositionCandidateQuer
 			return false
 		}
 	}
-	date := item.CreatedAt.Format("2006-01-02")
+	if query.CreatedFrom == "" && query.CreatedTo == "" {
+		return true
+	}
+	date := item.CreatedAt.In(candidateDateZone).Format(time.DateOnly)
 	return (query.CreatedFrom == "" || date >= query.CreatedFrom) && (query.CreatedTo == "" || date <= query.CreatedTo)
 }

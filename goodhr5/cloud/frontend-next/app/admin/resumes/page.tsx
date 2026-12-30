@@ -1,7 +1,7 @@
 /** 文件作用说明：提供紧凑候选人简历库，支持多条件查询、手动维护、本地 AI 导入、备注及人工推荐。 */
 "use client";
 import { Avatar, Button, Empty, Flex, Input, Pagination, Select, Space, Table, Tag, Typography } from "antd";
-import { FilterOutlined, PlusOutlined, SafetyCertificateOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons";
+import { DownloadOutlined, FilterOutlined, PlusOutlined, SafetyCertificateOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import { useAdmin } from "@/components/admin/AdminApp";
 import AdminDialog from "@/components/admin/AdminDialog";
 import ExtensionPairApproval from "@/components/admin/ExtensionPairApproval";
 import ResumeFolderManager from "@/components/admin/resumes/ResumeFolderManager";
+import ResumeExportDialog from "@/components/admin/resumes/ResumeExportDialog";
 import ResumeDeleteDialog from "@/components/admin/resumes/ResumeDeleteDialog";
 import ResumeWorkspace from "@/components/admin/resumes/ResumeWorkspace";
 import ResumeAddDialog from "@/components/admin/resumes/ResumeAddDialog";
@@ -43,6 +44,7 @@ export default function ResumesPage() {
   const [folders, setFolders] = useState<ResumeFolder[]>([]); const [folderOrder, setFolderOrder] = useState<string[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(false); const [foldersError, setFoldersError] = useState("");
   const [folderManagerOpen, setFolderManagerOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [detail, setDetail] = useState<{ id: string; name: string; engagementID?: string; tab: string } | null>(null);
   const [deleting, setDeleting] = useState<Resume | null>(null);
@@ -152,6 +154,7 @@ export default function ResumesPage() {
       </Flex>
       <Flex gap={8} className={`goodhr-toolbar-actions ${styles.toolbarActions}`}>
         <Button icon={<SettingOutlined aria-hidden="true" />} onClick={() => setSettingsOpen(true)}>设置</Button>
+        <Button icon={<DownloadOutlined aria-hidden="true" />} onClick={() => setExportOpen(true)}>导出</Button>
         <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setChooserOpen(true)}>添加</Button>
       </Flex>
     </div>
@@ -194,6 +197,7 @@ export default function ResumesPage() {
     </SectionPanel>
     <ResumeAddDialog open={chooserOpen} initialTaskID={params.get("resume_import_id") || ""} positions={positions} onClose={closeAdd} onChanged={refreshLibrary} onSaved={(item) => { closeAdd(); refreshLibrary(); openDetails(item); }} />
     <ResumeFolderManager open={folderManagerOpen} onClose={() => setFolderManagerOpen(false)} onChanged={refreshLibrary} />
+    {exportOpen && <ResumeExportDialog filters={appliedFilters} onClose={() => setExportOpen(false)} />}
     <ResumeLibrarySettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     <AdminDialog variant="detail" open={Boolean(detail)} onClose={() => setDetail(null)} title={detail?.name || "简历详情"} showCancel={false}>
       {detail ? <><Link className={styles.standaloneLink} href={`/admin/resumes/detail?candidate_id=${encodeURIComponent(detail.id)}${detail.engagementID ? `&engagement_id=${encodeURIComponent(detail.engagementID)}` : ""}&return_to=${encodeURIComponent(`/admin/resumes?${queryText}`)}`}>单独打开</Link><ResumeWorkspace candidateID={detail.id} engagementID={detail.engagementID} initialTab={detail.tab} positions={positions} onChanged={refreshLibrary} onRequestDelete={setDeleting} /></> : null}
