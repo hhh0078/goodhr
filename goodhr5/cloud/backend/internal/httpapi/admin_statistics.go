@@ -11,25 +11,26 @@ import (
 
 // SystemStatistics 保存全站期间汇总、当前快照和同批新用户漏斗，金额均为精确十进制字符串。
 type SystemStatistics struct {
-	StartDate        string                 `json:"start_date"`
-	EndDate          string                 `json:"end_date"`
-	AsOf             time.Time              `json:"as_of"`
-	Metrics          map[string]int64       `json:"metrics"`
-	Amounts          map[string]string      `json:"amounts"`
-	Current          map[string]int64       `json:"current"`
-	CurrentAmounts   map[string]string      `json:"current_amounts"`
-	Funnel           []SystemFunnelStep     `json:"funnel"`
-	RegistrationWeek []RegistrationDay      `json:"registration_week,omitempty"`
-	RuntimeSince     *time.Time             `json:"runtime_since,omitempty"`
-	DownloadSince    *time.Time             `json:"download_since,omitempty"`
-	Curve            []SystemConsumptionDay `json:"curve"`
-	Platforms        []SystemStatisticGroup `json:"platforms"`
-	Models           []SystemStatisticGroup `json:"models"`
-	Sources          []SystemStatisticGroup `json:"sources"`
-	Versions         []SystemStatisticGroup `json:"versions"`
-	Errors           []SystemStatisticGroup `json:"errors"`
-	Blocked          []SystemStatisticGroup `json:"blocked"`
-	Warnings         []string               `json:"warnings"`
+	StartDate         string                 `json:"start_date"`
+	EndDate           string                 `json:"end_date"`
+	AsOf              time.Time              `json:"as_of"`
+	Metrics           map[string]int64       `json:"metrics"`
+	Amounts           map[string]string      `json:"amounts"`
+	Current           map[string]int64       `json:"current"`
+	CurrentAmounts    map[string]string      `json:"current_amounts"`
+	Funnel            []SystemFunnelStep     `json:"funnel"`
+	RegistrationWeek  []RegistrationDay      `json:"registration_week,omitempty"`
+	RuntimeSince      *time.Time             `json:"runtime_since,omitempty"`
+	SiteDownloadSince *time.Time             `json:"site_download_since,omitempty"`
+	DownloadSince     *time.Time             `json:"download_since,omitempty"`
+	Curve             []SystemConsumptionDay `json:"curve"`
+	Platforms         []SystemStatisticGroup `json:"platforms"`
+	Models            []SystemStatisticGroup `json:"models"`
+	Sources           []SystemStatisticGroup `json:"sources"`
+	Versions          []SystemStatisticGroup `json:"versions"`
+	Errors            []SystemStatisticGroup `json:"errors"`
+	Blocked           []SystemStatisticGroup `json:"blocked"`
+	Warnings          []string               `json:"warnings"`
 }
 
 // SystemFunnelStep 表示同一注册批次按顺序完成某一步的去重人数。
@@ -48,15 +49,16 @@ type SystemConsumptionDay struct {
 
 // RegistrationDay 统计北京注册日内各自完成动作的账号数，安装包按点击次数计，未采集时返回空值。
 type RegistrationDay struct {
-	Date             string `json:"date"`
-	DownloadClicks   *int64 `json:"download_clicks"`
-	RuntimeDownloads *int64 `json:"runtime_downloads"`
-	RuntimeFailures  *int64 `json:"runtime_failures"`
-	Registered       int64  `json:"registered"`
-	Connected        int64  `json:"connected"`
-	Created          int64  `json:"created"`
-	Started          int64  `json:"started"`
-	Greeted          int64  `json:"greeted"`
+	Date               string `json:"date"`
+	SiteDownloadClicks *int64 `json:"site_download_clicks"`
+	DownloadClicks     *int64 `json:"download_clicks"`
+	RuntimeDownloads   *int64 `json:"runtime_downloads"`
+	RuntimeFailures    *int64 `json:"runtime_failures"`
+	Registered         int64  `json:"registered"`
+	Connected          int64  `json:"connected"`
+	Created            int64  `json:"created"`
+	Started            int64  `json:"started"`
+	Greeted            int64  `json:"greeted"`
 }
 
 // SystemStatisticGroup 只包含平台、模型或来源等汇总维度，不包含用户邮箱或业务正文。

@@ -29,11 +29,23 @@ func (s *SystemStatisticsService) registrationSession(w http.ResponseWriter, r *
 	return session.Email, true
 }
 
-// DownloadClick 每次请求只记一次点击，账号和时间由服务端确定，不向请求方透露统计结果。
+// DownloadClick 接受官网下载页的最终点击。登录信息只用于额外计算注册日点击，访客和过期会话同样计入全站。
 func (s *SystemStatisticsService) DownloadClick(w http.ResponseWriter, r *http.Request) {
-	email, ok := s.registrationSession(w, r)
-	if !ok {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "请使用 POST 上报统计")
 		return
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		writeError(w, http.StatusForbidden, "请从官网下载安装包")
+		return
+	}
+	var email string
+	if session, err := s.admin.auth.SessionFromRequest(r); err == nil {
+		if session.Kind == extensionSessionKind {
+			writeError(w, http.StatusForbidden, "请在网页版上报统计")
+			return
+		}
+		email = session.Email
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -44,15 +56,18 @@ func (s *SystemStatisticsService) DownloadClick(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// RecordDownload 只为注册当日的登录账号原子累加一次，不触发新手引导或覆盖简历统计。
+// RecordDownload 在同一条语句内累计两种口径。只接收服务端时间和已验证的身份，访客不关联账号。
 func (s *postgresSystemStatistics) RecordDownload(ctx context.Context, email string, now time.Time) error {
 	day := aiUsageDay(now)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO system_daily_stats(stat_date, registration_download_clicks)
-		SELECT $2::date, 1 FROM users
-		WHERE email=$1 AND created_at >= $3 AND created_at <= $4
+		INSERT INTO system_daily_stats AS d(stat_date, site_download_clicks, registration_download_clicks)
+		VALUES ($2::date, 1, CASE WHEN $1::text <> '' AND EXISTS (
+			SELECT 1 FROM users WHERE email=$1 AND created_at >= $3 AND created_at <= $4
+		) THEN 1 ELSE 0 END)
 		ON CONFLICT(stat_date) DO UPDATE SET
-		  registration_download_clicks=system_daily_stats.registration_download_clicks+1, updated_at=now()
+		  site_download_clicks=d.site_download_clicks+1,
+		  registration_download_clicks=d.registration_download_clicks+EXCLUDED.registration_download_clicks,
+		  updated_at=now()
 	`, email, day.Format(time.DateOnly), day, now)
 	return err
 }
@@ -105,8 +120,9 @@ func (s *postgresSystemStatistics) RecordRuntime(ctx context.Context, email stri
 func statisticsRegistrationWeek(ctx context.Context, tx *sql.Tx, r *SystemStatistics, end, now time.Time) error {
 	var since time.Time
 	// 直接使用云端自动迁移的实际生效时间，升级时不向既有统计表写入标记行。
-	err := tx.QueryRowContext(ctx, `SELECT applied_at, (SELECT applied_at FROM schema_migrations WHERE filename='0141_registration_runtime_events.sql')
-		FROM schema_migrations WHERE filename='0140_registration_download_clicks.sql'`).Scan(&since, &r.RuntimeSince)
+	err := tx.QueryRowContext(ctx, `SELECT applied_at, (SELECT applied_at FROM schema_migrations WHERE filename='0141_registration_runtime_events.sql'),
+        (SELECT applied_at FROM schema_migrations WHERE filename='0143_site_download_clicks.sql')
+		FROM schema_migrations WHERE filename='0140_registration_download_clicks.sql'`).Scan(&since, &r.RuntimeSince, &r.SiteDownloadSince)
 	if errors.Is(err, sql.ErrNoRows) {
 		// 兼容升级前的数据库，不能因新字段不存在影响旧统计。
 		return nil
@@ -145,6 +161,8 @@ func statisticsRegistrationWeek(ctx context.Context, tx *sql.Tx, r *SystemStatis
 			) actions
 		)
 		SELECT d.day::text,
+		       -- 仅七条日汇总，按字段名读取以兼容尚未执行新迁移的统计库。
+               CASE WHEN d.day >= ($7::timestamptz AT TIME ZONE 'Asia/Shanghai')::date THEN COALESCE((to_jsonb(s)->>'site_download_clicks')::bigint, 0) END,
 		       CASE WHEN d.day >= $5::date THEN COALESCE(s.registration_download_clicks,0) END,
 		       CASE WHEN d.day >= ($6::timestamptz AT TIME ZONE 'Asia/Shanghai')::date THEN count(*) FILTER (WHERE downloaded) END,
 		       CASE WHEN d.day >= ($6::timestamptz AT TIME ZONE 'Asia/Shanghai')::date THEN count(*) FILTER (WHERE failed) END,
@@ -152,15 +170,15 @@ func statisticsRegistrationWeek(ctx context.Context, tx *sql.Tx, r *SystemStatis
 		       count(*) FILTER (WHERE started), count(*) FILTER (WHERE greeted)
 		FROM days d LEFT JOIN accounts a ON a.day=d.day
 		LEFT JOIN system_daily_stats s ON s.stat_date=d.day
-		GROUP BY d.day, s.registration_download_clicks ORDER BY d.day
-	`, start.Format(time.DateOnly), start, end, now, aiUsageDay(since).Format(time.DateOnly), r.RuntimeSince)
+		GROUP BY d.day, s.stat_date ORDER BY d.day
+	`, start.Format(time.DateOnly), start, end, now, aiUsageDay(since).Format(time.DateOnly), r.RuntimeSince, r.SiteDownloadSince)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var d RegistrationDay
-		if err = rows.Scan(&d.Date, &d.DownloadClicks, &d.RuntimeDownloads, &d.RuntimeFailures, &d.Registered, &d.Connected, &d.Created, &d.Started, &d.Greeted); err != nil {
+		if err = rows.Scan(&d.Date, &d.SiteDownloadClicks, &d.DownloadClicks, &d.RuntimeDownloads, &d.RuntimeFailures, &d.Registered, &d.Connected, &d.Created, &d.Started, &d.Greeted); err != nil {
 			return err
 		}
 		r.RegistrationWeek = append(r.RegistrationWeek, d)

@@ -17,14 +17,18 @@ type LocalAgentInstallGuideProps = {
   className?: string;
 };
 
-/** trackInstallerClick 只在最终点击安装包时上报，登录失效、网络异常或页面跳转均不阻塞原下载链接。 */
+/** trackInstallerClick 仅在最终点击安装包时上报。访客和禁止本地存储的浏览器也按次计入全站。 */
 async function trackInstallerClick() {
+  let token: string | null = null;
   try {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
+    token = localStorage.getItem(TOKEN_KEY);
+  } catch {
+    // 浏览器禁止本地存储时，继续以访客身份上报。
+  }
+  try {
     await apiRequest("/api/statistics/download-click", {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       keepalive: true,
     });
   } catch {

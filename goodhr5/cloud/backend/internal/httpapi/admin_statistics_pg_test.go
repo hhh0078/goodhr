@@ -344,6 +344,7 @@ func TestSystemStatisticsRegistrationWeek(t *testing.T) {
 	now := start.Add(12 * time.Hour)
 	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0140_registration_download_clicks.sql'`, start.Add(-time.Hour))
 	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0141_registration_runtime_events.sql'`, start.AddDate(0, 0, 1))
+	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0143_site_download_clicks.sql'`, start.Add(-time.Hour))
 	statisticsTestExec(t, db, `INSERT INTO system_daily_stats(stat_date,processed_resume_count) VALUES('2026-12-28',17)`)
 	for email, created := range map[string]time.Time{
 		"active@example.test": start, "blocked@example.test": start, "receipt@example.test": start,
@@ -353,6 +354,9 @@ func TestSystemStatisticsRegistrationWeek(t *testing.T) {
 		if err := store.RecordDownload(ctx, email, now); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.RecordDownload(ctx, "", now); err != nil {
+		t.Fatal(err)
 	}
 	if err := store.RecordDownload(ctx, "active@example.test", now); err != nil {
 		t.Fatal(err)
@@ -389,12 +393,12 @@ func TestSystemStatisticsRegistrationWeek(t *testing.T) {
 		t.Fatal(err)
 	}
 	days := r.RegistrationWeek
-	if len(days) != 7 || days[0].Date != "2026-12-22" || days[4].DownloadClicks != nil ||
+	if len(days) != 7 || days[0].Date != "2026-12-22" || days[4].DownloadClicks != nil || days[4].SiteDownloadClicks != nil || days[5].SiteDownloadClicks == nil || *days[5].SiteDownloadClicks != 0 ||
 		days[5].Registered != 1 || days[5].Connected != 0 || days[5].Started != 0 || days[5].Greeted != 0 || days[5].DownloadClicks == nil || *days[5].DownloadClicks != 0 {
 		t.Fatalf("wrong week or missing coverage: %+v", days)
 	}
-	clicks := int64(4)
-	want := RegistrationDay{Date: "2026-12-28", DownloadClicks: &clicks, Registered: 3, Connected: 1, Created: 1, Started: 2, Greeted: 2}
+	site, clicks := int64(7), int64(4)
+	want := RegistrationDay{Date: "2026-12-28", SiteDownloadClicks: &site, DownloadClicks: &clicks, Registered: 3, Connected: 1, Created: 1, Started: 2, Greeted: 2}
 	if !reflect.DeepEqual(days[6], want) || r.Metrics["processed_resumes"] != 17 {
 		t.Fatalf("wrong daily counts: %+v", days[6])
 	}
@@ -488,5 +492,49 @@ func TestSystemStatisticsRuntime(t *testing.T) {
 	zero := next.RegistrationWeek[6]
 	if zero.RuntimeFailures == nil || *zero.RuntimeFailures != 0 || zero.RuntimeDownloads == nil || *zero.RuntimeDownloads != 0 {
 		t.Fatal("missing real zeros")
+	}
+}
+
+// TestSystemStatisticsSiteDownloadUpgrade 验证全站点击从新迁移开始独立统计，旧记录不回填，匿名并发不会漏计。
+func TestSystemStatisticsSiteDownloadUpgrade(t *testing.T) {
+	const migration = "0143_site_download_clicks.sql"
+	db := statisticsPostgresFixtureBefore(t, migration)
+	ctx := context.Background()
+	store := postgresSystemStatistics{db: db}
+	start := aiUsageDay(time.Date(2026, 12, 29, 16, 0, 0, 0, time.UTC))
+	now := start.Add(21 * time.Hour)
+	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename='0140_registration_download_clicks.sql'`, start.Add(-48*time.Hour))
+	statisticsTestExec(t, db, `INSERT INTO system_daily_stats(stat_date,processed_resume_count,registration_download_clicks)
+ VALUES('2026-12-29',13,3),('2026-12-30',23,2)`)
+	before, err := store.Summary(ctx, start, start.AddDate(0, 0, 1), now)
+	if err != nil || len(before.RegistrationWeek) != 7 || before.RegistrationWeek[6].SiteDownloadClicks != nil {
+		t.Fatal("旧表读取失败", err)
+	}
+	aiRechargeApplyMigration(t, db, migration)
+	if err = markMigrationApplied(db, migration); err != nil {
+		t.Fatal(err)
+	}
+	since := start.Add(20 * time.Hour)
+	statisticsTestExec(t, db, `UPDATE schema_migrations SET applied_at=$1 WHERE filename=$2`, since, migration)
+	const total = 10
+	done := make(chan error, total)
+	for i := 0; i < total; i++ {
+		go func() { done <- store.RecordDownload(ctx, "", now) }()
+	}
+	for i := 0; i < total; i++ {
+		if err = <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = store.RecordDownload(ctx, "", start.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := store.Summary(ctx, start, start.AddDate(0, 0, 1), now)
+	if err != nil || stats.SiteDownloadSince == nil || !stats.SiteDownloadSince.Equal(since) || len(stats.RegistrationWeek) != 7 {
+		t.Fatal("新统计采集时间错误", err)
+	}
+	y, d := stats.RegistrationWeek[5], stats.RegistrationWeek[6]
+	if y.SiteDownloadClicks != nil || y.DownloadClicks == nil || *y.DownloadClicks != 3 || d.SiteDownloadClicks == nil || *d.SiteDownloadClicks != total || d.DownloadClicks == nil || *d.DownloadClicks != 2 || stats.Metrics["processed_resumes"] != 23 {
+		t.Fatalf("全站点击与注册当日点击混淆：%+v %+v", y, d)
 	}
 }

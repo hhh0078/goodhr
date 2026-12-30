@@ -4,6 +4,7 @@ export type FunnelStep = { key: string; label: string; count: number };
 export type ConsumptionDay = { date: string; amount: string; calls: number };
 export type RegistrationDay = {
   date: string;
+  site_download_clicks?: number | null;
   download_clicks: number | null;
   registered: number;
   connected: number;
@@ -14,7 +15,6 @@ export type RegistrationDay = {
   greeted: number;
 };
 export const registrationSeries = [
-  { key: "download_clicks", label: "安装包点击", unit: "次", color: "#a7620b" },
   { key: "registered", label: "注册账号", unit: "人", color: "#296bbc" },
   { key: "connected", label: "绑定本地程序", unit: "人", color: "#0c8993" },
   { key: "runtime_downloads", label: "开始下载组件", unit: "人", color: "#4e6992" },
@@ -29,6 +29,7 @@ export type SystemStatistics = {
   current: Record<string, number>; current_amounts: Record<string, string>;
   funnel: FunnelStep[]; curve: ConsumptionDay[];
   registration_week?: RegistrationDay[];
+  site_download_since?: string;
   download_since?: string;
   runtime_since?: string;
   platforms: StatisticGroup[]; models: StatisticGroup[]; sources: StatisticGroup[];
@@ -99,11 +100,16 @@ export function statisticsCSV(stats: SystemStatistics): string {
   for (const [key, label] of Object.entries(currentLabels)) rows.push(["当前快照", label, stats.current[key] ?? "暂无记录"]);
   for (const [key, label] of Object.entries(currentAmountLabels)) rows.push(["当前余额（元）", label, stats.current_amounts[key] ?? "暂无记录"]);
   if (stats.registration_week?.length) {
+    rows.push(["安装包点击日期（北京时间）", "官网全部点击（次，含访客）", "注册当天登录后点击（次）"]);
+    for (const day of stats.registration_week) {
+      rows.push([day.date, day.site_download_clicks ?? "未采集", day.download_clicks ?? "未采集"]);
+    }
+    if (stats.site_download_since) rows.push(["官网全部点击开始采集（北京时间）", shanghaiMinute(stats.site_download_since), "首日仅含开始采集后的点击，点击不代表安装成功"]);
+    if (stats.download_since) rows.push(["注册当天登录后点击开始采集（北京时间）", shanghaiMinute(stats.download_since)]);
     rows.push(["注册当日（北京时间）", ...registrationSeries.map(({ label, unit }) => `${label}（${unit}）`)]);
     for (const day of stats.registration_week) {
       rows.push([day.date, ...registrationSeries.map(({ key }) => day[key] ?? "未采集")]);
     }
-    if (stats.download_since) rows.push(["安装包点击开始采集（北京时间）", shanghaiMinute(stats.download_since)]);
     if (stats.runtime_since) rows.push(["组件下载与失败开始采集（北京时间）", shanghaiMinute(stats.runtime_since), "自动下载和手动重试均计入，失败后成功仍保留失败人数"]);
   }
   for (const step of stats.funnel) rows.push(["所选注册批次漏斗", step.label, step.count]);

@@ -87,8 +87,45 @@ export function StatisticsGroups({ title, groups, money = false }: { title: stri
   </div>;
 }
 
-/** RegistrationChart 按注册日独立展示八项指标，选择日期可对照准确数值，关闭重叠线可单独查看。 */
-export function RegistrationChart({ days, since, runtimeSince, today }: { days: RegistrationDay[]; since?: string; runtimeSince?: string; today: string }) {
+/** SiteDownloadChart 单独展示官网下载趋势，日期切换只影响这张图。未采集的历史天数不画作零。 */
+export function SiteDownloadChart({ days, since, today }: { days: RegistrationDay[]; since?: string; today: string }) {
+  const [selected, setSelected] = useState(days.length - 1);
+  const day = days[selected];
+  const peak = Math.max(1, ...days.map((item) => item.site_download_clicks ?? 0));
+  const first = since ? shanghaiMinute(since) : "";
+  const partial = first.slice(0, 10) === day.date;
+  return <figure className={styles.downloads} data-testid="site-download-week">
+    <figcaption>
+      <div className={styles.chartHeading}><Typography.Title level={5}>官网安装包点击</Typography.Title></div>
+      <div className={styles.downloadTotal}>
+        <strong>{day.site_download_clicks?.toLocaleString("zh-CN") ?? "—"}</strong>
+        {day.site_download_clicks != null && <span>次</span>}
+        <span>{day.date}{day.date === today ? "（截至现在）" : ""} · 北京时间</span>
+      </div>
+      <div className={styles.metricNote}>包含未登录访客，重复点击按次计。点击不代表安装成功。</div>
+      {first && first.slice(0, 10) >= days[0].date && <div className={styles.metricNote}>
+        全站统计从 {first} 开始，{partial ? "当天只统计此后的点击。" : "此前显示“—”。"}
+      </div>}
+      {day.site_download_clicks == null && day.download_clicks != null &&
+        <div className={styles.metricNote}>旧记录仅有注册当天登录后的点击，共 {day.download_clicks} 次。</div>}
+    </figcaption>
+    <div className={styles.bars} aria-label="七天官网安装包点击次数">
+      {days.map((item, i) => {
+        const value = item.site_download_clicks;
+        return <button key={item.date} type="button" aria-pressed={i === selected}
+          aria-label={item.date + (value == null ? " 未采集" : " " + value + " 次")}
+          onClick={() => setSelected(i)}>
+          <b>{value?.toLocaleString("zh-CN") ?? "—"}</b>
+          <span><i style={{ height: value ? Math.max(2, 42 * value / peak) : 0 }} /></span>
+          <time dateTime={item.date}>{item.date.slice(5).replace("-", "/")}</time>
+        </button>;
+      })}
+    </div>
+  </figure>;
+}
+
+/** RegistrationChart 只对照注册当天去重的账号人数，点日期查看准确数值，可隐藏重叠线。 */
+export function RegistrationChart({ days, runtimeSince, today }: { days: RegistrationDay[]; runtimeSince?: string; today: string }) {
   const { svgRef, width } = useChartWidth();
   const [selected, setSelected] = useState(days.length - 1);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -100,7 +137,6 @@ export function RegistrationChart({ days, since, runtimeSince, today }: { days: 
   const left = 16 + String(tick * 4).length * 8, right = 20, top = 15, bottom = height - 32;
   const gap = (width - left - right) / Math.max(1, days.length - 1);
   const coverage = [
-    { label: "安装包点击", time: since },
     { label: "组件下载与失败", time: runtimeSince },
   ].filter(({ time }) => time && shanghaiMinute(time).slice(0, 10) >= days[0].date);
   /** x 根据日期下标均匀排布七个自然日。 */
@@ -121,7 +157,7 @@ export function RegistrationChart({ days, since, runtimeSince, today }: { days: 
     </figcaption>
     <div className={styles.weekIntro}>
       <strong>{day.date}{day.date === today ? "（截至现在）" : ""}</strong>
-      <span>仅统计注册当天。安装包点击按次，其余按账号去重。</span>
+      <span>只看当天注册的账号，每项按账号去重。</span>
     </div>
     <div className={styles.legend} aria-label="点击指标显示或隐藏折线">
       {registrationSeries.map(({ key, color, label, unit }) => <button key={key} type="button"

@@ -7,7 +7,7 @@ import { useAdmin } from "@/components/admin/AdminApp";
 import { EmptyState, PageHeader, SectionPanel } from "@/components/admin/AdminUI";
 import { cloudRequest } from "@/lib/admin-api";
 import { amountLabels, currentAmountLabels, currentLabels, metricLabels, periodOptions, shanghaiDate, statisticRate, statisticsCSV, type SystemStatistics } from "@/lib/system-statistics";
-import { ConsumptionChart, RegistrationChart, StatisticsFunnel, StatisticsGroups, StatisticsMetrics } from "./statistics-charts";
+import { ConsumptionChart, RegistrationChart, SiteDownloadChart, StatisticsFunnel, StatisticsGroups, StatisticsMetrics } from "./statistics-charts";
 import styles from "./page.module.css";
 
 /** SystemStatisticsPage 以今天为默认范围读取全站数据，筛选变更时丢弃过期响应。 */
@@ -73,7 +73,10 @@ export default function SystemStatisticsPage() {
             ]} />
           </SectionPanel>
           {!!stats.registration_week?.length && <SectionPanel className={styles.summary}>
-            <RegistrationChart days={stats.registration_week} since={stats.download_since} runtimeSince={stats.runtime_since} today={shanghaiDate()} />
+            <RegistrationChart days={stats.registration_week} runtimeSince={stats.runtime_since} today={shanghaiDate()} />
+          </SectionPanel>}
+          {!!stats.registration_week?.length && <SectionPanel className={styles.summary}>
+            <SiteDownloadChart days={stats.registration_week} since={stats.site_download_since} today={shanghaiDate()} />
           </SectionPanel>}
           <div className={styles.charts}>
             <SectionPanel><ConsumptionChart days={stats.curve} today={shanghaiDate()} /></SectionPanel>

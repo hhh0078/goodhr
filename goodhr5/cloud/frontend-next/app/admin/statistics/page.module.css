@@ -64,7 +64,7 @@
 .weekIntro { margin: 6px 0 12px; }
 .weekIntro strong { color: var(--goodhr-text); font-weight: 600; }
 .weekHints { margin-top: 8px; justify-content: space-between; }
-.legend { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.legend { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
 .legend button { appearance: none; border: none; text-align: left; padding: 6px 8px; background: transparent; border-radius: 6px; font: inherit; color: var(--goodhr-text); cursor: pointer; }
 .legend button:hover { background: var(--goodhr-primary-soft); }
 .legend button[aria-pressed="false"] { opacity: .55; }
@@ -76,3 +76,18 @@
 .dayTarget:focus-visible, .legend button:focus-visible { outline: 2px solid var(--goodhr-primary); outline-offset: -2px; }
 @media (max-width: 1320px) { .legend { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 599px) { .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); } .legend button { padding: 2px 0; } .legend b { font-size: 17px; } }
+
+/* 官网最终点击使用独立的次数刻度，避免和上方新用户人数混读。 */
+.downloads { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(355px, 1.35fr); margin: 0; align-items: center; gap: 12px 24px; }
+.downloadTotal { display: flex; align-items: baseline; gap: 4px; margin: 4px 0; font-size: 12px; color: var(--goodhr-text-secondary); }
+.downloadTotal strong { color: var(--goodhr-text); font-size: 24px; font-weight: 650; }
+.downloadTotal span:last-child { margin-left: 6px; }
+.bars { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.bars button { display: flex; flex-direction: column; gap: 3px; background: transparent; padding: 6px 0; border: none; border-radius: 6px; color: var(--goodhr-text-secondary); font: inherit; align-items: center; cursor: pointer; }
+.bars b { font-weight: 600; }
+.bars button:hover, .bars button[aria-pressed="true"] { background: var(--goodhr-primary-soft); color: var(--goodhr-primary-dark); }
+.bars button:focus-visible { outline: 2px solid var(--goodhr-primary); }
+.bars span { width: 100%; display: flex; height: 43px; justify-content: center; align-items: flex-end; border-bottom: 1px solid var(--goodhr-border); }
+.bars i { width: min(45%,24px); background: var(--goodhr-primary); opacity: .45; border-radius: 4px 4px 0 0; }
+.bars button[aria-pressed="true"] i { opacity: 1; }
+@media (max-width: 1060px) { .downloads { grid-template-columns: minmax(0,1fr); } }

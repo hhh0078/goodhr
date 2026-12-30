@@ -117,7 +117,7 @@ func TestSystemStatisticsAuthorization(t *testing.T) {
 	}
 }
 
-// TestSystemStatisticsDownloadClick 验证只接受网页登录态，重复点击逐次计数且不信任外部账号、日期或次数。
+// TestSystemStatisticsDownloadClick 验证访客、过期会话和重复点击均按次计数，只有有效登录态可以关联账号。
 func TestSystemStatisticsDownloadClick(t *testing.T) {
 	server := mustNewServer(t)
 	routes := server.Routes()
@@ -132,7 +132,7 @@ func TestSystemStatisticsDownloadClick(t *testing.T) {
 		method, token string
 		status        int
 	}{
-		{"GET", token, 405}, {"POST", "", 401}, {"POST", "ext-download", 403},
+		{"GET", token, 405}, {"POST", "", 204}, {"POST", "expired", 204}, {"POST", "ext-download", 403},
 		{"POST", token, 204}, {"POST", token, 204},
 	} {
 		req := httptest.NewRequest(tc.method, "/api/statistics/download-click", strings.NewReader(`{"email":"wrong@example.test","count":1000,"date":"2025-01-01"}`))
@@ -143,7 +143,14 @@ func TestSystemStatisticsDownloadClick(t *testing.T) {
 			t.Fatalf("download click status %d want %d", rec.Code, tc.status)
 		}
 	}
-	if len(clicks) != 2 || clicks[0] != email || clicks[1] != email {
+	req := httptest.NewRequest(http.MethodPost, "/api/statistics/download-click", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec := httptest.NewRecorder()
+	routes.ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("外站上报意外通过 %d", rec.Code)
+	}
+	if len(clicks) != 4 || clicks[0] != "" || clicks[1] != "" || clicks[2] != email || clicks[3] != email {
 		t.Fatalf("unexpected click attribution: %v", clicks)
 	}
 }

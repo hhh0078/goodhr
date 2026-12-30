@@ -215,7 +215,7 @@ for (const loggedIn of [true, false]) {
         const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "POST,OPTIONS" };
         if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
         expect(route.request().method()).toBe("POST");
-        expect(route.request().headers().authorization).toBe("Bearer download-synthetic");
+        expect(route.request().headers().authorization).toBe(loggedIn ? "Bearer download-synthetic" : undefined);
         clicks++;
         await route.fulfill({ status: clicks === 1 ? 503 : 204, headers });
       });
@@ -237,12 +237,12 @@ for (const loggedIn of [true, false]) {
           const download = page.waitForEvent("download");
           await confirm.click();
           await (await download).delete();
-          await expect.poll(() => clicks).toBe(loggedIn ? before + attempt : 0);
+          await expect.poll(() => clicks).toBe(before + attempt);
         }
         await page.getByRole("button", { name: "先不下载" }).click();
         await expect(page.getByRole("dialog")).not.toBeVisible();
       }
-      expect(clicks).toBe(loggedIn ? 4 : 0);
+      expect(clicks).toBe(4);
     });
   });
 }
