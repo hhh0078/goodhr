@@ -13,7 +13,7 @@ import PositionFloatingStatus, { openPositionFloatingWindow, type PositionAnalys
 import { ensureLocalAgentReady, getToken, localRequest } from "@/lib/admin-api";
 import ReplyWorkspace from "./ReplyWorkspace";
 import ReplyMailbox from "./ReplyMailbox";
-import {verifyReplyPlan,platformLabels,answeredQuestions,type ReplyPlan} from "@/lib/reply-workspace";
+import {replyStatusText,verifyReplyPlan,platformLabels,answeredQuestions,type ReplyPlan} from "@/lib/reply-workspace";
 import { canUseAutoReply } from "@/lib/subscription";
 import { AUTO_REPLY_ROLLOUT_CLOSED, AUTO_REPLY_ROLLOUT_MESSAGE, isAutoReplyPlatformSupported } from "@/lib/auto-reply-rollout";
 
@@ -74,8 +74,8 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const running = task?.status === "running";
   const blockedCount = (task?.blocked_report_count || 0) + (task?.blocked_resume_count || 0);
-  const failureReason = task?.error_message?.trim() || (task?.current_step !== "finished" ? task?.current_step?.trim() : "") || "这次没跑顺，请检查本地程序和招聘页面。";
-  const currentStep = task?.status === "failed" ? failureReason : task?.current_step;
+  const failureReason = replyStatusText(task?.error_message?.trim() || (task?.current_step !== "finished" ? task?.current_step?.trim() : "")) || "这次没跑顺，请检查本地程序和招聘页面。";
+  const currentStep = task?.status === "failed" ? failureReason : replyStatusText(task?.current_step);
 
   useEffect(() => {
     if (inboxOpen && autoOpenQuestions.current && summary && !summaryError && !summaryLoading) {

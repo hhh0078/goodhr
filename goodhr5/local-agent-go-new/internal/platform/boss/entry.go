@@ -31,13 +31,8 @@ func (r *Runtime) InitializeGreetingPage(ctx context.Context, browser model.Brow
 	return common.ClickOptional(ctx, browser, cfg, "entry.dismiss")
 }
 
-// OpenMessagesPage 右侧消息栏模式只复用已有页面，未配置消息栏的旧版普通入口保留地址兼容。
+// OpenMessagesPage 只检查当前 BOSS 标签页的消息入口，不打开、刷新或切换页面。
 func (r *Runtime) OpenMessagesPage(ctx context.Context, browser model.Browser, cfg model.Config) error {
-	_, drawer := cfg.Selectors["message.drawer"]
-	_, badge := cfg.Selectors["message.entry_unread_count"]
-	if !drawer && !badge {
-		return common.OpenVerifiedPage(ctx, browser, r.PlatformID(), cfg.MessagesURL, "消息页", cfg.MessagesURLs...)
-	}
 	_, err := bossInboxPageURL(ctx, browser, cfg, true)
 	return err
 }

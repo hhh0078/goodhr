@@ -3,6 +3,21 @@ import { cloudRequest, currentLocalPageURL } from "./admin-api";
 import { isLoginURL, pickPlatformAuthConfig } from "./platform-login";
 import { isAutoReplyPlatformSupported } from "./auto-reply-rollout";
 
+/** replyStatusText 兼容历史运行的含糊提示，保留已说明原因的新记录。 */
+export function replyStatusText(message?: string) {
+  switch (message?.trim()) {
+    case "消息页准备失败，请展开运行日志里的「准备消息页」查看具体原因。":
+    case "initialize_auto_reply_page":
+      return "没能查看候选人的消息。请确认招聘账号已登录，等消息入口出现后再试。";
+    case "正在整理自动回复页面":
+      return "正在检查能否看到候选人的消息";
+    case "请先切回 BOSS 直聘的「推荐牛人」页，再查看右侧消息列表。":
+      return "没找到 BOSS 直聘的消息悬浮按钮。请在 GoodHR 打开的浏览器里确认已登录，看到消息按钮后再试。";
+    default:
+      return message;
+  }
+}
+
 export type ReplyJob = {
   id: string;
   name: string;

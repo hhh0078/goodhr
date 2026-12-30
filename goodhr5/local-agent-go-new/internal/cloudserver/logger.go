@@ -48,7 +48,7 @@ func (l *runLogger) Step(task, flow, step, status string, began time.Time, err e
 	description := ""
 	safeAI := ai.SafeRequestErrorSummary(err)
 	if err != nil {
-		description = safeRunFailure(step)
+		description = safeStepFailure(l.run.platform, step, err)
 		if len(details) > 0 {
 			description = failurediag.Summary(details)
 		}

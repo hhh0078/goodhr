@@ -53,7 +53,15 @@ func (b *entryURLBrowser) UsePage(_ context.Context, request contract.PageUseReq
 	return contract.PageInfo{}, fmt.Errorf("模拟页面不存在")
 }
 
-// TestPlatformEntriesHonorURLFormats 验证五个平台的登录、打招呼、消息入口均透传数组，并保持旧字符串与单对象不枚举标签。
+// FindAll 模拟当前标签已经显示 BOSS 的消息悬浮按钮。
+func (b *entryURLBrowser) FindAll(_ context.Context, req contract.ElementFindAllRequest) ([]contract.FindAllItem, error) {
+	if !req.ProbeOnly || req.Selector.Description != "entry" {
+		return nil, fmt.Errorf("不应读取其他内容")
+	}
+	return []contract.FindAllItem{{}}, nil
+}
+
+// TestPlatformEntriesHonorURLFormats 验证不同地址格式，BOSS 自动回复只使用当前同源入口，其他入口保持原规则。
 func TestPlatformEntriesHonorURLFormats(t *testing.T) {
 	const first = "https://example.test/first"
 	const second = "https://example.test/second"
@@ -85,6 +93,13 @@ func TestPlatformEntriesHonorURLFormats(t *testing.T) {
 						t.Fatal(err)
 					}
 					browser := &entryURLBrowser{pages: []contract.PageInfo{{PageID: "second", URL: second, Current: true}}}
+					if platformID == "boss" && entry.field == "messages_url" {
+						cfg.Selectors = map[string]contract.SelectorSpec{"message.entry": {Description: "entry", Target: contract.SelectorGroup{Selectors: []contract.SelectorCandidate{{Type: "css", Value: ".entry"}}}}}
+						if err := entry.open(t.Context(), browser, cfg); err != nil || !browser.listed || browser.usedID != "" || browser.openedURL != "" {
+							t.Fatalf("BOSS 消息入口必须保留当前页面：%+v %v", browser, err)
+						}
+						return
+					}
 					if err := entry.open(context.Background(), browser, cfg); err != nil {
 						t.Fatal(err)
 					}

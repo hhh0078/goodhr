@@ -87,7 +87,7 @@ type ConfiguredAction struct {
 
 // Behavior 表示平台翻页、详情和岗位选择行为。
 type Behavior struct {
-	AutoReplyInboxSources        []string `json:"auto_reply_inbox_sources"`        // 明确允许回到自动回复消息入口的平台地址。
+	AutoReplyInboxSources        []string `json:"auto_reply_inbox_sources"`        // 兼容旧版配置，不再用于自动切换页面。
 	CandidateViewportTopInset    int      `json:"candidate_viewport_top_inset"`    // 推荐页完整卡片起点的固定顶部遮挡，不与后续操作避让混用。
 	CandidateViewportBottomInset int      `json:"candidate_viewport_bottom_inset"` // 推荐页完整卡片起点的固定底部遮挡，默认不额外扣减。
 	CandidateSearchFromViewport  bool     `json:"candidate_search_from_viewport"`  // 显式启用的搜索页也从当前完整卡片开始，后续翻页仍正常进行。

@@ -30,6 +30,8 @@ async function setup(page: Page, empty = false) {
     sends: 0,
     starts: 0,
     logs: 0,
+    failure: "",
+    logRows: [] as Record<string, unknown>[],
     previews: 0,
     phraseSaves: [] as { position: string; body: Record<string, unknown> }[],
     wrong: false,
@@ -179,7 +181,7 @@ async function setup(page: Page, empty = false) {
         };
       else if (path.endsWith("/logs")) {
         if (method === "DELETE") state.logs++;
-        data = { ok: true, items: [], deleted_count: 0 };
+        data = { ok: true, items: state.logRows, next_cursor: "", deleted_count: 0 };
       } else if (path.endsWith("/start")) {
         state.starts++;
         expect(req.postDataJSON().platform_account_id).toBe("演示用户");
@@ -188,7 +190,7 @@ async function setup(page: Page, empty = false) {
         state.stops++;
         data = { ok: true, data: { status: "stopped" } };
       } else if (path.endsWith("/status"))
-        data = { ok: true, data: { status: state.starts > state.stops ? "running" : "stopped" } };
+        data = { ok: true, data: state.failure ? { status: "failed", error_message: state.failure } : { status: state.starts > state.stops ? "running" : "stopped" } };
       else return route.fallback();
       return route.fulfill({ headers, json: data });
     },
@@ -197,6 +199,55 @@ async function setup(page: Page, empty = false) {
 }
 
 for (const width of [1366, 390]) {
+  test("消息入口未找到时展示下一步和两次检查，旧日志不要求切页 " + width, async ({ page }) => {
+    const { state } = await setup(page);
+    state.failure = "没找到 BOSS 直聘的消息悬浮按钮。请在 GoodHR 打开的浏览器里确认已登录，看到消息按钮后再试。";
+    const log = { title: "initialize_auto_reply_page", occurred_at: "2026-12-30T06:05:22Z", status: "failed" };
+    state.logRows = [
+      {
+        ...log,
+        id: "failed",
+        cursor: 3,
+        duration_ms: 7800,
+        description: state.failure,
+        error_detail: [
+          "没找到 BOSS 直聘的消息悬浮按钮。",
+          "第 1 次检查 · BOSS 沟通页，共 2 个标签页",
+          "消息列表未找到（603 毫秒），消息悬浮按钮未找到（607 毫秒），未读角标未找到（610 毫秒），消息栏收起按钮未找到（605 毫秒）",
+          "原地等待 3 秒后复查。",
+          "第 2 次检查 · BOSS 沟通页，共 2 个标签页",
+          "消息列表未找到（605 毫秒），消息悬浮按钮未找到（603 毫秒），未读角标未找到（604 毫秒），消息栏收起按钮未找到（603 毫秒）",
+        ].join("\n"),
+      },
+      { ...log, id: "start", cursor: 2, status: "start", occurred_at: "2026-12-30T06:05:14Z" },
+      {
+        ...log,
+        id: "old",
+        cursor: 1,
+        occurred_at: "2026-12-29T06:05:22Z",
+        description: "消息页准备失败，请展开运行日志里的「准备消息页」查看具体原因。",
+        error_detail: "请先切回 BOSS 直聘的「推荐牛人」页，再查看右侧消息列表。",
+      },
+    ];
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+    await page.goto("/admin/auto-reply");
+    const root = page.getByRole("region", { name: "自动回复工作台", exact: true });
+    await root.getByRole("button", { name: "运行日志" }).click();
+    await expect(root.getByText(state.failure, { exact: true }).first()).toBeVisible();
+    const rows = root.locator("details[data-step='initialize_auto_reply_page']");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first().locator("summary")).toContainText("检查候选人消息入口");
+    await rows.first().locator("summary").click();
+    for (const part of ["第 1 次检查", "原地等待 3 秒", "第 2 次检查"]) {
+      await expect(rows.first().getByRole("note")).toContainText(part);
+    }
+    await page.screenshot({ path: "artifacts/inbox-" + width + ".png", animations: "disabled", fullPage: true });
+    await rows.last().locator("summary").click();
+    await expect(rows.last().getByRole("note")).toContainText("旧版本");
+    await expect(root).not.toContainText(/准备消息页|消息页准备失败|推荐牛人/);
+    expect(state.starts + state.sends + state.logs).toBe(0);
+  });
+
   test("自定义问题批量与单岗互不覆盖，话术保留原配置 " + width, async ({ page }) => {
     const { state } = await setup(page);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });

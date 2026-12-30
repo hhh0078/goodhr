@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"slices"
 	"strings"
 
 	"goodhr5/local-agent-go-new/internal/browser/contract"
@@ -22,101 +20,10 @@ func bossAutoReplyPageURL(ctx context.Context, browser model.Browser, cfg model.
 	return bossInboxPageURL(ctx, browser, cfg, false)
 }
 
-// bossHasInboxEntry 只核对 BOSS 同源页面上的消息角标、已展开列表或消息按钮，未读归零后仍能等待新消息。
-func bossHasInboxEntry(ctx context.Context, browser model.Browser, cfg model.Config, page string) (bool, error) {
-	current, err := url.Parse(page)
-	expected, parseErr := url.Parse(cfg.MessagesURL)
-	if err != nil || parseErr != nil || current.Host == "" || current.User != nil || current.Scheme != expected.Scheme || !strings.EqualFold(current.Host, expected.Host) {
-		return false, nil
-	}
-	if _, configured := cfg.Selectors["message.entry_unread_count"]; !configured {
-		return false, nil
-	}
-	for _, key := range []string{"message.entry_unread_count", "message.drawer", "message.entry"} {
-		if _, ok := cfg.Selectors[key]; !ok {
-			continue
-		}
-		if found, probeErr := common.ProbeSelectorExists(ctx, browser, cfg, key); probeErr != nil || found {
-			return found, probeErr
-		}
-	}
-	return false, nil
-}
-
-// bossInboxPageURL 核对推荐页地址。scanning 只在读取联系人时允许恢复唯一的推荐标签页。
-func bossInboxPageURL(ctx context.Context, browser model.Browser, cfg model.Config, scanning bool) (string, error) {
-	pages, err := browser.ListPages(ctx)
-	if err != nil {
-		return "", fmt.Errorf("读取当前标签页失败：%w", err)
-	}
-	if current, currentErr := common.UniqueCurrentPageURLFromList(pages); currentErr == nil {
-		if common.PageURLMatches(current, cfg.MessagesURL) {
-			return current, nil
-		}
-		visible, probeErr := bossHasInboxEntry(ctx, browser, cfg, current)
-		if probeErr != nil {
-			return "", probeErr
-		}
-		if visible {
-			return current, nil
-		}
-	}
-	if scanning {
-		restored, err := restoreBossInboxPage(ctx, browser, cfg, pages.Pages)
-		if err != nil {
-			return "", err
-		}
-		if restored {
-			pages, err = browser.ListPages(ctx)
-			if err != nil {
-				return "", fmt.Errorf("重新核对招聘标签页失败：%w", err)
-			}
-		}
-	}
-	page, err := common.UniqueCurrentPageURLFromList(pages)
-	if err != nil {
-		return "", err
-	}
-	if !common.PageURLMatches(page, cfg.MessagesURL) {
-		return "", fmt.Errorf("请先切回 BOSS 直聘的「推荐牛人」页，再查看右侧消息列表。")
-	}
-	return page, nil
-}
-
-// restoreBossInboxPage 只选回已存在的唯一推荐页，缺页时交由用户处理，不新开标签。
-func restoreBossInboxPage(ctx context.Context, browser model.Browser, cfg model.Config, pages []contract.PageInfo) (bool, error) {
-	var inbox contract.PageInfo
-	activeSource := false
-	for _, page := range pages {
-		if page.Current {
-			if activeSource || !slices.ContainsFunc(cfg.Behavior.AutoReplyInboxSources, func(source string) bool { return common.PageURLMatches(page.URL, source) }) {
-				return false, nil
-			}
-			activeSource = true
-		}
-		if common.PageURLMatches(page.URL, cfg.MessagesURL) {
-			if inbox.PageID != "" || page.PageID == "" {
-				return false, nil
-			}
-			inbox = page
-		}
-	}
-	if !activeSource && len(pages) != 1 {
-		return false, nil
-	}
-	if inbox.PageID != "" {
-		selected, err := browser.UsePage(ctx, contract.PageUseRequest{PageID: inbox.PageID})
-		if err == nil && selected.URL != inbox.URL {
-			return false, fmt.Errorf("BOSS 推荐页在切换时发生变化，请重新检查消息。")
-		}
-		return true, err
-	}
-	return false, nil
-}
-
-// ensureBossConversationDrawer 复用全部联系人列表，收起时一次打开并验证；仅扫描允许恢复原推荐页。
+// ensureBossConversationDrawer 只在当前页面展开联系人列表，打开前再次检查，避免误收起刚展开的列表。
 func ensureBossConversationDrawer(ctx context.Context, browser model.Browser, cfg model.Config, scanning bool) error {
-	if _, err := bossInboxPageURL(ctx, browser, cfg, scanning); err != nil {
+	_, alreadyOpen, err := checkBossInbox(ctx, browser, cfg, scanning)
+	if err != nil || alreadyOpen {
 		return err
 	}
 	opened, err := common.ProbeSelectorExists(ctx, browser, cfg, "message.drawer")

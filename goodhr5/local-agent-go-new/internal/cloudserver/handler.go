@@ -295,6 +295,7 @@ func (s *Service) start(ctx context.Context, scope runScope, token string, in ru
 func (r *activeRun) execute(ctx context.Context, prepared shared.PreparedTask, aiClient *ai.Client) {
 	defer r.store.Close()
 	var stats shared.Stats
+	var err error
 	status := "failed"
 	defer func() {
 		r.cancel()
@@ -304,7 +305,7 @@ func (r *activeRun) execute(ctx context.Context, prepared shared.PreparedTask, a
 		if r.errorMessage != "" {
 			status = "failed"
 		} else if status == "failed" {
-			r.errorMessage = safeRunFailure(r.currentStep)
+			r.errorMessage = safeStepFailure(r.platform, r.currentStep, err)
 		}
 		r.stats = stats
 		r.mu.Unlock()
@@ -380,11 +381,36 @@ func (r *activeRun) execute(ctx context.Context, prepared shared.PreparedTask, a
 	}
 }
 
+// safeStepFailure 只采用已知入口错误对应的固定提示。旧设备的切页提示也不再要求用户去推荐页。
+func safeStepFailure(platformID, step string, err error) string {
+	var remote *replybridge.RemoteError
+	if platformID != "boss" || (step != "initialize_auto_reply_page" && step != "scan_unread_conversations") ||
+		!errors.As(err, &remote) || remote == nil || remote.Code != "ACTION_FAILED" {
+		return safeRunFailure(step)
+	}
+	switch {
+	case strings.HasPrefix(remote.Message, "没找到 BOSS 直聘的消息悬浮按钮。"),
+		remote.Message == "请先切回 BOSS 直聘的「推荐牛人」页，再查看右侧消息列表。":
+		return "没找到 BOSS 直聘的消息悬浮按钮。请在 GoodHR 打开的浏览器里确认已登录，看到消息按钮后再试。"
+	case strings.HasPrefix(remote.Message, "检查 BOSS 直聘的消息入口时出错了。"),
+		strings.HasPrefix(remote.Message, "无法读取 BOSS 直聘当前标签页。"):
+		return "没能读取 BOSS 直聘的消息入口。请确认招聘浏览器能正常使用，再试一次。"
+	case strings.HasPrefix(remote.Message, "当前标签页不是 BOSS 直聘。"):
+		return "请在 GoodHR 打开的浏览器里登录 BOSS 直聘，看到消息按钮后再试。"
+	case strings.HasPrefix(remote.Message, "检查消息时 BOSS 直聘页面变了。"):
+		return "检查消息时页面变了。请等 BOSS 直聘加载好再试，检查期间先别切换页面。"
+	case strings.HasPrefix(remote.Message, "无法确认 BOSS 直聘当前标签页。"),
+		remote.Message == "当前标签页无法唯一确认", remote.Message == "发现地址相同的招聘标签页，暂不猜测操作目标":
+		return "没分清要查看哪个招聘窗口。请只保留一个已登录的 BOSS 直聘标签页，再试一次。"
+	}
+	return safeRunFailure(step)
+}
+
 // safeRunFailure 按可信阶段提供下一步，不将模型、浏览器或网络错误中的地址和凭据显示给用户。
 func safeRunFailure(stage string) string {
 	switch stage {
 	case "initialize_auto_reply_page":
-		return "消息页准备失败，请展开运行日志里的「准备消息页」查看具体原因。"
+		return "没能查看候选人的消息。请确认招聘账号已登录，等消息入口出现后再试。"
 	case "check_open_conversation", "check_open_after_scan":
 		return "没能确认招聘页面，请打开已登录的招聘平台聊天页后重试。"
 	case "scan_unread_conversations":
@@ -433,7 +459,7 @@ func (r *activeRun) state() map[string]any {
 		if r.progressMessage != "" {
 			step = r.progressMessage
 		} else if step == "initialize_auto_reply_page" {
-			step = "正在整理自动回复页面"
+			step = "正在检查能否看到候选人的消息"
 		}
 	}
 	return map[string]any{"ok": true, "run_id": r.id, "task_id": r.task, "running": r.status == "running", "status": r.status, "stats": r.stats, "current_step": step, "error_message": r.errorMessage, "scanned_count": r.stats.Processed, "greeted_count": r.stats.Succeeded, "skipped_count": r.stats.Skipped, "analysis": r.analysis}

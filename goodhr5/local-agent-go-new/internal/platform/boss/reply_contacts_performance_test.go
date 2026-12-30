@@ -220,8 +220,8 @@ func (b *restoredInboxBrowser) FindAll(ctx context.Context, req contract.Element
 	return b.bossReplyTestBrowser.FindAll(ctx, req)
 }
 
-// TestBossRestoredInboxAndChangingRows 验证恢复窗口、重排重读与严格核身，防止把漏读报告成零未读。
-func TestBossRestoredInboxAndChangingRows(t *testing.T) {
+// TestBossCurrentInboxAndChangingRows 验证原页检查、重排重读与严格核身，防止把漏读报告成零未读。
+func TestBossCurrentInboxAndChangingRows(t *testing.T) {
 	r, base, cfg := bossContactFixture(1)
 	cfg.MessagesURL = "https://example.test/chat"
 	cfg.Behavior.AutoReplyInboxSources = []string{"https://example.test/", "https://example.test/messages"}
@@ -233,33 +233,28 @@ func TestBossRestoredInboxAndChangingRows(t *testing.T) {
 	if _, err := bossAutoReplyPageURL(ctx, b, cfg); err == nil || b.selected != 0 {
 		t.Fatal("核身时误选了页面")
 	}
+	if err := r.OpenMessagesPage(ctx, b, cfg); err == nil || b.selected != 0 {
+		t.Fatal("未确认当前标签时不能自动选页")
+	}
+	b.pages[0].Current = true
 	rows, err := r.ScanUnreadConversations(ctx, b, cfg)
-	if err != nil || b.selected != 1 || len(rows) == 0 || !rows[0].Unread {
-		t.Fatal("恢复和重扫后未读丢失", b.selected, len(rows), err)
+	if err != nil || b.selected != 0 || len(rows) == 0 || !rows[0].Unread {
+		t.Fatal("原页重扫后未读丢失", b.selected, len(rows), err)
 	}
 	b.reads, b.failures = 0, 3
 	if _, err = r.readBossContacts(ctx, b, cfg); err == nil || b.reads != 2 {
 		t.Fatal("连续重排应返回原错误", b.reads, err)
 	}
 	b.pages = []contract.PageInfo{{PageID: "0", URL: cfg.MessagesURL}, {PageID: "1", URL: cfg.MessagesURL}}
-	if _, err = bossInboxPageURL(ctx, b, cfg, true); err == nil || b.selected != 1 {
+	if _, err = bossInboxPageURL(ctx, b, cfg, true); err == nil || b.selected != 0 {
 		t.Fatal("多个页面时误选了标签")
 	}
 	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://example.test/", Current: true}, {PageID: "1", URL: cfg.MessagesURL}}
-	if page, err := bossInboxPageURL(ctx, b, cfg, true); err != nil || page != cfg.MessagesURL || b.selected != 2 {
-		t.Fatal("首页遮住唯一推荐页后未恢复", page, err)
-	}
-	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://example.test/messages", Current: true}}
-	for i := 0; i < 2; i++ {
-		if err := r.OpenMessagesPage(ctx, b, cfg); err == nil {
-			t.Fatal("缺少消息入口时不应通过启动核对")
-		}
-		if _, err := r.ScanUnreadConversations(ctx, b, cfg); err == nil || len(b.pages) != 1 || b.selected != 2 || !b.pages[0].Current {
-			t.Fatal("未找到已有推荐页时应停在原页", err)
-		}
+	if page, err := bossInboxPageURL(ctx, b, cfg, true); err != nil || page != b.pages[0].URL || b.selected != 0 {
+		t.Fatal("首页已有消息列表，不应切换到推荐页", page, err)
 	}
 	b.pages = []contract.PageInfo{{PageID: "0", URL: "https://other.test/", Current: true}, {PageID: "1", URL: cfg.MessagesURL}}
-	if _, err = bossInboxPageURL(ctx, b, cfg, true); err == nil || b.selected != 2 {
+	if _, err = bossInboxPageURL(ctx, b, cfg, true); err == nil || b.selected != 0 {
 		t.Fatal("错误切走了其他网站的活动页")
 	}
 }

@@ -390,9 +390,9 @@ type loadingDrawerBrowser struct {
 	expanded, loading, stuck bool
 }
 
-// FindAll 只为已展开和加载中两种可见状态提供额外探测。
+// FindAll 模拟收起时显示悬浮按钮，展开后显示收起按钮及加载提示。
 func (b *loadingDrawerBrowser) FindAll(ctx context.Context, req contract.ElementFindAllRequest) ([]contract.FindAllItem, error) {
-	if req.Selector.Description == "collapse" && b.expanded || req.Selector.Description == "loading" && b.loading {
+	if req.Selector.Description == "entry" && !b.expanded || req.Selector.Description == "collapse" && b.expanded || req.Selector.Description == "loading" && b.loading {
 		return []contract.FindAllItem{{}}, nil
 	}
 	return b.bossActionTestBrowser.FindAll(ctx, req)
