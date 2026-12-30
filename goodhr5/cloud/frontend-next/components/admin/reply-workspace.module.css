@@ -40,22 +40,28 @@
   justify-content: space-between;
 }
 .header {
-  padding: 4px 8px 0 2px;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 16px;
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--goodhr-border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.header > .tools {
+  margin-left: auto;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  max-width: none;
 }
 .tools {
   max-width: 100%;
 }
-.header h2,
 .workspace h3,
 .workspace p,
 .mail p,
 .stack p {
   margin: 0;
-}
-.header h2 {
-  font-size: 19px;
-  letter-spacing: 0.03em;
-  line-height: 32px;
 }
 .workspace h3 {
   font-size: 15px;
@@ -100,8 +106,10 @@
   background: currentColor;
 }
 .tabs {
-  border-bottom: 1px solid var(--goodhr-border);
+  flex: none;
   gap: 20px;
+  align-self: stretch;
+  flex-wrap: nowrap;
 }
 .tabs button,
 .job {
@@ -114,9 +122,11 @@
   padding: 0;
 }
 .tabs button {
-  padding: 3px 1px 10px;
+  padding: 0 1px 7px;
+  height: calc(100% + 8px);
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  margin-bottom: -8px;
+  white-space: nowrap;
   color: var(--goodhr-text-secondary);
 }
 .tabs button[aria-current],
@@ -423,14 +433,42 @@
     min-width: 0;
   }
 }
-@container (max-width:480px) {
+@container (max-width:800px) {
+  .header,
+  .tabs {
+    gap: 10px;
+  }
+  .header .toolLabel {
+    display: none;
+  }
+  .header .tools :global(.ant-btn):has(.toolLabel) {
+    width: 32px;
+    min-width: 32px;
+    padding-inline: 0;
+    gap: 0;
+  }
+}
+@container (max-width:450px) {
   .header {
-    padding-inline: 0 6px;
+    gap: 6px;
+    padding-inline-end: 10px;
   }
   .header .tools {
+    gap: 4px;
+  }
+  .header .state {
+    padding: 4px;
+  }
+  .tabs {
     gap: 8px;
   }
-  .header .tools :global(.ant-btn),
+}
+@container (max-width:349px) {
+  .state > span {
+    display: none;
+  }
+}
+@container (max-width:480px) {
   .tools :global(.ant-btn) {
     padding-inline: 10px;
   }

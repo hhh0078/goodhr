@@ -405,16 +405,32 @@ export default function ReplyWorkspace({
       ),
     );
   }
+  const stateText = running ? "正在回复" : !agentBase ? "本机未连接" : !ready ? "正在核对状态" : "未启动";
   const count = summaryError ? "?" : (summary?.pending_count ?? "…");
   return (
     <section className={styles.workspace} aria-label="自动回复工作台">
       <header className={styles.header}>
-        <div className={styles.tools}>
-          {standalone && <h2>自动回复</h2>}
-          <span className={styles.state} data-live={running}>
-            {running ? "正在回复" : !agentBase ? "本机未连接" : !ready ? "正在核对状态" : "未启动"}
+        <nav className={styles.tabs} aria-label="自动回复内容">
+          {[
+            ["edit", "回复设置"],
+            ["shared", "已补充"],
+            ["logs", "运行日志"],
+          ].map(([value, label]) => (
+            <button
+              type="button"
+              aria-current={value === tab ? "page" : undefined}
+              key={value}
+              onClick={() => setTab(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <Tooltip title={stateText}>
+          <span className={styles.state} data-live={running} aria-label={stateText} role="status">
+            <span>{stateText}</span>
           </span>
-        </div>
+        </Tooltip>
         <div className={styles.tools}>
           {library ? (
             tab === "edit" &&
@@ -422,10 +438,11 @@ export default function ReplyWorkspace({
               <Button
                 type="primary"
                 aria-label="AI 设置助手"
+                title="AI 设置助手"
                 icon={<RobotOutlined aria-hidden />}
                 onClick={() => setChat(true)}
               >
-                AI 设置助手
+                <span className={styles.toolLabel}>AI 设置助手</span>
               </Button>
             )
           ) : (
@@ -441,19 +458,20 @@ export default function ReplyWorkspace({
               <Button
                 type="primary"
                 ghost
+                aria-label="沟通话术"
                 icon={<MessageOutlined aria-hidden />}
                 disabled={dirty || locked || !available.length}
                 onClick={() =>
                   setPhraseJob(available.find((j) => j.id === focusID) || selected[0] || available[0])
                 }
               >
-                沟通话术
+                <span className={styles.toolLabel}>沟通话术</span>
               </Button>
             </Tooltip>
           )}
 
-          <Button onClick={() => setMail(true)} icon={<MailOutlined />}>
-            邮件提醒
+          <Button aria-label="邮件提醒" title="邮件提醒" onClick={() => setMail(true)} icon={<MailOutlined />}>
+            <span className={styles.toolLabel}>邮件提醒</span>
           </Button>
           <Badge
             count={count}
@@ -461,34 +479,18 @@ export default function ReplyWorkspace({
             color={count === 0 ? "var(--goodhr-text-secondary)" : undefined}
             size="small"
           >
-            <Button aria-label="待补充消息" icon={<CommentOutlined aria-hidden />} onClick={onInbox}>
-              待补充消息
+            <Button aria-label="待补充消息" title="待补充消息" icon={<CommentOutlined aria-hidden />} onClick={onInbox}>
+              <span className={styles.toolLabel}>待补充消息</span>
             </Button>
           </Badge>
           {retry}
           {running && (
-            <Button danger type="primary" icon={<StopOutlined aria-hidden />} loading={busy} onClick={onStop}>
-              停止自动回复
+            <Button danger type="primary" aria-label="停止自动回复" title="停止自动回复" icon={<StopOutlined aria-hidden />} loading={busy} onClick={onStop}>
+              <span className={styles.toolLabel}>停止自动回复</span>
             </Button>
           )}
         </div>
       </header>
-      <nav className={styles.tabs} aria-label="自动回复内容">
-        {[
-          ["edit", "回复设置"],
-          ["shared", "已补充"],
-          ["logs", "运行日志"],
-        ].map(([value, label]) => (
-          <button
-            type="button"
-            aria-current={value === tab ? "page" : undefined}
-            key={value}
-            onClick={() => setTab(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
       {error && <Alert type="error" showIcon title={error} />}
       {loadError && (
         <Alert

@@ -541,8 +541,16 @@ for (const width of [1366, 390]) {
       if (req.url().includes("company-profiles"))
         return route.fulfill({ headers, json: { company_profiles: profiles } });
       if (req.method() === "POST") {
+        const { jobs, companies, message } = req.postDataJSON();
+        if (message === "现在有哪些岗位")
+          return route.fulfill({ headers, json: { ok: true, message: "当前列表有 2 个岗位\n1. 课程顾问（已勾选）\n2. 课程助教" } });
+        if (message === "帮我修改话术")
+          return route.fulfill({
+            headers,
+            status: 402,
+            json: { ok: false, error: { code: "AI_BALANCE_INSUFFICIENT", message: "AI 余额不足，充值后就能继续。你也可以先在左侧手动填写。" } },
+          });
         asks++;
-        const { jobs, companies } = req.postDataJSON();
         expect(jobs[0].faq_answers.rest).toBe("每周单休");
         expect(companies[0].confirmed_facts).toBeUndefined();
         jobs[1].faq_answers.rest = "大小周";
@@ -578,12 +586,40 @@ for (const width of [1366, 390]) {
     const root = page.getByRole("region", { name: "自动回复工作台", exact: true });
     await expect(root.getByText("需要多久到岗？", { exact: true })).toBeVisible();
     await expect(root.getByRole("button", { name: "沟通话术" })).toBeVisible();
+    const header = root.locator("header").first();
+    await expect(header.getByRole("heading", { name: "自动回复" })).toHaveCount(0);
+    const tabs = header.getByRole("navigation", { name: "自动回复内容" });
+    const tabsBox = (await tabs.boundingBox())!;
+    for (const name of ["回复设置", "已补充", "运行日志", "邮件提醒", "待补充消息"]) {
+      const action = header.getByRole("button", { name, exact: true });
+      await expect(action).toBeInViewport();
+      const box = (await action.boundingBox())!;
+      expect(Math.abs(box.y + box.height / 2 - tabsBox.y - tabsBox.height / 2)).toBeLessThan(6);
+    }
     await page.screenshot({ path: "artifacts/desk-" + width + ".png", animations: "disabled" });
     await root.getByRole("button", { name: "每周单休", exact: true }).click();
     const toggle = root.getByRole("button", { name: "AI 设置助手", exact: true });
     for (let i = 0; i < 2; i++) {
       if (width === 390) await toggle.click();
       const field = root.getByLabel("告诉 AI 怎么改");
+      if (i === 0) {
+        const chat = root.getByRole("complementary", { name: "AI 设置助手" });
+        await expect(chat.getByText(/将岗位和公司资料发给当前 AI|已勾选.*个岗位/)).toHaveCount(0);
+        await field.fill("现在有哪些岗位");
+        const send = chat.getByRole("button", { name: "发送给 AI" });
+        const inputBox = (await field.boundingBox())!;
+        const sendBox = (await send.boundingBox())!;
+        expect(sendBox.x).toBeGreaterThanOrEqual(inputBox.x + inputBox.width);
+        expect(Math.abs(sendBox.y + sendBox.height / 2 - inputBox.y - inputBox.height / 2)).toBeLessThan(5);
+        await send.click();
+        await expect(chat.getByText(/当前列表有 2 个岗位/)).toBeVisible();
+        await field.fill("帮我修改话术");
+        await field.press("Enter");
+        await expect(chat.getByText(/AI 余额不足/)).toBeVisible();
+        await expect(field).toHaveValue("帮我修改话术");
+        await expect(chat.getByText("撤销上次 AI 修改")).toHaveCount(0);
+        expect(writes + asks).toBe(0);
+      }
       await field.fill("把课程助教改为大小周，首次问候改为欢迎咨询，公司地址改为杭州");
       await field.press("Enter");
       await expect(root.getByText("欢迎咨询", { exact: true })).toBeVisible();

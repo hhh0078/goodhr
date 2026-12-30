@@ -86,7 +86,6 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
   const latest = useRef(view);
   latest.current = view;
   const validUndo = undo && undo.after.jobs === view.jobs && undo.after.companies === view.companies;
-  const current = view.jobs.find((j) => j.id === view.focus);
   const company = view.companies.find((c) => c.id === view.company);
   const count = view.jobs.filter(
     (j) => j.enabled && j.company_profile_id === view.company && j.platform_id === view.platform,
@@ -252,16 +251,13 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
         </Button>
       )}
       <div className={desk.compose}>
-        <div className={desk.scope} title={current?.name || company?.name}>
-          {current?.name || (company?.name || "未选公司") + " · 已勾选 " + count + " 个岗位"}
-        </div>
         <Input.TextArea
           aria-label="告诉 AI 怎么改"
           variant="borderless"
           placeholder="说说你想改什么…"
           disabled={locked}
           maxLength={3000}
-          autoSize={{ minRows: 2, maxRows: 5 }}
+          autoSize={{ minRows: 1, maxRows: 5 }}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPressEnter={(e) => {
@@ -272,7 +268,6 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
           }}
         />
         <div className={desk.send}>
-          <small>将岗位和公司资料发给当前 AI</small>
           {pending ? (
             <Button onClick={() => request.current?.abort()}>停止</Button>
           ) : (

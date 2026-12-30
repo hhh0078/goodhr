@@ -131,6 +131,10 @@ func (s *AIConfigService) requestAICompletion(ctx context.Context, config aiConf
 	if err != nil {
 		return "", fmt.Errorf("读取 AI 服务响应失败：%w", err)
 	}
+	// 设置助手需要区分余额不足和模型故障，避免把上游的原始错误正文发给用户。
+	if structured && resp.StatusCode == http.StatusPaymentRequired {
+		return "", &serverAIRequestError{Status: resp.StatusCode, Reason: "payment_required", Attempts: 1}
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return "", fmt.Errorf("AI 服务返回状态码 %d：%s", resp.StatusCode, aiErrorMessage(body))
 	}

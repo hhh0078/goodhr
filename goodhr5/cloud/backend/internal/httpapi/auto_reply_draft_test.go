@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,84 @@ func TestDraftAssistantHTTP(t *testing.T) {
 	cfg, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
 	if err != nil || len(cfg.FAQ) != 0 || cfg.Version != 1 || calls != 1 {
 		t.Fatal("对话不应写库，越权请求不应访问模型", err, calls)
+	}
+}
+
+// TestDraftJobListAndBalance 让助手走实际的站内余额检查，验证欠费时只读查询、草稿保护和岗位权限。
+func TestDraftJobListAndBalance(t *testing.T) {
+	f, s, d := newDraftFixture(t)
+	const path = "/api/auto-reply/workspace/assistant"
+	const email = "fact-hr@example.test"
+	t.Setenv("GOODHR_PUBLIC_BASE_URL", "https://goodhr.example.com")
+	store := NewMemoryAIConfigStore()
+	wallet := NewMemoryAIWalletStore()
+	wallet.BindAIKey("test-key", email)
+	wallet.balances[email] = -48
+	s.aiWallet = wallet
+	proxy := NewAIWalletService(nil, wallet, store, s.systemConfigs)
+	s.ai = NewAIConfigService(s.auth, store, s.systemConfigs)
+	calls := 0
+	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		w := httptest.NewRecorder()
+		proxy.CompatibleChat(w, req)
+		return w.Result(), nil
+	})
+	for i := range d.Jobs {
+		j := &d.Jobs[i]
+		d.Input.Jobs = append(d.Input.Jobs, replyWorkspaceChange{ID: j.ID, Enabled: &j.Enabled, Company: j.Company, Version: &j.Version, FAQ: j.FAQ, Settings: j.Settings})
+	}
+	// 未配置 AI 也可查。默认仅展示当前平台和公司可见岗位，保留未绑定岗位。
+	d.Input.Jobs[1].Company = ""
+	for _, tc := range []struct{ text, yes, no string }{
+		{"现在有哪些岗位", "财务专员", "英语老师"},
+		{"  现在 有哪些岗位？", "开发工程师（已勾选）", "英语老师"},
+		{"请问现在有哪些职位呢？", "开发工程师", "英语老师"},
+		{"勾选了哪些岗位？", "开发工程师", "财务专员"},
+		{"列出全部岗位", "英语老师 · 猎聘企业端 · 演示分部", f.pos},
+	} {
+		d.Input.Text = tc.text
+		raw := runReplyAction(t, s.WorkspaceAssistant, "POST", path, d.Input, 200)
+		if !strings.Contains(raw, tc.yes) || strings.Contains(raw, tc.no) || strings.Contains(raw, "changes") || strings.Contains(raw, "自定义问题") {
+			t.Fatalf("查询范围不正确: %s", raw)
+		}
+	}
+	cfg := AIConfig{Enabled: true, Model: "test", BaseURL: "https://goodhr.example.com/api/ai-compatible/v1", APIKey: "test-key"}
+	if _, err := store.SaveUserConfig(email, cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, ask := range []string{"现在有哪些岗位，帮我把财务专员改成双休", "给开发工程师加一条话术"} {
+		d.Input.Text = ask
+		raw := runReplyAction(t, s.WorkspaceAssistant, "POST", path, d.Input, http.StatusPaymentRequired)
+		if !strings.Contains(raw, "AI 余额不足") || !strings.Contains(raw, "AI_BALANCE_INSUFFICIENT") {
+			t.Fatal(raw)
+		}
+	}
+	plans := NewMemoryAITimeStore(wallet)
+	plans.accounts["test-plan"] = AITimeAccount{ID: "test-plan", UserEmail: email, ExpiresAt: time.Now().Add(time.Hour)}
+	wallet.timePackages = plans
+	if raw := runReplyAction(t, s.WorkspaceAssistant, "POST", path, d.Input, 402); !strings.Contains(raw, "套餐可用额度不足") {
+		t.Fatal(raw)
+	}
+	cfg.BaseURL = "https://external.example.test"
+	if _, err := store.SaveUserConfig(email, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if raw := runReplyAction(t, s.WorkspaceAssistant, "POST", path, d.Input, 402); !strings.Contains(raw, "服务商账户") || strings.Contains(raw, "套餐可用额度不足") {
+		t.Fatal(raw)
+	}
+	d.Input.History = []string{"HR：把休息时间改为双休", "助手：要改哪些岗位？"}
+	d.Input.Text = "全部岗位"
+	if _, matched := d.jobList(); matched {
+		t.Fatal("不能吞掉修改范围的追问")
+	}
+	d.Input.Text = "现在有哪些岗位"
+	runReplyAction(t, s.WorkspaceAssistant, "POST", path, d.Input, 200)
+	d.Input.Jobs[0].ID = "other"
+	runReplyAction(t, s.WorkspaceAssistant, "POST", path, d.Input, 409)
+	current, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
+	if err != nil || current.Version != 1 || len(current.FAQ) != 0 || calls != 4 || wallet.balances[email] != -48 {
+		t.Fatalf("查询或失败的指令不应计费、重试或写库: %d %v", calls, err)
 	}
 }
 

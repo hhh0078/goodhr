@@ -8,7 +8,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
-  height: clamp(504px, calc(100dvh - 265px), 1020px);
+  height: clamp(504px, calc(100dvh - 228px), 1020px);
 }
 .split[data-chat="true"] {
   grid-template-columns: minmax(0, 1fr) clamp(286px, 27cqw, 354px);
@@ -49,7 +49,6 @@
   gap: 8px;
 }
 .row,
-.send,
 .foot,
 .panels,
 .chatHead,
@@ -60,8 +59,7 @@
 }
 .row,
 .foot,
-.numbers,
-.send {
+.numbers {
   justify-content: space-between;
   flex-wrap: wrap;
 }
@@ -300,10 +298,17 @@
   font-size: 12px;
 }
 .compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
   margin: 10px 12px 12px;
-  padding: 10px;
+  padding: 7px 7px 7px 12px;
   border-radius: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--goodhr-text-secondary);
+  border-color: color-mix(in srgb, var(--goodhr-text-secondary) 70%, var(--line));
+  background: white;
+  flex-shrink: 0;
 }
 .compose:focus-within {
   border-color: var(--goodhr-primary);
@@ -313,13 +318,15 @@
   padding: 6px 0 !important;
   resize: none;
 }
-.scope {
-  max-width: 100%;
-  color: var(--ink);
-  font-size: 12px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
+/* 键盘焦点显示在整块输入区，避免文本区和外框同时亮起。 */
+.compose textarea:focus {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+.send {
+  display: flex;
+  align-items: center;
 }
 @container (max-width:1060px) {
   .panels {
