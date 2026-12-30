@@ -39,7 +39,14 @@ import json,os,subprocess,sys
 from pathlib import Path
 tool,args=sys.argv[1],sys.argv[2:]
 with open(os.environ['FIXTURE_LOG'],'a',encoding='utf-8') as stream:stream.write(json.dumps([tool]+args)+'\n')
+if tool=='curl' and 'https://fixture.invalid/' in args:
+ if os.environ.get('FIXTURE_PUBLIC_FAIL')=='1':sys.exit(22)
+ if '--write-out' in args:print(os.environ.get('FIXTURE_PUBLIC_STATUS','200'))
 if tool=='python3':
+ if args[:1]==['-B'] and args[1].endswith('release_temporary_dumps.py'):
+  if args[2]=='plan':print('a'*64)
+  elif args[2]!='finish' or args[args.index('--sha256')+1]!='a'*64:sys.exit(42)
+  sys.exit(0)
  if args and args[0].endswith('auto_release.py'):sys.exit(0)
  if args and args[0].endswith('release_guard.py'):sys.exit(21 if os.environ.get('FIXTURE_GUARD_FAIL')=='1' else 0)
  if args and args[0].endswith('release_activate.py'):
@@ -252,6 +259,40 @@ class EntryTests(unittest.TestCase):
         self.assertFalse((self.home / "release/backend.env").exists())
         self.assertFalse((self.home / "release/activation-originals.private.json").exists())
         self.assertTrue((self.home / "release/database.dump").is_file())
+
+    def test_new_release_ends_snapshots_last(self):
+        """新发布只在切换、公开访问、原有收尾都成功后结束本轮临时快照。"""
+        (self.home / "release").mkdir()
+        write_fixture(self.home / "release/temporary-dumps.commit", "a" * 40)
+        result = self.run_entry()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actions = [row for row in self.calls if any(x.endswith("release_temporary_dumps.py") for x in row)]
+        self.assertEqual([row[3] for row in actions], ["plan", "finish"])
+        self.assertLess(self.calls.index(actions[0]), self.calls.index(self.activations[0]))
+        last = self.calls.index(actions[1])
+        self.assertIn("https://fixture.invalid/", self.calls[last - 1])
+        self.assertTrue(any("apply" in row and row[1].endswith("release_archive_retention.py")
+                            for row in self.calls[:last]))
+
+    def test_public_failure_keeps_snapshots(self):
+        """外部健康检查未通过时停止收尾，不发临时快照结束命令。"""
+        self.flags["FIXTURE_PUBLIC_FAIL"] = "1"
+        (self.home / "release").mkdir()
+        write_fixture(self.home / "release/temporary-dumps.commit", "a" * 40)
+        result = self.run_entry()
+        self.assertIn(b"cleanup_pending", result.stderr)
+        self.assertFalse(any("finish" in row for row in self.calls))
+        self.assertTrue((self.home / "release/database.dump").exists())
+
+    def test_public_redirect_keeps_snapshots(self):
+        """官网跳到别的页面不代表本轮应用已可用。"""
+        self.flags["FIXTURE_PUBLIC_STATUS"] = "302"
+        (self.home / "release").mkdir()
+        write_fixture(self.home / "release/temporary-dumps.commit", "a" * 40)
+        result = self.run_entry()
+        self.assertIn(b"cleanup_pending", result.stderr)
+        self.assertFalse(any("finish" in row for row in self.calls))
+        self.assertTrue((self.home / "release/database.dump").exists())
 
     def test_existing_either_image_tag_never_rebuilds(self):
         """任意一端版本标签已存在时拒绝覆盖，不能先重建另一端。"""

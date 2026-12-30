@@ -53,6 +53,23 @@ def image_archive_ids(path):
         return set()
 
 
+def completed_snapshot_proof(directory, images):
+    """已按新规则结束临时快照的发布改核对收尾凭据；旧目录丢失备份仍须停止。"""
+    receipt = real_path(directory / "temporary-dumps.done.json")
+    plan = real_path(directory / "temporary-dumps.plan.json")
+    result = real_path(directory / "production-result.json")
+    done, _ = read_json(receipt)
+    details, plan_sha = read_json(plan)
+    activated, result_sha = read_json(result)
+    require(done.get("success") is True and done.get("plan_sha256") == plan_sha
+            and done.get("result_sha256") == result_sha and activated.get("success") is True
+            and all(row.get("host") == socket.gethostname() and row.get("release_id") == directory.name
+                    for row in (done, details, activated))
+            and details.get("images") == activated.get("images") == images,
+            "临时快照结束凭据不匹配，停止应用归档轮换")
+    return [receipt, plan, result]
+
+
 def protected_context(registry_path, reader):
     """核对真实线上和当前账本，按策略保护在用发布目录及全部有效兼容证据。"""
     registry, registry_sha = read_json(real_path(registry_path))
@@ -72,20 +89,21 @@ def protected_context(registry_path, reader):
         rollback = next((x for x in records if all(x[role + "_image"] in snapshot["images"]
                         and x[role + "_image"] != live[role]["Image"] for role in live)), None)
         require(rollback is not None, "没有最近一套完整可用的兼容回退，保留全部归档")
-    keep, cutoff = set(), []
+    keep, cutoff = {}, []
     pairs = [{role: live[role]["Image"] for role in live}]
     if rollback:
         pairs.append({role: rollback[role + "_image"] for role in live})
     for images in pairs:
         tags = {snapshot["images"][key].get("ReleaseId") for key in images.values()}
         require(len(tags) == 1 and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", x) for x in tags), "保留镜像的完整版本编号不一致")
-        keep.update(tags)
+        keep[next(iter(tags))] = images
         cutoff.extend(dt.datetime.fromisoformat(snapshot["images"][key]["Created"][:19] + "+00:00").timestamp() for key in images.values())
     protected = []
     for name in sorted(keep):
         directory = real_path(RELEASE_ROOT / name, directory=True)
         dumps = [p for p in directory.glob("*.dump") if p.is_file()]
-        require(dumps, "保留版本缺少数据库备份：" + name)
+        if not dumps:
+            dumps = completed_snapshot_proof(directory, keep[name])
         for p in dumps:
             p = real_path(p)
             before = identity(p)

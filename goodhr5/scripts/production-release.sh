@@ -46,6 +46,10 @@ PY
   mkdir -p "$production_release_dir"
   [[ "$(realpath "$production_release_dir")" == "$production_release_dir" ]] || return 1
   chmod 700 "$production_release_dir"
+  # 仅新建的正式发布目录登记临时快照。旧候选和原有发布备份不补标记。
+  if [[ "$action" != --activate-only && "${GOODHR_RELEASE_KEEP_ARTIFACTS:-0}" != "1" ]]; then
+    (set -C; printf '%s\n' "$GOODHR_SOURCE_COMMIT" > "$production_release_dir/temporary-dumps.commit")
+  fi
   export GOODHR_BACKEND_DOCKERFILE_SHA GOODHR_FRONTEND_DOCKERFILE_SHA
   GOODHR_BACKEND_DOCKERFILE_SHA="$(sha256sum "$root/cloud/backend/Dockerfile.release" | cut -d' ' -f1)"
   GOODHR_FRONTEND_DOCKERFILE_SHA="$(sha256sum "$root/cloud/frontend-next/Dockerfile" | cut -d' ' -f1)"
@@ -166,7 +170,7 @@ PY
   python3 "$root/scripts/release_archive_retention.py" apply \
     --registry "${GOODHR_RETENTION_REGISTRY:-/opt/goodhr-release/retention-registry.json}" \
     --plan "$plan" --sha256 "$plan_sha" || return
-  # 线上健康且收尾成功后不再长期保存本轮应用配置副本；数据库及验收记录保持原样。
+  # 线上健康且收尾成功后先结束本轮应用配置副本，最后才处理临时数据库快照。
   python3 - "$production_release_dir" <<'PY' || return
 from pathlib import Path
 import json
@@ -183,4 +187,13 @@ for name in ("backend.env", "activation-originals.private.json"):
     if path.exists():
         path.unlink()
 PY
+  if [[ -n "${temporary_dump_sha:-}" ]]; then
+    # 实际应用组合和公网入口再次确认后，才结束本轮临时快照。
+    local public_status
+    public_status="$(curl --fail --silent --max-time 15 --output /dev/null --write-out '%{http_code}' "${GOODHR_PUBLIC_BASE_URL%/}/")" || return
+    [[ "$public_status" == 200 ]] || { echo "官网访问未返回 200，保留临时数据库快照" >&2; return 1; }
+    python3 -B "$root/scripts/release_temporary_dumps.py" finish \
+      --release-dir "$production_release_dir" --commit "$GOODHR_SOURCE_COMMIT" --sha256 "$temporary_dump_sha" \
+      --registry "${GOODHR_RETENTION_REGISTRY:-/opt/goodhr-release/retention-registry.json}" || return
+  fi
 }

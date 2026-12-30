@@ -98,13 +98,19 @@ if [[ "$mode" == build ]]; then
 fi
 umask 077
 mkdir -p "$backup"
-[[ ! -e "$backup/database.dump" ]] || { echo "本次备份已存在，请核对发布状态，避免覆盖" >&2; exit 1; }
+[[ ! -e "$backup/database.dump" && ! -L "$backup/database.dump" ]] || { echo "本次备份已存在，请核对发布状态，避免覆盖" >&2; exit 1; }
 # 仅导出数据库；应用切换所需配置由当轮激活记录负责，不再额外复制环境文件。
 "${compose[@]}" images --format json > "$backup/images.json"
 docker exec "${GOODHR_POSTGRES_CONTAINER:-postgres}" sh -c 'exec pg_dump -U "$POSTGRES_USER" -Fc "$1"' sh "$GOODHR_DATABASE" > "$backup/database.dump"
 [[ -s "$backup/database.dump" ]] || { echo "数据库备份为空，部署已停止" >&2; exit 1; }
 docker exec -i "${GOODHR_POSTGRES_CONTAINER:-postgres}" pg_restore --list < "$backup/database.dump" > "$backup/database-toc.txt"
+temporary_dump_sha=""
 if [[ "$mode" == build ]]; then
+  if [[ -f "$backup/temporary-dumps.commit" && "${GOODHR_RELEASE_KEEP_ARTIFACTS:-0}" != "1" ]]; then
+    temporary_dump_sha="$(python3 -B "$root/scripts/release_temporary_dumps.py" plan \
+      --release-dir "$production_release_dir" --commit "$GOODHR_SOURCE_COMMIT")"
+    [[ "$temporary_dump_sha" =~ ^[0-9a-f]{64}$ ]] || { echo "临时快照摘要异常，尚未激活" >&2; exit 1; }
+  fi
   # 既有正式容器可能含有序重复环境和绝对挂载；仅换镜像，禁止Compose重建时重排或改挂新工作区。
   python3 "$root/scripts/release_activate.py" \
     --release-dir "$production_release_dir" --release-id "$GOODHR_RELEASE_IMAGE_TAG" \
@@ -135,7 +141,7 @@ for attempt in $(seq 1 24); do
       fi
     fi
     echo "部署成功：$GOODHR_PUBLIC_BASE_URL"
-    echo "备份目录：$backup"
+    echo "发布记录目录：$backup"
     exit 0
   fi
   sleep 5
