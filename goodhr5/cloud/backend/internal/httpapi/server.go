@@ -270,6 +270,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/positions-business/", s.goodTalent.positionBusiness)
 	mux.HandleFunc("/api/headhunter/projects", s.goodTalent.projects)
 	mux.HandleFunc("/api/auto-reply/workspace", s.autoReply.Workspace)
+	mux.HandleFunc("/api/auto-reply/workspace/jd", s.replyJD)
 	mux.HandleFunc("/api/auto-reply/workspace/assistant", s.autoReply.WorkspaceAssistant)
 	mux.HandleFunc("/api/auto-reply/supplements", s.autoReply.Supplements)
 	mux.HandleFunc("/api/auto-reply/mailbox", s.autoReply.Mailbox)

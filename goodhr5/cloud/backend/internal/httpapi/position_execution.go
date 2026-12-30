@@ -267,6 +267,9 @@ func (s *PositionExecutionService) claimPositionStart(ctx context.Context, email
 		return &positionStartError{status: 409, code: "PLATFORM_CONFIGURATION_REQUIRED", message: "先给这个岗位配置招聘平台和账号，我再开工"}
 	}
 	autoReply := strings.EqualFold(strings.TrimSpace(taskType), "auto_reply")
+	if position.CommonConfig["greeting_pending"] == true && !autoReply {
+		return &positionStartError{status: 409, code: "GREETING_CONFIGURATION_REQUIRED", message: "请先在自动打招呼中确认筛选方式和招呼语，保存后再开始。"}
+	}
 	if autoReply && !autoReplyPlatformOpen(position.PlatformID) {
 		return &positionStartError{status: http.StatusForbidden, code: autoReplyRolloutCode, message: autoReplyRolloutMessage}
 	}

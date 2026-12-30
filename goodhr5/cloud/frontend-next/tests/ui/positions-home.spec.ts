@@ -185,3 +185,38 @@ for (const [width, height] of [[1440, 900], [390, 844], [375, 667]]) {
     expect(saves[1]).toMatchObject({ id: "tour-position", keyword_config: { selection: "ai" }, ai_config: { position_requirement: "有薄膜生产经验" } });
   });
 }
+
+for (const width of [1366, 390])
+  test("从 JD 创建的岗位须先配置打招呼 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    const state = await mockUniformAdmin(page);
+    await page.route("**/api/positions?**", (route) =>
+      route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: {
+          positions: [
+            {
+              id: "draft-only",
+              name: "物流调度员",
+              platform_id: "boss",
+              creator_email: "uniform@example.invalid",
+              is_open: true,
+              status: "stopped",
+              common_config: { greeting_pending: true },
+              ai_config: { position_requirement: "有调度经验优先" },
+            },
+          ],
+          total: 1,
+        },
+      }),
+    );
+    await page.goto("/admin/positions");
+    await expect(page.getByText("BOSS直聘 · 打招呼待配置")).toBeVisible();
+    await expect(page.getByRole("button", { name: "开始", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: "artifacts/jd-greeting-" + width + ".png", animations: "disabled" });
+    await page.getByRole("button", { name: "配置打招呼" }).click();
+    const form = page.getByRole("dialog", { name: "编辑岗位模板" });
+    await expect(form).toBeVisible();
+    await expect(form.locator("textarea").filter({ hasText: "有调度经验优先" }).first()).toBeVisible();
+    expect(state.calls.filter((call) => /\/(run|start|page\/open)$/.test(call.path))).toEqual([]);
+  });

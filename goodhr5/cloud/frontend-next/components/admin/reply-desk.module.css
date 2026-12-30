@@ -449,6 +449,7 @@
     padding: 10px;
   }
   .rail > .row,
+  .rail > :global(.ant-btn),
   .list,
   .rail > small,
   .rail > :global(.ant-input-affix-wrapper) {
@@ -506,4 +507,27 @@
     height: min(640px, 72dvh);
     box-shadow: 0 6px 30px #1a342426;
   }
+}
+
+/* JD 识别弹框按原文逐项核对，长地址或岗位名称允许换行。 */
+.jd {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.jd small {
+  color: var(--goodhr-text-secondary);
+  font-size: 12px;
+}
+.jd > strong:not(:first-child) {
+  margin-top: 4px;
+}
+.jdLine {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 128px minmax(0, 1fr);
+}
+@media (max-width: 480px) {
+  .jdLine {grid-template-columns: minmax(0, 1fr);}
 }

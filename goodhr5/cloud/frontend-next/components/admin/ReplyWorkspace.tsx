@@ -38,6 +38,7 @@ import AutoReplyTestNotice from "./AutoReplyTestNotice";
 import AutoReplyPositionDialog from "./AutoReplyPositionDialog";
 import AdminDialog from "./AdminDialog";
 import PositionReplyCompanies from "./PositionReplyCompanies";
+import ReplyJDDialog from "./ReplyJDDialog";
 import ReplyPreviewDialog from "./ReplyPreviewDialog";
 import { ReplyLogo } from "./ReplyLogo";
 import ReplyMailbox from "./ReplyMailbox";
@@ -90,6 +91,8 @@ export default function ReplyWorkspace({
   const [savedCompanies, setSavedCompanies] = useState<CompanyProfile[]>([]);
   const [library, setLibrary] = useState<ReplyLibrary>();
   const [admin, setAdmin] = useState(false);
+  const [importID, setImportID] = useState<string>();
+  const prompted = useRef(new Set<string>());
   const [trial, setTrial] = useState<string>();
   const [panel, setPanel] = useState("faq");
   const [chat, setChat] = useState(true);
@@ -132,7 +135,7 @@ export default function ReplyWorkspace({
   const [outdated, setOutdated] = useState(false);
 
   /** reload 以同一登录身份读取岗位与公司，过期请求不能覆盖新一轮草稿。 */
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (created?: {id:string; platform:string}) => {
     const seq = ++generation.current,
       token = getToken();
     setLoading(true);
@@ -142,9 +145,9 @@ export default function ReplyWorkspace({
       if (seq !== generation.current || !alive.current || !token || token !== getToken()) return;
       const params = new URLSearchParams(window.location.search);
       const focused = rows.find(
-        (j) => j.id === (preferences.current.platform ? preferences.current.focus : params.get("position")),
+        (j) => j.id === (created?.id || (preferences.current.platform ? preferences.current.focus : params.get("position"))),
       );
-      const prior = preferences.current;
+      const prior = created ? {company:"",companyName:"",platform:created.platform} : preferences.current;
       const initial =
         rows.find((j) => j.platform_id === prior.platform) || focused || rows.find((j) => j.enabled) || rows[0];
       const companyID =
@@ -356,6 +359,12 @@ export default function ReplyWorkspace({
   const editJobs = target && !target.enabled ? [target] : selected;
   const view = { jobs, companies, company, platform, focus: (individual ? editor : target)?.id || "" };
   const filtered = available.filter((j) => j.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const importButton = library && (
+    <Button type="primary" disabled={locked} icon={<PlusOutlined aria-hidden />}
+      onClick={() => setImportID(focused?.id || "")}>
+      粘贴 JD 一键配置
+    </Button>
+  );
   /** switchPanel 将助手和手动入口指向相同的编辑区域。 */
   function switchPanel(next: string) {
     if (next === "inbox") {
@@ -551,10 +560,11 @@ export default function ReplyWorkspace({
           <div className={styles.section}>
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="还没有可回复的岗位。先建一个开放招聘的岗位，我就能帮你回消息了。"
+              description={library ? "粘贴一份岗位 JD，我来整理常见问答和公司资料。" : "还没有可回复的岗位。先建一个开放招聘的岗位，我就能帮你回消息了。"}
             >
+              {importButton}
               <Button
-                type="primary"
+                type={library ? "link" : "primary"}
                 icon={<PlusOutlined aria-hidden />}
                 onClick={() => router.push("/admin/positions")}
               >
@@ -588,6 +598,7 @@ export default function ReplyWorkspace({
                     </Button>
                   )}
                 </div>
+                {importButton}
                 {platforms.length > 0 && (
                   <Select
                     aria-label="招聘平台"
@@ -674,6 +685,11 @@ export default function ReplyWorkspace({
                           onClick={() => {
                             setFocusID(j.id);
                             switchPanel(panel === "company" ? "faq" : panel);
+                            // 每个未配置的岗位仅首次主动打开时提示，跳过后继续原来的手填流程。
+                            if (library && !locked && !j.version && !n && !j.position_description && !prompted.current.has(j.id)) {
+                              prompted.current.add(j.id);
+                              setImportID(j.id);
+                            }
                           }}
                         >
                           <b>{j.name}</b>
@@ -862,6 +878,24 @@ export default function ReplyWorkspace({
           />
         )}
       </div>
+      {importID !== undefined && library && (
+        <ReplyJDDialog
+          view={view} initial={jobs.find(j => j.id === importID)} dirty={dirty} locked={locked}
+          saving={setSaving} close={() => setImportID(undefined)}
+          apply={next => {
+            setImportID(undefined);
+            applyDraft(next, "faq");
+            notify("已填入这个岗位的草稿，核对后记得保存。","success");
+          }}
+          created={(id, platform) => {
+            setImportID(undefined);
+            setSearch("");
+            switchPanel("faq");
+            void reload({id, platform});
+            notify("岗位已保存，可以继续补充。","success");
+          }}
+        />
+      )}
       {trial !== undefined && editor && company && (
         <ReplyPreviewDialog
           key={platform + ":" + company}

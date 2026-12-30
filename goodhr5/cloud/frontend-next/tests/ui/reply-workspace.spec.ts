@@ -982,3 +982,187 @@ for (const width of [1366, 390]) {
     expect(JSON.stringify(state.jobs)).toBe(initial);
   });
 }
+
+/** prepareJD 模拟 JD 识别与保存，记录写操作，确保测试不会修改真实账号。 */
+async function prepareJD(page: Page, width: number, empty = false) {
+  const { state } = await setup(page, empty);
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "*",
+    "access-control-allow-headers": "*",
+  };
+  const writes: Record<string, any>[] = [];
+  const settings = {
+    position_description: "",
+    conditions: [],
+    phrase_overrides: [],
+    phrases_version: "fixture",
+    poll_interval_seconds: 5,
+    max_threads_per_checkpoint: 3,
+  };
+  for (const job of state.jobs) job.settings = { ...settings, ai_note: "保持亲切" };
+  if (state.jobs[1]) state.jobs[1].version = 0;
+  const result = {
+    name: empty ? "招生专员" : "课程顾问",
+    company: { name: "山禾教育", address: "西区", overview: "专注英语教育" },
+    faq_answers: { rest: "每周单休", pay: "底薪 5000 元", meals: "不包吃住" },
+    conditions: [{ content: "接受周末排班", type: "confirm" }],
+  };
+  const jd =
+    result.name +
+    "\n山禾教育，专注英语教育。公司地址：西区。每周单休，底薪 5000 元，不包吃住，需接受周末排班。";
+  await page.route(/\/api\/auto-reply\/workspace/, async (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (req.method() === "GET")
+      return route.fulfill({
+        headers,
+        json: { jobs: state.jobs, library: { phrases: [], condition_options: [] } },
+      });
+    const payload = req.postDataJSON();
+    if (req.method() === "POST") {
+      expect(Object.keys(payload)).toEqual(["jd"]);
+      return route.fulfill({ headers, json: { ok: true, result } });
+    }
+    writes.push(payload);
+    if (req.url().endsWith("/jd")) {
+      state.jobs.push({
+        name: payload.name,
+        platform_id: payload.platform_id,
+        enabled: false,
+        id: "first",
+        version: 1,
+        company_profile_id: "a",
+        settings: { ...settings, position_description: payload.jd, conditions: payload.conditions },
+        position_description: payload.jd,
+        faq_answers: payload.faq_answers,
+        requirement: payload.jd,
+      });
+      return route.fulfill({ headers, json: { ok: true, position_id: "first" } });
+    }
+    for (const next of payload.jobs) Object.assign(state.jobs.find((j) => j.id === next.id)!, next);
+    return route.fulfill({ headers, json: { ok: true } });
+  });
+  await page.setViewportSize({ width, height: 820 });
+  await page.goto("/admin/auto-reply");
+  const root = page.getByRole("region", { name: "自动回复工作台" });
+  const open = root.getByRole("button", { name: "粘贴 JD 一键配置" });
+  const dialog = page.getByRole("dialog", { name: /粘贴 JD 一键配置|核对一键配置/ });
+  await expect(open).toBeVisible();
+  return { writes, root, open, dialog, jd, result, state };
+}
+
+for (const width of [1366, 390])
+  test("粘贴 JD 匹配已有岗位，保留原答案和公司，只填到草稿 " + width, async ({ page }) => {
+    const { writes, root, open, dialog, jd, state } = await prepareJD(page, width);
+    await open.click();
+    await dialog.getByLabel("粘贴岗位 JD").fill(jd);
+    await page.screenshot({ animations: "disabled", path: "artifacts/jd-input-" + width + ".png" });
+    await dialog.getByRole("button", { name: "一键识别" }).click();
+    await expect(dialog.getByText("常见问答 · 可补 2 项")).toBeVisible();
+    await expect(dialog.getByText("每周单休")).toHaveCount(0);
+    await expect(dialog.getByText("西区")).toHaveCount(0);
+    await dialog.getByRole("checkbox", { name: /不包吃住/ }).uncheck();
+    await page.screenshot({ animations: "disabled", path: "artifacts/jd-check-" + width + ".png" });
+    await dialog.getByRole("button", { name: "填入草稿" }).click();
+    await expect(root.getByLabel("每周休几天？", { exact: true })).toHaveValue("周末双休");
+    await expect(root.getByLabel("底薪多少，工资怎么算？", { exact: true })).toHaveValue("底薪 5000 元");
+    await expect(root.getByLabel("包吃住吗？", { exact: true })).toHaveValue("");
+    expect(writes).toHaveLength(0);
+    await root.getByRole("button", { name: "保存设置" }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    const { companies, jobs } = writes[0];
+    expect(companies[0]).toMatchObject({ name: "山禾教育", address: "北京", overview: "专注英语教育" });
+    expect(jobs[0].settings).toMatchObject({
+      ai_note: "保持亲切",
+      position_description: jd,
+      conditions: [{ content: "接受周末排班" }],
+    });
+    expect(jobs[1].settings).toBeUndefined();
+    expect(jobs[1].faq_answers).toEqual({});
+    expect(state.starts + state.sends).toBe(0);
+  });
+
+test("粘贴 JD 空账号新建岗位需要显式保存，保存后回到原问答", async ({ page }) => {
+  const { writes, root, open, dialog, jd, state } = await prepareJD(page, 1366, true);
+  await open.click();
+  await dialog.getByLabel("粘贴岗位 JD").fill(jd);
+  await dialog.getByRole("button", { name: "一键识别" }).click();
+  await expect(dialog.getByLabel("岗位名称")).toHaveValue("招生专员");
+  await dialog.getByRole("button", { name: "返回修改 JD" }).click();
+  await expect(dialog.getByLabel("粘贴岗位 JD")).toHaveValue(jd);
+  await dialog.getByRole("button", { name: "一键识别" }).click();
+  expect(writes).toHaveLength(0);
+  await dialog.getByRole("button", { name: "新建岗位并保存" }).click();
+  await expect(root.getByRole("button", { name: "编辑岗位 招生专员" })).toBeVisible();
+  await expect(root.getByLabel("包吃住吗？", { exact: true })).toHaveValue("不包吃住");
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    name: "招生专员",
+    jd,
+    platform_id: "boss",
+    company_profile_id: "a",
+    faq_answers: { rest: "每周单休" },
+  });
+  expect(state.starts + state.sends).toBe(0);
+});
+
+test("粘贴 JD 初次配置可以跳过，不用同名新建，也不串公司", async ({ page }) => {
+  const { writes, root, dialog, open, jd, result } = await prepareJD(page, 1366);
+  const edit = root.getByRole("button", { name: "编辑岗位 课程助教" });
+  await edit.click();
+  await dialog.getByRole("button", { name: "先手动填" }).click();
+  await edit.click();
+  await expect(dialog).toHaveCount(0);
+  result.name = "课程助教";
+  result.company.name = "星河科技";
+  await open.click();
+  await dialog.getByLabel("粘贴岗位 JD").fill(jd.replace("课程顾问", "课程助教"));
+  await dialog.getByRole("button", { name: "一键识别" }).click();
+  await expect(dialog.getByText(/不会写入这家公司的资料/)).toBeVisible();
+  await dialog.getByLabel("核对岗位").click();
+  await page.getByText("＋ 新建岗位", { exact: true }).last().click();
+  await expect(dialog.getByRole("button", { name: "新建岗位并保存" })).toBeDisabled();
+  await expect(dialog.getByText(/该平台已有同名岗位/)).toBeVisible();
+  expect(writes).toHaveLength(0);
+});
+
+test("粘贴 JD 识别到另一个已有岗位时需重新选择，不能静默改目标", async ({ page }) => {
+  const { root, dialog, jd, writes } = await prepareJD(page, 1366);
+  await root.getByRole("button", { name: "编辑岗位 课程助教" }).click();
+  await dialog.getByLabel("粘贴岗位 JD").fill(jd);
+  await dialog.getByRole("button", { name: "一键识别" }).click();
+  await expect(dialog.getByText(/识别到「课程顾问」/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "填入草稿" })).toBeDisabled();
+  expect(writes).toHaveLength(0);
+});
+
+test("粘贴 JD 识别失败后保留原文，重试时可以同时新建公司", async ({ page }) => {
+  const { writes, open, dialog, jd, result } = await prepareJD(page, 390, true);
+  const headers = { "access-control-allow-origin": "*" };
+  let fail = true;
+  await page.route("**/api/auto-reply/workspace/jd", async (route) => {
+    if (fail && route.request().method() === "POST") {
+      fail = false;
+      return route.fulfill({
+        headers, status: 502, json: { ok: false, error: { code: "AI_RESULT_INVALID", message: "没有读完整，请再试一次。" } },
+      });
+    }
+    return route.fallback();
+  });
+  result.company.name = "蓝天示例教育";
+  const pasted = jd.replace("山禾教育", result.company.name);
+  await open.click();
+  await dialog.getByLabel("粘贴岗位 JD").fill(pasted);
+  await dialog.getByRole("button", { name: "一键识别" }).click();
+  await expect(dialog.getByText("没有读完整，请再试一次。")).toBeVisible();
+  await expect(dialog.getByLabel("粘贴岗位 JD")).toHaveValue(pasted);
+  expect(writes).toHaveLength(0);
+  await dialog.getByRole("button", { name: "一键识别" }).click();
+  await expect(dialog.getByLabel("新公司名称")).toHaveValue(result.company.name);
+  await page.screenshot({path:"artifacts/jd-new-company.png",animations:"disabled"});
+  await dialog.getByRole("button", { name: "新建岗位并保存" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].company_profile_id).toMatch(/^new_/);
+  expect(writes[0].profile).toMatchObject({id:writes[0].company_profile_id, ...result.company});
+});

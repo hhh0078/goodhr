@@ -1714,7 +1714,7 @@ export default function PositionsPage() {
                     <Typography.Paragraph
                       className={`${styles.text} ${styles.s7}`}
                     >
-                      {item.automation_configured === false ? "业务资料与推荐 · 自动招聘待配置" : <>
+                      {item.automation_configured === false ? "业务资料与推荐 · 自动招聘待配置" : item.common_config?.greeting_pending === true ? platformLabel(item.platform_id) + " · 打招呼待配置" : <>
                         {platformLabel(item.platform_id)} · {item.common_config?.mode_default === "keyword" ? "关键词筛选" : "AI 筛选"} · {detailModeLabel(positionDetailMode(item.platform_id), !positionUsesAI(item))}
                         {item.common_config?.mode_default === "keyword" ? <>
                           {item.keywords?.length ? <span style={{ display: "block", overflowWrap: "anywhere" }} title={item.keywords.join("、")}>
@@ -1738,6 +1738,10 @@ export default function PositionsPage() {
                           icon={<StopOutlined aria-hidden="true" />}
                         >
                           停止
+                        </Button>
+                      ) : item.common_config?.greeting_pending === true ? (
+                        <Button type="primary" disabled={busyPositionID === item.id} onClick={() => void openEdit(item)}>
+                          配置打招呼
                         </Button>
                       ) : (
                         <Button
