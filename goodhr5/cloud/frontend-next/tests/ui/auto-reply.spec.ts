@@ -228,7 +228,9 @@ async function inboxFixture(page: Page, agentOnline = true, count = 13) {
 }
 
 for (const width of [1440,390]) test(`待确认统一入口 ${width}px 标题原话、分页草稿与游标失效恢复`,async({page})=>{
-  const {inbox,state,base}=await inboxFixture(page,true,53);await page.setViewportSize({width,height:960});await page.goto("/admin/positions");
+  const {inbox,state,base}=await inboxFixture(page,true,53);
+  inbox.rows[0].source_messages.push({message_id:"extra",text:"会包住吗？",candidate_name:"小圆"});
+  await page.setViewportSize({width,height:960});await page.goto("/admin/positions");
   await expect(page.getByTitle("53 项待确认补充",{exact:true})).toBeVisible();
   const badgeBounds=await page.getByTitle("53 项待确认补充",{exact:true}).boundingBox();
   const toolbarBounds=await page.getByTestId("positions-toolbar").boundingBox();
@@ -238,9 +240,13 @@ for (const width of [1440,390]) test(`待确认统一入口 ${width}px 标题原
   mkdirSync(output,{recursive:true});await page.screenshot({path:resolve(output,`inbox-entry-${width}.png`),fullPage:true,animations:"disabled"});
   const dialog=await openReplyQuestions(page);
   await expect(dialog.getByRole("columnheader",{name:"候选人原话",exact:true})).toHaveCount(0);
+  await expect(dialog.getByText("小圆：会包住吗？", {exact:true}).filter({visible:true})).toBeVisible();
+  await expect(dialog.getByText("合成待确认岗位", {exact:true}).filter({visible:true}).first()).toBeVisible();
+  await expect(dialog.getByText("待回复",{exact:true})).toHaveCount(0);
+  await expect(dialog.locator(".ant-collapse")).toHaveCount(0);
   const first=dialog.getByRole("textbox",{name:"回复可以确认事项1吗？",exact:true});await first.fill("第一页仍未提交的答复");
-  await dialog.getByRole("button",{name:/可以确认事项1吗？/}).click();
-  await expect(dialog.getByText("候选人的合成原话1",{exact:true})).toBeVisible();
+
+  await expect(dialog.getByText("合成候选人1：候选人的合成原话1",{exact:true}).filter({visible:true})).toBeVisible();
   await dialog.getByRole("button",{name:"下一页",exact:true}).click();
   const second=dialog.getByRole("textbox",{name:"回复可以确认事项51吗？",exact:true});await second.fill("第二页确认后的答复");
   inbox.invalidateOnReply=true;await dialog.getByRole("button",{name:"保存回复",exact:true}).first().click();
@@ -252,8 +258,8 @@ for (const width of [1440,390]) test(`待确认统一入口 ${width}px 标题原
   await expect(first).toHaveValue("第一页仍未提交的答复");
   await dialog.getByText("全部记录",{exact:true}).click();
   await expect(first).toHaveValue("第一页仍未提交的答复");
-  await dialog.getByRole("button",{name:/可以确认事项1吗？/}).click();
-  await expect(dialog.getByText("候选人的合成原话1",{exact:true})).toBeVisible();
+
+  await expect(dialog.getByText("合成候选人1：候选人的合成原话1",{exact:true}).filter({visible:true})).toBeVisible();
   await dialog.getByText("待确认补充",{exact:true}).scrollIntoViewIfNeeded();
   await expect(page.getByText("已补到这个岗位，可在「已补充」里复用给其他岗位。",{exact:true})).toHaveCount(0);
   mkdirSync(output,{recursive:true});await page.screenshot({path:resolve(output,`inbox-${width}.png`),fullPage:true,animations:"disabled"});
@@ -273,6 +279,37 @@ test("待确认汇总失败显示未知，离线回复后仍能看到关闭岗�
   await expect(editor).toHaveCount(0);
   await expect(dialog.getByRole("textbox",{name:"回复可以确认事项13吗？",exact:true})).toBeVisible();
   await expect(page.getByTitle("1 项待确认补充",{exact:true})).toBeVisible();expect(state.starts).toBe(0);expect(inbox.replies).toBe(1);
+});
+
+test("同岗位连续提交不互相覆盖，其他岗位无需等待", async ({ page }) => {
+  const { inbox } = await inboxFixture(page);
+  inbox.rows = [inbox.rows[0], inbox.rows[1], inbox.rows[12]];
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const requests: string[] = [];
+  await page.route("**/api/auto-reply/positions/*/questions/reply", async route => {
+    if (route.request().method() === "POST") {
+      const id = route.request().postDataJSON().id;
+      requests.push(id);
+      if (id === "inbox-1") await gate;
+    }
+    await route.fallback();
+  });
+  try {
+    await page.goto("/admin/positions");
+    const dialog = await openReplyQuestions(page);
+    for (const i of [1, 2, 13]) {
+      const editor = dialog.getByRole("group", { name: "HR回复：可以确认事项" + i + "吗？", exact: true });
+      await editor.getByRole("textbox").fill("确认答复" + i);
+      await editor.getByRole("button", { name: "保存回复" }).click();
+    }
+    await expect(dialog.getByRole("textbox")).toHaveCount(2);
+    expect(requests).toEqual(["inbox-1", "inbox-13"]);
+    release();
+    await expect(dialog.getByRole("textbox")).toHaveCount(0);
+    expect(requests).toEqual(["inbox-1", "inbox-13", "inbox-2"]);
+    expect(inbox.rows.map(row => row.answer)).toEqual(["确认答复1", "确认答复2", "确认答复13"]);
+  } finally { release(); }
 });
 
 test("跨岗位同名问题一起展示，答复只保存到原岗位，另一条草稿保留",async({page})=>{
@@ -304,9 +341,9 @@ test("归档失败响应省略来源时，保留原话和答复供重试",async(
   });
   try{
     await page.goto("/admin/positions");const dialog=await openReplyQuestions(page);await dialog.getByText("全部记录",{exact:true}).click();
-    await dialog.getByRole("button",{name:/可以确认事项1吗？/}).click();await dialog.getByRole("textbox",{name:"回复可以确认事项1吗？",exact:true}).fill("已确认答复");
+    await dialog.getByRole("textbox",{name:"回复可以确认事项1吗？",exact:true}).fill("已确认答复");
     await dialog.getByRole("button",{name:"保存回复",exact:true}).click();await expect(dialog.getByRole("group",{name:"HR回复：可以确认事项1吗？",exact:true}).getByText("待重试",{exact:true})).toBeVisible();
-    await expect(dialog.getByText("候选人的合成原话1",{exact:true})).toBeVisible();await expect(dialog.getByText("原话已清理",{exact:true})).toHaveCount(0);
+    await expect(dialog.getByText("合成候选人1：候选人的合成原话1",{exact:true}).filter({visible:true})).toBeVisible();await expect(dialog.getByText("原话已清理",{exact:true})).toHaveCount(0);
     await expect(dialog.getByRole("textbox",{name:"回复可以确认事项1吗？",exact:true})).toHaveValue("已确认答复");
   }finally{release();}
 });
@@ -334,10 +371,15 @@ for(const width of [1440,390]) test(`补充成功自动移出工作台 ${width}p
     await expect(dialog.getByRole("button",{name:/删除/})).toHaveCount(0);
     mkdirSync(output,{recursive:true});await page.screenshot({path:resolve(output,`supplement-right-${width}.png`),fullPage:true,animations:"disabled"});
     await save.click();await expect.poll(()=>attempts).toBe(1);await expect(save).toBeDisabled();await expect(input).toBeDisabled();await expect(save.locator(".anticon-loading")).toBeVisible();
-    await expect(dialog.getByRole("group",{name:"HR回复：可以确认事项2吗？",exact:true}).getByRole("button",{name:"保存回复",exact:true})).toBeDisabled();
+    const next = dialog.getByRole("group",{name:"HR回复：可以确认事项2吗？",exact:true});
+    await expect(next.getByRole("textbox")).toBeFocused();
+    await next.getByRole("textbox").fill("下一条还在写");
+    await expect(next.getByRole("button",{name:"保存回复",exact:true})).toBeEnabled();
     holdReads=true;releaseSave();
     await expect(editor).toHaveCount(0);await expect(dialog.getByRole("textbox",{name:"回复可以确认事项2吗？",exact:true})).toBeVisible();
-    await expect(page.getByText("已补到这个岗位，可在「已补充」里复用给其他岗位。",{exact:true})).toBeVisible();expect(attempts).toBe(1);
+    await expect(next.getByRole("textbox")).toHaveValue("下一条还在写");
+    await expect(next.getByRole("textbox")).toBeFocused();
+    await expect(page.getByText("已补到这个岗位，可在「已补充」里复用给其他岗位。",{exact:true})).toHaveCount(0);expect(attempts).toBe(1);
     const readDone=page.waitForResponse(response=>new URL(response.url()).pathname==="/api/auto-reply/questions"&&response.request().method()==="GET");
     holdReads=false;releaseRead();await readDone;
     await page.reload();const reopened=await openReplyQuestions(page);await reopened.getByText("全部记录",{exact:true}).click();
@@ -358,7 +400,7 @@ test("答复草稿固定首次版本，每次并发更新都需核对，自己�
     await route.fulfill({headers:{"access-control-allow-origin":"*"},json:{question}});
   });
   await page.goto("/admin/positions");const dialog=await openReplyQuestions(page);
-  const row=dialog.getByRole("table").getByRole("row").filter({hasText:"可以确认事项1吗？"});
+  const row=dialog.getByRole("table").getByRole("row").filter({hasText:"合成候选人1：候选人的合成原话1"});
   const input=row.getByRole("textbox",{name:"回复可以确认事项1吗？",exact:true});
   const save=row.getByRole("button",{name:"保存回复",exact:true});
   await expect(input).toHaveValue("上次中断时保存的原答复");await expect(save).toBeEnabled();
@@ -415,8 +457,7 @@ test("慢轮询不重叠，读取失败重试后保留岗位待确认问题的�
   releaseFirst();
   const questionInput=page.getByRole("textbox",{name:"回复能否远程办公？"});
   await questionInput.fill("HR正在填写的答案");
-  await page.getByRole("button", {name:/能否远程办公？/}).click();
-  await expect(page.getByText("原话已清理", {exact:true})).toBeVisible();
+  await expect(page.getByText("能否远程办公？", {exact:true}).filter({visible:true})).toBeVisible();
   await expect(page.getByText("0 条原话", {exact:true})).toHaveCount(0);
   holdNext = true;
   await expect.poll(() => readAtHold,{timeout:15000}).toBeGreaterThan(0);

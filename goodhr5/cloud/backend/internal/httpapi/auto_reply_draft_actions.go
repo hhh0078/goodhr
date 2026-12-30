@@ -256,6 +256,15 @@ func (d *replyDraftSession) editJob(j *replyWorkspaceJob, op replyDraftAction, i
 		return editDraftFAQ(j.FAQ, op, v)
 	case "phrase", "phrase_add", "phrase_reset", "phrase_remove":
 		return d.editPhrase(j.Settings, op, v)
+	case "ai_note":
+		if op.Value == nil {
+			return "", errDraftAction
+		}
+		j.Settings.AINote = &v
+		if v == "" {
+			return "清空 AI 备注", nil
+		}
+		return "更新 AI 备注", nil
 	case "description":
 		if op.Value == nil {
 			return "", errDraftAction

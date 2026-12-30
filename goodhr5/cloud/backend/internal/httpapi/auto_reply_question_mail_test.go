@@ -132,7 +132,7 @@ func TestQuestionMailSupplement(t *testing.T) {
 	}
 	form.Set("answer", "<待查>")
 	if w := web(http.MethodPost, questionMailPath, form); w.Code != http.StatusUnprocessableEntity ||
-		!strings.Contains(w.Body.String(), "&lt;待查&gt;") || !strings.Contains(w.Body.String(), "归档未完成") || w.Header().Get("Location") != "" {
+		!strings.Contains(w.Body.String(), "&lt;待查&gt;") || !strings.Contains(w.Body.String(), "AI 暂时不可用") || w.Header().Get("Location") != "" {
 		t.Fatal("失败未保留答复，或被误当成功", w.Code, w.Body.String())
 	}
 	mailSubmit := func(method string, values url.Values) *httptest.ResponseRecorder {

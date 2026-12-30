@@ -267,14 +267,15 @@ func writePositionReplyTx(ctx context.Context, tx *sql.Tx, userID string, item P
 		INSERT INTO position_auto_reply_configs (
 			position_id, tenant_id, company_profile_id, enabled, position_description,
 			resume_request_message, poll_interval_seconds, max_threads_per_checkpoint,
-			version, updated_by_user_id, phrase_overrides, faq_answers
-		) VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,1,$9,$10::jsonb,COALESCE($11::jsonb,'{}'::jsonb))
+			version, updated_by_user_id, phrase_overrides, faq_answers, ai_note
+		) VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,1,$9,$10::jsonb,COALESCE($11::jsonb,'{}'::jsonb),COALESCE($12::text,''))
 		ON CONFLICT (position_id) DO UPDATE SET
 			tenant_id=EXCLUDED.tenant_id,
 			company_profile_id=EXCLUDED.company_profile_id,
 			faq_answers=COALESCE($11::jsonb, CASE WHEN position_auto_reply_configs.company_profile_id IS DISTINCT FROM EXCLUDED.company_profile_id THEN '{}'::jsonb ELSE position_auto_reply_configs.faq_answers END),
 			enabled=EXCLUDED.enabled,
 			position_description=EXCLUDED.position_description,
+			ai_note=COALESCE($12::text,position_auto_reply_configs.ai_note),
 			resume_request_message=EXCLUDED.resume_request_message,
 			phrase_overrides=EXCLUDED.phrase_overrides,
 			poll_interval_seconds=EXCLUDED.poll_interval_seconds,
@@ -284,7 +285,7 @@ func writePositionReplyTx(ctx context.Context, tx *sql.Tx, userID string, item P
 			updated_at=now()
 	`, item.PositionID, item.TenantID, item.CompanyProfileID, item.Enabled,
 		strings.TrimSpace(item.PositionDescription), strings.TrimSpace(item.ResumeRequestMessage),
-		item.PollIntervalSeconds, item.MaxThreadsPerCheckpoint, userID, string(overrides), rawAnswers)
+		item.PollIntervalSeconds, item.MaxThreadsPerCheckpoint, userID, string(overrides), rawAnswers, item.AINote)
 	if err != nil {
 		return autoReplyLibrary{}, err
 	}
@@ -363,14 +364,14 @@ func (s *PostgresAutoReplyStore) GetPositionAutoReplyConfig(ctx context.Context,
 	err := s.db.QueryRowContext(ctx, `
 		SELECT position_id, tenant_id, COALESCE(company_profile_id::text,''), enabled,
 			position_description, resume_request_message, poll_interval_seconds,
-			max_threads_per_checkpoint, version, COALESCE(updated_by_user_id::text,''), created_at, updated_at, phrase_overrides, faq_answers
+			max_threads_per_checkpoint, version, COALESCE(updated_by_user_id::text,''), created_at, updated_at, phrase_overrides, faq_answers, ai_note
 		FROM position_auto_reply_configs
 		WHERE tenant_id=$1 AND position_id=$2
 	`, tenantID, positionID).Scan(
 		&item.PositionID, &item.TenantID, &item.CompanyProfileID, &item.Enabled,
 		&item.PositionDescription, &item.ResumeRequestMessage, &item.PollIntervalSeconds,
 		&item.MaxThreadsPerCheckpoint, &item.Version, &item.UpdatedByUserID,
-		&item.CreatedAt, &item.UpdatedAt, &overrides, &faq,
+		&item.CreatedAt, &item.UpdatedAt, &overrides, &faq, &item.AINote,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PositionAutoReplyConfig{}, ErrNotFound

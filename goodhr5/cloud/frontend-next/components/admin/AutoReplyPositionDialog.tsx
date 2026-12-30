@@ -10,6 +10,7 @@ import AdminDialog from "./AdminDialog";
 import { AUTO_REPLY_ROLLOUT_MESSAGE, isAutoReplyPlatformSupported } from "@/lib/auto-reply-rollout";
 
 import PositionReplyCompanies from "./PositionReplyCompanies";
+import ReplyAINote from "./ReplyAINote";
 import PositionReplyConditions from "./PositionReplyConditions";
 import PositionReplyPhrases from "./PositionReplyPhrases";
 import styles from "./position-auto-reply.module.css";
@@ -77,7 +78,7 @@ function PositionForm({ position, phrasePicker, allowAutoReply, notify, confirm,
     if (config.enabled && !allowAutoReply) { onRequireMax(); return; }
     if (config.enabled && !profiles.some(row => row.id === config.company_profile_id)) { notify("先给这个岗位选一家公司，再开启自动回复。", "warning"); return; }
     if (duplicateConditionContent(config.conditions)) { notify("有重复条件，请重新检查选择。", "warning"); return; }
-    if(initialCompany.current&&config.company_profile_id!==initialCompany.current&&!await confirm("更换公司？","保存后将清空本岗位原公司的常见问答。请一并核对对外岗位说明。"))return;
+    if(initialCompany.current&&config.company_profile_id!==initialCompany.current&&!await confirm("更换公司？","保存后将清空本岗位原公司的常见问答。请一并核对 AI 备注和对外岗位说明。"))return;
     if(savingRef.current)return;
     savingRef.current = true; setSaving(true);
     try {
@@ -110,6 +111,7 @@ function PositionForm({ position, phrasePicker, allowAutoReply, notify, confirm,
               else setConfig({ ...config, enabled });
             }} />
           </div>
+          <ReplyAINote value={config.ai_note} onChange={(ai_note) => setConfig({ ...config, ai_note })} />
           <Form.Item label="对外岗位说明" extra="此处只填写岗位信息。公司信息在下面填写。" htmlFor={id} className={styles.description}>
             <Input.TextArea id={id} aria-label="自动回复岗位描述" value={config.position_description} autoSize={{ minRows: 2, maxRows: 8 }}
               placeholder="填写可以告诉候选人的职责、工作地点、薪资和时间。" onChange={event => setConfig({ ...config, position_description: event.target.value })} />

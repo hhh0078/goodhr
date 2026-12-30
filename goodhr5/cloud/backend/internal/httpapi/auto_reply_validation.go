@@ -61,6 +61,14 @@ func validateCompanyProfile(item CompanyProfile) error {
 	return nil
 }
 
+// validateReplyAINote 对手填、助手编辑和测试回答使用相同的字数限制，兼容没有备注的旧请求。
+func validateReplyAINote(note *string) error {
+	if note != nil && len([]rune(*note)) > 2000 {
+		return newAutoReplyValidationError("请把 AI 备注精简到 2000 字以内。")
+	}
+	return nil
+}
+
 // validatePositionAutoReplyConfig 校验岗位自动回复配置和条件。
 func validatePositionAutoReplyConfig(item PositionAutoReplyConfig) error {
 	if strings.TrimSpace(item.PositionID) == "" || strings.TrimSpace(item.TenantID) == "" {
@@ -68,6 +76,9 @@ func validatePositionAutoReplyConfig(item PositionAutoReplyConfig) error {
 	}
 	if item.Enabled && strings.TrimSpace(item.CompanyProfileID) == "" {
 		return newAutoReplyValidationError("开启自动回复前需要选择公司档案")
+	}
+	if err := validateReplyAINote(item.AINote); err != nil {
+		return err
 	}
 	if len([]rune(item.PositionDescription)) > 20000 {
 		return newAutoReplyValidationError("自动回复岗位描述不能超过20000字")

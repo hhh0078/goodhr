@@ -557,6 +557,7 @@ for (const width of [1366, 390]) {
         expect(jobs[0].faq_answers.rest).toBe("每周单休");
         expect(companies[0].confirmed_facts).toBeUndefined();
         jobs[1].faq_answers.rest = "大小周";
+        jobs[1].settings.ai_note = "开头叫亲";
         jobs[1].settings.phrase_overrides = [{ ...library.phrases[0], content: "欢迎咨询" }];
         companies[0].address = "杭州";
         return route.fulfill({
@@ -666,6 +667,12 @@ for (const width of [1366, 390]) {
     await root.getByLabel("公开联系方式").fill("张老师");
     await root.getByRole("button", { name: "编辑岗位 课程助教", exact: true }).click();
     await root.getByRole("button", { name: "岗位设置", exact: true }).click();
+    const note = root.getByLabel("AI 备注", {exact: true});
+    await expect(note).toHaveValue("开头叫亲");
+    await note.fill("");
+    await expect(note).toHaveAttribute("placeholder", /优先索要简历.*微信/);
+    await page.screenshot({ path: "artifacts/note-" + width + ".png", animations: "disabled" });
+    await note.fill("开头叫亲，语气温和");
     await root.getByLabel("对外岗位说明").fill("协助老师备课");
     await root.getByRole("button", { name: "自定义待确认点" }).click();
     await root.getByLabel("待确认点内容 1").fill("有教学经验");
@@ -674,6 +681,8 @@ for (const width of [1366, 390]) {
     await root.getByRole("button", { name: "保存设置", exact: true }).click();
     await expect.poll(() => writes).toBe(1);
     await expect(root.getByRole("button", { name: "保存设置", exact: true })).toBeDisabled();
+    expect(state.jobs[1].settings?.ai_note).toBe("开头叫亲，语气温和");
+    expect(state.jobs[0].settings?.ai_note).toBeUndefined();
     expect(state.jobs[1].settings?.conditions[0].content).toBe("有教学经验");
     expect(state.jobs[1].settings?.phrase_overrides[0].content).toBe("欢迎咨询");
     expect(state.jobs[1].faq_answers.rest).toBe("大小周");
@@ -687,7 +696,11 @@ for (const width of [1366, 390]) {
   test("测试回答只带同岗最近六轮，切换岗位清空，失败只提示一次 " + width, async ({ page }) => {
     const { state } = await setup(page);
     const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
-    const calls: { history: { question: string; answer: string }[]; question: string; id: string }[] = [];
+    state.jobs.forEach((job, i) => {
+      job.settings = { ai_note: i ? "语气正式" : "开头叫亲", position_description: "", conditions: [],
+        phrase_overrides: [], phrases_version: "fixture", poll_interval_seconds: 5, max_threads_per_checkpoint: 3 };
+    });
+    const calls: { history: { question: string; answer: string }[]; question: string; id: string; ai_note: string }[] = [];
     await page.route("**/api/auto-reply/positions/*/preview", async route => {
       const req = route.request();
       if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
@@ -730,6 +743,8 @@ for (const width of [1366, 390]) {
     await input.fill("几点上班？");
     await input.press("Enter");
     await expect(trial.getByText("模拟回答 10")).toBeVisible();
+    expect(calls[0].ai_note).toBe("开头叫亲");
+    expect(calls[9].ai_note).toBe("语气正式");
     expect(calls[9].id).toBe("j1");
     expect(calls[9].history).toEqual([]);
     await trial.getByRole("button", { name: "清空测试对话" }).click();

@@ -144,7 +144,7 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
           ? "company"
           : /话术|恢复默认/.test(first)
             ? "phrases"
-            : /条件|岗位说明|会话|间隔|所属公司/.test(first)
+            : /AI 备注|条件|岗位说明|会话|间隔|所属公司/.test(first)
               ? "settings"
               : "faq";
         apply(next, data.open || open);
@@ -204,6 +204,7 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
             {[
               count ? "把勾选的岗位都改成周末双休" : "给当前岗位加一个问题，包午餐吗？",
               "把首次问候改成「你好，方便聊聊吗？」",
+              "给当前岗位加条 AI 备注，开头叫「亲」",
               company ? "公司地址改为" : "新增公司，名称是",
             ].map((q) => (
               <button type="button" key={q} onClick={() => setInput(q)}>

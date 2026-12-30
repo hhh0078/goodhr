@@ -25,6 +25,7 @@ export type ReplyLibrary = { phrases: ReplyPhrase[]; condition_options: string[]
 export type ReplySettings = Pick<
   PositionAutoReplyConfig,
   | "position_description"
+  | "ai_note"
   | "poll_interval_seconds"
   | "max_threads_per_checkpoint"
   | "conditions"

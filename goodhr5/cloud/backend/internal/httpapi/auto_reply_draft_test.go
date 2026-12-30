@@ -110,6 +110,57 @@ func TestDraftWorkspaceRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDraftAINote 验证多岗备注的助手读写、保存回读、旧版兼容、提示词隔离和主动清空。
+func TestDraftAINote(t *testing.T) {
+	f, s, d := newDraftFixture(t)
+	ctx := context.Background()
+	if _, err := d.apply(`{"actions":[{"op":"ai_note","target":"selected","value":"称呼用亲"},{"op":"ai_note","target":"J2","value":"先索要简历"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := d.messages()
+	if err != nil || !strings.Contains(messages[1].Content, "称呼用亲") || !strings.Contains(messages[1].Content, "先索要简历") {
+		t.Fatal("助手无法读取当前草稿", err)
+	}
+	cfg := saveTestDraft(t, f, s, d)
+	base := AutoReplyPrompts{Dialogue: "标准规则", Resume: "整理简历", Review: "复核"}
+	for i, note := range []string{"称呼用亲", "先索要简历", ""} {
+		c := cfg[i]
+		if c.AINote == nil || *c.AINote != note {
+			t.Fatal("岗位备注未保存", i)
+		}
+		c.AutoReplyPrompts = &base
+		snapshot := c.forAgent()
+		if snapshot.AINote != nil || snapshot.AutoReplyPrompts.Dialogue != withReplyAINote("标准规则", &note) || base.Dialogue != "标准规则" || snapshot.AutoReplyPrompts.Resume != base.Resume || (note != "" && strings.Contains(snapshot.PositionDescription, note)) {
+			t.Fatal("备注不应混入其他岗位或公开信息", i)
+		}
+	}
+	if raw := runReplyAction(t, s.Workspace, "GET", "/api/auto-reply/workspace?details=1", nil, 200); !strings.Contains(raw, `"ai_note":"称呼用亲"`) {
+		t.Fatal("重新打开未恢复备注")
+	}
+	c := cfg[0]
+	c.AINote = nil
+	c, err = f.store.SavePositionAutoReplyConfig(ctx, "fact-hr@example.test", c)
+	if err != nil || c.AINote == nil || *c.AINote != "称呼用亲" {
+		t.Fatal("旧客户端覆盖了备注", err)
+	}
+	if _, err = d.apply(`{"actions":[{"op":"ai_note","target":"J1"}]}`); err == nil {
+		t.Fatal("漏传不能等于清除")
+	}
+	if _, err = d.apply(`{"actions":[{"op":"ai_note","target":"J1","value":""}]}`); err != nil {
+		t.Fatal(err)
+	}
+	c.AINote = d.Jobs[0].Settings.AINote
+	c, err = f.store.SavePositionAutoReplyConfig(ctx, "fact-hr@example.test", c)
+	if err != nil || c.AINote == nil || *c.AINote != "" {
+		t.Fatal("未能清除备注", err)
+	}
+	long := strings.Repeat("字", 2001)
+	c.AINote = &long
+	if err = validatePositionAutoReplyConfig(c); err == nil {
+		t.Fatal("超长备注没有拦截")
+	}
+}
+
 // TestDraftReject 验证不明操作、非管理员、无权岗位和同名目标不能被模型猜测。
 func TestDraftReject(t *testing.T) {
 	d := replyDraftSession{Input: replyDraftInput{Companies: []replyDraftCompany{{ID: "1", Name: "公司"}}}, Jobs: []replyWorkspaceJob{{ID: "a", Name: "同名"}, {ID: "b", Name: "同名"}}}
@@ -302,12 +353,12 @@ func TestDraftPreview(t *testing.T) {
 	s.ai = NewAIConfigService(s.auth, store, s.systemConfigs)
 	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		raw, _ := io.ReadAll(req.Body)
-		if !strings.Contains(string(raw), "新公司地址") || !strings.Contains(string(raw), "草稿工作内容") || !strings.Contains(string(raw), "前一轮上班时间") || !strings.Contains(string(raw), "早上九点") {
+		if !strings.Contains(string(raw), "新公司地址") || !strings.Contains(string(raw), "草稿工作内容") || !strings.Contains(string(raw), "称呼用亲") || !strings.Contains(string(raw), "前一轮上班时间") || !strings.Contains(string(raw), "早上九点") {
 			t.Fatal("试答没有读取当前草稿")
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"还没确定"}}]}`))}, nil
 	})
-	body := map[string]any{"question": "在哪上班？", "version": 1, "faq_answers": map[string]string{}, "company_profile_id": "new_demo", "profile": replyDraftCompany{ID: "new_demo", Name: "测试", Address: "新公司地址"}, "position_description": "草稿工作内容"}
+	body := map[string]any{"question": "在哪上班？", "version": 1, "faq_answers": map[string]string{}, "company_profile_id": "new_demo", "profile": replyDraftCompany{ID: "new_demo", Name: "测试", Address: "新公司地址"}, "position_description": "草稿工作内容", "ai_note": "称呼用亲"}
 	body["history"] = []replyPreviewTurn{{Question: "前一轮上班时间", Answer: "早上九点"}}
 	runReplyAction(t, s.Position, "POST", "/api/auto-reply/positions/"+f.pos+"/preview", body, 200)
 	for _, invalid := range [][]replyPreviewTurn{{{Question: "你好"}}, {{Question: "你好", Answer: strings.Repeat("字", 2001)}}, make([]replyPreviewTurn, 7)} {
@@ -315,7 +366,7 @@ func TestDraftPreview(t *testing.T) {
 		runReplyAction(t, s.Position, "POST", "/api/auto-reply/positions/"+f.pos+"/preview", body, 400)
 	}
 	cfg, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
-	if err != nil || cfg.Version != 1 || cfg.CompanyProfileID != f.company {
+	if err != nil || cfg.Version != 1 || cfg.CompanyProfileID != f.company || cfg.AINote == nil || *cfg.AINote != "" {
 		t.Fatal(err, cfg.Version)
 	}
 }

@@ -268,7 +268,7 @@ export default function ReplyWorkspace({
           moved.length
             ? "将更换「" +
               moved.join("、") +
-              "」的公司，原问答会清空。请核对新问答和保留的岗位说明、话术与条件。"
+              "」的公司，原问答会清空。请核对新问答和保留的 AI 备注、岗位说明、话术与条件。"
             : "",
         ].join(""),
       ))

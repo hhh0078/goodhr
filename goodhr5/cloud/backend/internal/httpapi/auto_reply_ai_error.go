@@ -8,6 +8,12 @@ import (
 
 // writeReplyAIError 根据上游状态区分站内余额、套餐、外部账户和模型故障，避免将上游 401 当作网站登录失效。
 func (s *AutoReplyService) writeReplyAIError(w http.ResponseWriter, err error, req aiConfigRequest, email, code, message string) {
+	status, code, message := s.replyAIErrorDetails(err, req, email, code, message)
+	writeAutoReplyError(w, status, code, message)
+}
+
+// replyAIErrorDetails 为即时请求与可重试的待补充记录提供相同的错误分类，不返回模型原文。
+func (s *AutoReplyService) replyAIErrorDetails(err error, req aiConfigRequest, email, code, message string) (int, string, string) {
 	status := http.StatusBadGateway
 	var failure *serverAIRequestError
 	var upstream int
@@ -30,5 +36,5 @@ func (s *AutoReplyService) writeReplyAIError(w http.ResponseWriter, err error, r
 	case reason == "model_json_invalid" || reason == "response_json_invalid" || reason == "empty_content":
 		code, message = "AI_RESULT_INVALID", "AI 没有返回可用的内容，请再试一次。"
 	}
-	writeAutoReplyError(w, status, code, message)
+	return status, code, message
 }

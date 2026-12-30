@@ -42,6 +42,7 @@ export type PositionAutoReplyConfig = {
   company_profile_id: string;
   enabled: boolean;
   position_description: string;
+  ai_note?: string;
   resume_request_message: string;
   poll_interval_seconds: number;
   max_threads_per_checkpoint: number;
@@ -142,6 +143,7 @@ export async function savePositionAutoReplyConfig(
           company_profile_id: item.company_profile_id,
           enabled: item.enabled,
           position_description: item.position_description.trim(),
+          ai_note: item.ai_note?.trim(),
           resume_request_message: item.resume_request_message.trim(),
           ...(item.phrases_version ? { phrases_version: item.phrases_version, phrase_overrides: item.phrase_overrides } : {}),
           poll_interval_seconds: item.poll_interval_seconds,
@@ -204,6 +206,7 @@ function normalizePositionAutoReplyConfig(
     company_profile_id: stringValue(source.company_profile_id),
     enabled: Boolean(source.enabled),
     position_description: stringValue(source.position_description),
+    ai_note: typeof source.ai_note === "string" ? source.ai_note : undefined,
     confirmed_facts: arrayValue(source.confirmed_facts).map(stringValue).filter(Boolean),
     resume_request_message: typeof source.resume_request_message === "string"
       ? source.resume_request_message

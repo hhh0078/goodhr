@@ -18,6 +18,7 @@ type replyWorkspaceSave struct {
 }
 
 type replyDraftSettings struct {
+	AINote      *string                  `json:"ai_note,omitempty"`
 	Description string                   `json:"position_description"`
 	Interval    int                      `json:"poll_interval_seconds"`
 	Limit       int                      `json:"max_threads_per_checkpoint"`
@@ -45,7 +46,7 @@ func (d replyDraftCompany) profile() CompanyProfile {
 
 // config 从当前账号已核对的岗位构造写入数据，只保留允许编辑的字段。
 func (d replyDraftSettings) config(id, tenant, company string, enabled bool) PositionAutoReplyConfig {
-	return PositionAutoReplyConfig{PositionID: id, TenantID: tenant, CompanyProfileID: company, Enabled: enabled, PositionDescription: d.Description, ResumeRequestMessage: AutoReplyDefaultResumeRequestMessage, PollIntervalSeconds: d.Interval, MaxThreadsPerCheckpoint: d.Limit, PhrasesVersion: d.Library, PhraseOverrides: d.Overrides, Conditions: d.Conditions}
+	return PositionAutoReplyConfig{PositionID: id, TenantID: tenant, CompanyProfileID: company, Enabled: enabled, PositionDescription: d.Description, AINote: d.AINote, ResumeRequestMessage: AutoReplyDefaultResumeRequestMessage, PollIntervalSeconds: d.Interval, MaxThreadsPerCheckpoint: d.Limit, PhrasesVersion: d.Library, PhraseOverrides: d.Overrides, Conditions: d.Conditions}
 }
 
 // loadReplySettings 在同一读取快照批量加载本人岗位的设置，共享话术库只传一份。
@@ -71,7 +72,7 @@ func loadReplySettings(ctx context.Context, tx *sql.Tx, tenant string, jobs []re
 	if err != nil {
 		return lib, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.position_id, c.poll_interval_seconds,c.max_threads_per_checkpoint,c.phrase_overrides,
+	rows, err := tx.QueryContext(ctx, `SELECT c.position_id, c.poll_interval_seconds,c.max_threads_per_checkpoint,c.ai_note,c.phrase_overrides,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('id',k.id,'type',k.condition_type,'content',k.content,'sort_order',k.sort_order,'enabled',k.enabled) ORDER BY k.sort_order,k.id)
  FROM position_reply_conditions k WHERE k.tenant_id=c.tenant_id AND k.position_id=c.position_id),'[]'::jsonb)
  FROM position_auto_reply_configs c WHERE c.tenant_id=$1 AND c.position_id IN (SELECT jsonb_array_elements_text($2::jsonb)::uuid)`, tenant, string(encoded))
@@ -82,15 +83,16 @@ func loadReplySettings(ctx context.Context, tx *sql.Tx, tenant string, jobs []re
 	for rows.Next() {
 		var id string
 		var interval, limit int
+		var note string
 		var overrides, conditions []byte
-		if err = rows.Scan(&id, &interval, &limit, &overrides, &conditions); err != nil {
+		if err = rows.Scan(&id, &interval, &limit, &note, &overrides, &conditions); err != nil {
 			return lib, err
 		}
 		d := byID[id]
 		if d == nil {
 			return lib, errReplyStateConflict
 		}
-		d.Interval, d.Limit = interval, limit
+		d.Interval, d.Limit, d.AINote = interval, limit, &note
 		if err = json.Unmarshal(overrides, &d.Overrides); err != nil {
 			return lib, err
 		}

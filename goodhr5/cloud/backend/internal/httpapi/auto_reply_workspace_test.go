@@ -229,6 +229,41 @@ func TestReplyWorkspacePreview(t *testing.T) {
 	}
 }
 
+// TestReplyArchiveReason 区分未形成事实、无效返回和可用答复，保留失败输入且允许重新提交。
+func TestReplyArchiveReason(t *testing.T) {
+	f, s, _ := newQuestionMailFixture(t)
+	store := NewMemoryAIConfigStore()
+	if _, err := store.SaveUserConfig("fact-hr@example.test", AIConfig{Enabled: true, BaseURL: "https://ai.example.test", APIKey: "mock", Model: "mock"}); err != nil {
+		t.Fatal(err)
+	}
+	s.ai = NewAIConfigService(s.auth, store, s.systemConfigs)
+	path := "/api/auto-reply/positions/" + f.pos + "/questions/reply"
+	q := f.question
+	for _, tc := range []struct{ answer, content, expected string }{
+		{"测试", `{"publish_target":"","fact":""}`, "还没看出明确答案"},
+		{"地址在南区", `{"other":"invalid"}`, "AI 返回的内容不完整"},
+		{"地址在南区", `{"publish_target":"company","fact":"办公地址在南区。"}`, ""},
+	} {
+		s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			request, _ := io.ReadAll(req.Body)
+			if !strings.Contains(string(request), "json_object") {
+				t.Error("未指定结构化返回")
+			}
+			content, _ := json.Marshal(tc.content)
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":` + string(content) + `}}]}`))}, nil
+		})
+		raw := runReplyAction(t, s.Position, "POST", path, map[string]any{"id": q.ID, "version": q.Version, "answer": tc.answer, "position_only": true}, 200)
+		var out struct{ Question replyQuestion }
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		q = out.Question
+		if q.Answer != tc.answer || (tc.expected != "" && (q.Status != "failed" || !strings.Contains(q.Error, tc.expected))) || (tc.expected == "" && (q.Status != "resolved" || q.Error != "")) {
+			t.Fatalf("答复状态或原因不符 %s", raw)
+		}
+	}
+}
+
 // TestReplyMailboxIdentity 验证原邮箱直接使用，验证码只能用一次，换绑不更改登录邮箱及未验证的收件地址。
 func TestReplyMailboxIdentity(t *testing.T) {
 	f, s, _ := newQuestionMailFixture(t)

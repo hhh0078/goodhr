@@ -4,6 +4,7 @@ import { Button, Input, InputNumber, Select, Switch } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { emptyCompanyProfile, type CompanyProfile, type PositionReplyCondition } from "@/lib/auto-reply";
 import type { ReplyJob, ReplyLibrary, ReplySettings } from "@/lib/reply-workspace";
+import ReplyAINote from "./ReplyAINote";
 import PositionReplyConditions from "./PositionReplyConditions";
 import PositionReplyPhrases from "./PositionReplyPhrases";
 import desk from "./reply-desk.module.css";
@@ -149,6 +150,7 @@ export function ReplyJobFields({ job, library, companies, phrases, change, bind 
           onChange={bind}
         />
       </label>
+      <ReplyAINote value={settings.ai_note} onChange={(ai_note) => patch({ ai_note })} />
       <label>
         对外岗位说明
         <Input.TextArea

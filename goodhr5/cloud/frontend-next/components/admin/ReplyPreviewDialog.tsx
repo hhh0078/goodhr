@@ -43,7 +43,7 @@ export default function ReplyPreviewDialog({ jobs, initialID, company, profile, 
               onClick={() => setReset((n) => n + 1)} />
           </Tooltip>
         </div>
-        {job && <PreviewChat key={JSON.stringify([job.id, job.version, job.faq_answers, job.position_description, profile, reset])}
+        {job && <PreviewChat key={JSON.stringify([job.id, job.version, job.faq_answers, job.position_description, job.settings?.ai_note, profile, reset])}
           job={job} company={company} profile={profile} sample={reset ? "rest" : sample} />}
       </div>
     </AdminDialog>
@@ -82,6 +82,7 @@ function PreviewChat({ job, company, profile, sample }: Pick<Props, "company" | 
           version: job.version,
           company_profile_id: job.company_profile_id || company,
           ...(profile ? { profile: companyFields(profile), position_description: job.position_description } : {}),
+          ai_note: job.settings?.ai_note,
           faq_answers: job.faq_answers,
           history: turns.slice(-6).map((turn) => ({
             question: turn.question, answer: Array.from(turn.answer).slice(0, 2000).join(""),

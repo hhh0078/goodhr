@@ -49,6 +49,7 @@ type PositionAutoReplyConfig struct {
 	CompanyProfileID        string                   `json:"company_profile_id"`
 	Enabled                 bool                     `json:"enabled"`
 	PositionDescription     string                   `json:"position_description"`
+	AINote                  *string                  `json:"ai_note,omitempty"` // 未传保留原值，显式空串清除。
 	ResumeRequestMessage    string                   `json:"resume_request_message"`
 	PollIntervalSeconds     int                      `json:"poll_interval_seconds"`
 	MaxThreadsPerCheckpoint int                      `json:"max_threads_per_checkpoint"`

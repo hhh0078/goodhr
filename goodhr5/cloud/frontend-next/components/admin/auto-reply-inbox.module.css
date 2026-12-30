@@ -25,12 +25,8 @@
 .count { font-size: 12px; color: var(--goodhr-text-secondary); font-variant-numeric: tabular-nums; }
 .inboxHeading { flex-wrap: wrap; }
 .inboxHeading .count { margin-inline-end: auto; }
-.questionTitle:global(.ant-collapse) { min-width: 0; }
-.questionTitle:global(.ant-collapse) :global(.ant-collapse-header) { padding: 4px 0; align-items: flex-start; }
-.questionTitle :global(.ant-collapse-title) { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; font-weight: 500; }
-.questionTitle:global(.ant-collapse) :global(.ant-collapse-body) { padding: 8px 0 0; }
-.source { border-inline-start: 2px solid var(--goodhr-border); padding-inline-start: 8px; margin-bottom: 8px; }
-.sourceName { font-size: 12px; color: var(--goodhr-text-secondary); margin-bottom: 2px; }
+.questionTitle { display: grid; gap: 4px; min-width: 0; font-size: 13px; font-weight: 600; }
+.positionName { font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--goodhr-text-secondary); overflow-wrap: anywhere; }
 .sourceText { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .answer { display: grid; gap: 8px; min-width: 0; }
 .answerInput { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
