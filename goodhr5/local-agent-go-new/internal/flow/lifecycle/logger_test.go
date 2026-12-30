@@ -92,6 +92,54 @@ func TestUploadPositionLogsKeepsCandidateName(t *testing.T) {
 	}
 }
 
+// TestHoverChecksReachSharedLog 验证未开启额外诊断时，两轮不同原因、零命中和未按下仍能随岗位日志上传。
+func TestHoverChecksReachSharedLog(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(filepath.Join(t.TempDir(), "hover.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err = store.SaveTask(ctx, storage.TaskRun{TaskID: "hover-task", PositionID: "hover-job", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	logger := NewTaskLogger(store, nil)
+	logger.WorkerLine([]byte(`{"trace_id":"hover-task","request_id":"hover-request","level":"error","action":"element.click","step":"click","status":"failed","error_code":"CLICK_FAILED","error_message":"第1次目标位置发生变化，第2次悬停区域偏离计划落点，鼠标没有按下","click_started":false,"output":{"hover_checks":[{"attempt":1,"reason":"moved","hover_count":null},{"attempt":2,"reason":"away_from_point","hover_count":0,"planned_point":{"x":20,"y":40},"hovered_box":{"x":64,"y":50,"width":10,"height":30}}]}}`))
+	var captured struct {
+		Logs []cloud.PositionDiagnosticLog `json:"logs"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	runner := &Runner{store: store, cloud: cloud.New(server.URL)}
+	if err = runner.UploadPositionLogs(ctx, "synthetic-token", "hover-job"); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured.Logs) != 1 || !strings.Contains(captured.Logs[0].Message, "悬停区域偏离") {
+		t.Fatal("悬停失败信息丢失")
+	}
+	var out struct {
+		Started *bool `json:"click_started"`
+		Checks  []struct {
+			Reason string `json:"reason"`
+			Count  *int   `json:"hover_count"`
+			Box    struct {
+				X int `json:"x"`
+			} `json:"hovered_box"`
+		} `json:"hover_checks"`
+	}
+	if err = json.Unmarshal(captured.Logs[0].Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Started == nil || *out.Started || len(out.Checks) != 2 || out.Checks[0].Count != nil || out.Checks[0].Reason != "moved" || out.Checks[1].Count == nil || *out.Checks[1].Count != 0 || out.Checks[1].Box.X != 64 {
+		t.Fatalf("上传证据不完整：%s", captured.Logs[0].Output)
+	}
+}
+
 // TestTaskLoggerCandidateTimeline 验证岗位日志保留候选人动作和详细错误，且不被原子操作成功记录淹没。
 func TestTaskLoggerCandidateTimeline(t *testing.T) {
 	ctx := context.Background()

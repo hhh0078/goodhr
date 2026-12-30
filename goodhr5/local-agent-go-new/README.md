@@ -78,6 +78,14 @@ StartTask
 
 会员权限由云端统一返回：免费版可以运行关键词或 OCR 的基础打招呼任务；Plus 基础版和 Max 全能版都可以运行 AI 筛选与 AI 打招呼；只有 Max 全能版可以启动自动回复。本地程序必须同时校验 `active`、`allow_ai` 和 `allow_auto_reply`，不能只看会员名称或到期时间。
 
+## 按下鼠标前的悬停诊断
+
+Windows x64、macOS arm64 和 macOS amd64 共用 Worker 的 `browser/actions/stable-position.ts` 和 `hover-diagnostic.ts`。点击和输入沿用原有连续三次稳定、1 像素容差、最多两轮移动及唯一悬停命中规则，不新增点击或发送。失败时通过 `logging/logger.ts` 的 `output.hover_checks` 随原岗位日志上传，各轮分别记录阶段、样本数、移动指令的落点与边界、核验时边界和原因。未执行命中检查时数量为 null，实际未命中为 0。异常只记类别，不保存页面文字、属性或截图。
+
+未命中时在同一文档内限时复查最内层悬停元素，区分目标数量变化、复查时已命中、无悬停、上层容器、其他元素区域与落点重叠、区域偏离，以及读取失败。复查样本不代表原生光标坐标，区域重叠不能单独证明浮层遮挡。剩余时间不足时跳过复查，结果不用于放行操作。取消、原生鼠标故障继续按原错误处理。
+
+验证方式为 Worker 的 `npm test`（含本机 Firefox 合成页面和两种文档模式）、Go 的 `TestHoverChecksReachSharedLog` 及三目标编译。Mac 另以打包脚本核对双架构程序与原生依赖。模拟页面不能代替 Windows 和两种 Mac 在真实招聘平台上的复现。
+
 ## BOSS 详情入口悬停适配（2026-11-11）
 
 BOSS 部分页面的基础信息 `.base-info.join-text-wrap` 使用 `pointer-events: none`，直接定位摘要会被真实悬停检查拦住，出现移动却没有按下鼠标。`internal/platform/boss/config.json` 的 `candidate.open_target` 使用完整对象数组：先尝试接收事件的 `.row:has(> .base-info.join-text-wrap)`，再尝试旧页面的 `.base-info.join-text-wrap`。

@@ -414,9 +414,12 @@ export class LocatorPrimitive {
   }
 
   /** box 只读取元素最新边界，供点击前的轻量稳定检查使用。 */
-  async box(locator: Locator): Promise<ElementBox | null> {
+  async box(locator: Locator, onReadError?: (error: unknown) => void): Promise<ElementBox | null> {
     assertRequestActive();
-    const box = await locator.boundingBox().catch(() => null);
+    const box = await locator.boundingBox().catch((error: unknown) => {
+      onReadError?.(error);
+      return null;
+    });
     assertRequestActive();
     if (!box) {
       return null;

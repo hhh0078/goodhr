@@ -12,6 +12,7 @@ import { LocatorPrimitive } from "../primitives/locator.js";
 import { FindAction } from "./find.js";
 import { MoveAction } from "./move.js";
 import { ScrollAction } from "./scroll.js";
+import { HoverFailure } from "./hover-diagnostic.js";
 import { moveToStablePosition } from "./stable-position.js";
 import { NewPageWaiter } from "./new-page-waiter.js";
 import { clickActionability, pageDiagnostic, selectorDiagnostic } from "./diagnostic-state.js";
@@ -164,7 +165,7 @@ export class ClickAction {
     } catch (error) {
       const normalized = normalizeWorkerError(error, {
         code: "CLICK_FAILED",
-        message: `${request.selector.description} 没点成功，我已经记下卡住的位置`,
+        message: error instanceof HoverFailure ? error.message : `${request.selector.description} 没点成功，我已经记下卡住的位置`,
         action: actionContext.action,
         step: "click",
         trace_id: actionContext.trace_id,
@@ -173,6 +174,7 @@ export class ClickAction {
       });
       normalized.details.click_started = clickStarted;
       if (movingAfterClick) normalized.details.post_click_move_failed = true;
+      if (error instanceof HoverFailure) normalized.details.hover_checks = error.checks;
       this.logger.failure(actionContext, normalized);
       throw normalized;
     } finally {

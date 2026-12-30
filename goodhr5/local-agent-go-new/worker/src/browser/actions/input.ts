@@ -12,6 +12,7 @@ import { FindAction } from "./find.js";
 import { MoveAction } from "./move.js";
 import { ScrollAction } from "./scroll.js";
 import { LocatorPrimitive } from "../primitives/locator.js";
+import { HoverFailure } from "./hover-diagnostic.js";
 import { moveToStablePosition } from "./stable-position.js";
 
 const DEFAULT_CHARACTER_DELAY_MIN_MS = 50;
@@ -139,7 +140,7 @@ export class InputAction {
     } catch (error) {
       const normalized = normalizeWorkerError(error, {
         code: "INPUT_FAILED",
-        message: `${request.selector.description} 没输入成功，我已经记下卡住的位置`,
+        message: error instanceof HoverFailure ? error.message : `${request.selector.description} 没输入成功，我已经记下卡住的位置`,
         action: actionContext.action,
         step: "input",
         trace_id: actionContext.trace_id,
@@ -149,6 +150,7 @@ export class InputAction {
           text_length: request.text.length,
         },
       });
+      if (error instanceof HoverFailure) normalized.details.hover_checks = error.checks;
       this.logger.failure(actionContext, normalized);
       throw normalized;
     } finally {
