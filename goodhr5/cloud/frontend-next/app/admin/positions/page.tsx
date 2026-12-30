@@ -248,6 +248,8 @@ export default function PositionsPage() {
   });
   const aiMembership = canUseAI(subscription);
   const simpleOnboardingForm = guideContext.active && (!form.id || Boolean(guideContext.reviewPosition && form.id === guideContext.positionId));
+  const tutorialStart = guideContext.active && guideContext.positionId === String(startPositionItem?.id || "");
+  const highlightOpenPlatform = tutorialStart && (guideContext.step === "platform-filter" || guideContext.step === "platform-login");
   const recheckStartAvailable = Boolean(startGuardFailure && !startRequiresUpdate);
   const draftIdentity = String(user?.id || user?.email || "").trim();
   useEffect(() => {
@@ -1921,7 +1923,7 @@ export default function PositionsPage() {
         loading={startLoading}
         loadingText={startGuardRechecking ? "检查中" : "启动中"}
         confirmDataOnboarding="position-run-confirm"
-        confirmDisabled={!startError && !startRequiresUpdate && (startOpeningPlatform || Boolean(guideContext.active && guideContext.positionId === String(startPositionItem?.id || "") && (guideContext.reviewPosition || guideContext.step !== "position-run" || !startPlatformOpened)))}
+        confirmDisabled={!startError && !startRequiresUpdate && (startOpeningPlatform || Boolean(tutorialStart && (guideContext.reviewPosition || guideContext.step !== "position-run" || !startPlatformOpened)))}
         onClose={closeStartDialog}
         onConfirm={() =>
           startError ? recheckStartAvailable ? void recheckPositionStartGuard() : closeStartDialog() : void confirmStartPosition()
@@ -1972,7 +1974,7 @@ export default function PositionsPage() {
               size="large"
               disabled={startLoading || startOpeningPlatform}
               onClick={() => void openStartPlatformForFiltering()}
-              type={"default"}
+              type={highlightOpenPlatform ? "primary" : "default"}
               block
               icon={
                 startOpeningPlatform ? (

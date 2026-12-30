@@ -81,7 +81,7 @@ import { INSUFFICIENT_START_BALANCE_MESSAGE, MINIMUM_POSITION_BALANCE_YUAN, wall
 import AdminDialog from "./AdminDialog";
 import AdminSystemDialogs from "./AdminSystemDialogs";
 import ChoiceCards from "./ChoiceCards";
-import AgentConnectionDialog, { consumeAgentNoticeSkip } from "../AgentConnectionDialog";
+import AgentConnectionDialog from "../AgentConnectionDialog";
 import RequiredRuntimeInstaller from "./RequiredRuntimeInstaller";
 import InteractiveOnboarding from "./onboarding/InteractiveOnboarding";
 import type { OnboardingActivity } from "./onboarding/useInteractiveOnboarding";
@@ -679,7 +679,6 @@ export default function AdminApp({ children }: { children: ReactNode }) {
         active = false;
       };
     }
-    if (consumeAgentNoticeSkip()) setLocalAgentInstallNoticeClosed(true);
     Promise.all([refreshSession(), refreshAgent()])
       .catch((error) => {
         if (!localStorage.getItem(TOKEN_KEY)) {

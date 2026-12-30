@@ -1,11 +1,9 @@
-/** 本文件为登录页和后台提供本地程序连接帮助，按用户的安装情况展示下载、权限图和作者微信。 */
+/** 本文件为后台提供本地程序连接帮助，按用户的安装情况展示下载、权限图和作者微信。 */
 "use client";
 
 import { DownOutlined, DownloadOutlined, WechatOutlined } from "@ant-design/icons";
 import { Alert, Button, Typography } from "antd";
-import { useEffect, useState } from "react";
-import { TOKEN_KEY } from "@/lib/api";
-import { detectLocalAgent } from "@/lib/admin-api";
+import { useState } from "react";
 import { AUTHOR_CONTACT } from "@/lib/author-contact";
 import AdminDialog from "./admin/AdminDialog";
 import ChoiceCards from "./admin/ChoiceCards";
@@ -16,53 +14,10 @@ const choices = [
   { value: "installed", label: "已下载", description: "打开程序，检查权限" },
   { value: "download", label: "未下载", description: "前往官网下载" },
 ];
-const skipKey = "goodhr5_login_agent_notice_closed";
-
-/** consumeAgentNoticeSkip 只在刚从登录页选择跳过时免去重复弹窗，主动重连仍能查看帮助。 */
-export function consumeAgentNoticeSkip() {
-  try {
-    const until = Number(sessionStorage.getItem(skipKey));
-    sessionStorage.removeItem(skipKey);
-    return until > Date.now();
-  } catch {
-    return false;
-  }
-}
-
-/** LoginAgentCheck 登录前只探测健康接口，连续两次未连接才提示，退出登录页即停止后续操作。 */
-export function LoginAgentCheck({ paused }: { paused: boolean }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    let active = true;
-    let timer: number;
-    /** check 不复用两秒内的缓存结果，不发起会话绑定。 */
-    async function check(second: boolean) {
-      if (!active || localStorage.getItem(TOKEN_KEY)) return;
-      const found = await detectLocalAgent("", true).catch(() => "");
-      if (!active || found || localStorage.getItem(TOKEN_KEY)) return;
-      if (second) setOpen(true);
-      else timer = window.setTimeout(() => void check(true), 1200);
-    }
-    void check(false);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, []);
-
-  /** skip 允许先登录使用云端功能，关闭提示不会影响本机探测和新手引导。 */
-  function skip() {
-    setOpen(false);
-    try { sessionStorage.setItem(skipKey, String(Date.now() + 5 * 60_000)); } catch { /* 存储不可用也能继续登录。 */ }
-  }
-
-  return open && !paused ? <AgentConnectionDialog login onClose={skip} onRetry={async () => {
-    const connected = Boolean(await detectLocalAgent("", true));
-    if (connected) setOpen(false);
-    return connected;
-  }} /> : null;
-}
 
 /** AgentConnectionDialog 按选择展开对应方案，允许用户主动重试或展开作者二维码。 */
-export default function AgentConnectionDialog({ login = false, onClose, onRetry }: {
-  login?: boolean; onClose: () => void; onRetry: () => Promise<boolean>;
+export default function AgentConnectionDialog({ onClose, onRetry }: {
+  onClose: () => void; onRetry: () => Promise<boolean>;
 }) {
   const [choice, setChoice] = useState("");
   const [checking, setChecking] = useState(false);
@@ -77,11 +32,10 @@ export default function AgentConnectionDialog({ login = false, onClose, onRetry 
     catch { setFailed(true); }
     finally { setChecking(false); }
   }
-  return <AdminDialog open title={login ? "未检测到本地程序启动" : "本地程序未连接"}
-    cancelText={login ? "先登录" : "稍后处理"} confirmText="重新检测" confirmLoading={checking}
+  return <AdminDialog open title="本地程序未连接"
+    cancelText="稍后处理" confirmText="重新检测" confirmLoading={checking}
     onClose={onClose} onConfirm={() => void retry()}>
     <div className={styles.content}>
-      {login && <div>运行招聘任务需要本地程序。已安装请双击打开，未安装请点“未下载”。</div>}
       <ChoiceCards compact label="您已经下载并安装 GoodHR 本地程序了吗？" value={choice} options={choices}
         onChange={value => { setChoice(String(value)); setFailed(false); }} />
       {choice === "installed" && <div className={styles.steps}>

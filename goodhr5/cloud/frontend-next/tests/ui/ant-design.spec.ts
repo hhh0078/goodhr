@@ -417,6 +417,7 @@ test("主题按邮箱隔离，公开页面和注销后恢复绿色", async ({ pa
   await installation.getByRole("link", { name: "前往下载页" }).click();
   const downloadPage = await popup;
   await expect(downloadPage).toHaveURL(/\/download(?:\?|$)/);
+  await expect(downloadPage.locator("#local-agent").getByRole("link", { name: "下载安装程序" })).toHaveCount(2);
   await expect(downloadPage.locator("body")).toHaveCSS("--goodhr-primary", themeChoices[0].accent);
   await downloadPage.close();
   await expect(page).toHaveURL(/\/admin\/accounts$/);
@@ -681,6 +682,58 @@ test("教程等首轮结果时掉线，去组件页下载后仍续读原岗位",
   options.disconnected = false;
   await expect(page.getByTestId("onboarding-experience")).toHaveAttribute("data-step", "first-result");
   await expect.poll(() => calls.some(({ path }) => path === `/api/v1/local/positions/${positionId}/status`)).toBe(true);
+});
+
+test.describe("新手引导的招聘平台登录", () => {
+  const position = {
+    id: "guide-job", platform_id: "boss", name: "合成招聘岗位", status: "stopped", is_current_user: true,
+    is_open: true, common_config: { mode_default: "ai", detail_mode: "ai" },
+  };
+  const state = { ...createOnboardingState(), status: "active", step: "position-start", positionId: position.id, environmentReady: true };
+  test.use({ storageState: { cookies: [], origins: [{
+    origin: new URL(process.env.UI_TEST_BASE_URL || "http://127.0.0.1:5190").origin,
+    localStorage: [
+      { name: "goodhr5_access_token", value: "synthetic-guide-session" },
+      { name: onboardingStorageKey("test-user"), value: JSON.stringify(state) },
+    ],
+  }] } });
+
+  for (const width of [1366, 390]) {
+    test(`引导打开平台时高亮，登录确认后改为高亮开始按钮 ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      const calls = await mockSession(page, { signedOut: true, tutorialState: "pending" });
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
+      const url = "https://guide.example.invalid/recruiting";
+      const config = { id: "boss", open: true, auth: { pages: [{ url, match: "exact", entry: true }] },
+        public: { pages: [{ url: "https://guide.example.invalid/login", code: "login" }] } };
+      await page.route(url => url.pathname === "/api/positions", route => route.fulfill({ headers, json: { positions: [position] } }));
+      await page.route("**/api/positions/running", route => route.fulfill({ headers, json: { running: false } }));
+      await page.route("**/api/platforms/config/", route => route.fulfill({ headers, json: { configs: [{ config_key: "platform.boss", config_value: config }] } }));
+      await page.route("**/api/v1/page/url", route => route.fulfill({ headers, json: { ok: true, data: { url } } }));
+      await page.goto("/admin/positions");
+      const tour = page.getByTestId("onboarding-experience");
+      await expect(tour).toHaveAttribute("data-step", "position-start");
+      await page.locator('[data-onboarding="position-start"]').click({ timeout: 9000 });
+      const open = page.locator('[data-onboarding="position-open-platform"]');
+      const confirm = page.locator('[data-onboarding="position-run-confirm"]');
+      for (const step of ["platform-filter", "platform-login"]) {
+        await expect(tour).toHaveAttribute("data-step", step);
+        await page.mouse.move(1, 1);
+        await expect(open).toBeEnabled();
+        await expect(open).toHaveCSS("background-color", themeChoices[0].rgb);
+        await expect(open).toHaveCSS("color", "rgb(255, 255, 255)");
+        await expect(confirm).toBeDisabled();
+        await page.screenshot({ path: `artifacts/guide-${step}-${width}.png`, animations: "disabled" });
+        if (step === "platform-filter") await open.click();
+      }
+      await expect(tour).toHaveAttribute("data-step", "position-run", { timeout: 25_000 });
+      await expect(open).not.toHaveClass(/ant-btn-primary/);
+      await expect(confirm).toBeEnabled();
+      await expect(confirm).toHaveCSS("background-color", themeChoices[0].rgb);
+      expect(calls.some(({ path }) => path.endsWith("/run"))).toBe(false);
+      await page.screenshot({ path: `artifacts/guide-ready-${width}.png`, animations: "disabled" });
+    });
+  }
 });
 
 test.describe("旧版本地程序的浏览器检查", () => {
@@ -1269,6 +1322,33 @@ for (const width of [1366, 390]) {
     await expect(page.getByText("尝试次数 2")).toBeVisible();
   });
 }
+
+test("手机后台未连接时保留下载入口、作者微信和手动重试", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const options: MockOptions = { disconnected: true, tutorialState: "completed" };
+  await mockSession(page, options);
+  await page.goto("/admin/accounts");
+  const dialog = page.getByRole("dialog", { name: "本地程序未连接", exact: true });
+  await dialog.getByRole("radio", { name: /未下载/ }).click();
+  const downloadLink = dialog.getByRole("link", { name: "前往下载页" });
+  await expect(downloadLink).toHaveAttribute("target", "_blank");
+  await expect(downloadLink).toHaveCSS("height", "52px");
+  await expect(dialog).toHaveCSS("transform", "none");
+  const buttonBox = await downloadLink.boundingBox();
+  const groupBox = await dialog.getByRole("radiogroup").boundingBox();
+  if (!buttonBox || !groupBox) throw new Error("下载按钮或选项卡未显示");
+  expect(buttonBox.width).toBeCloseTo(Math.min(360, groupBox.width), 0);
+  expect(buttonBox.x + buttonBox.width / 2).toBeCloseTo(groupBox.x + groupBox.width / 2, 0);
+  await page.screenshot({ path: "artifacts/agent-admin-phone.png", animations: "disabled" });
+  await dialog.getByRole("button", { name: /还是无法解决/ }).click();
+  await expect(dialog.getByRole("img", { name: "GoodHR 作者微信二维码" })).toBeVisible();
+  const retry = dialog.getByRole("button", { name: "重新检测" });
+  await retry.click();
+  await expect(dialog.getByText(/这次还没连上/)).toBeVisible();
+  options.disconnected = false;
+  await retry.click();
+  await expect(dialog).toBeHidden();
+});
 
 test("离线弹窗按安装情况提供帮助，前往下载页不计下载，重连后自动关闭", async ({ page }) => {
   const options: MockOptions = { disconnected: true, tutorialState: "completed" };
