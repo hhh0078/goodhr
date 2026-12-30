@@ -226,10 +226,38 @@
 .copy {
   justify-content: flex-start;
 }
-.editorHeader {
+.customRow {
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 10px 8px 10px 12px;
+  background: var(--goodhr-surface-soft, #f6faf8);
+  border: 1px solid var(--goodhr-border);
+  border-radius: 8px;
+}
+.customText {
   display: grid;
-  gap: 8px;
-  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.customText:hover strong {
+  color: var(--goodhr-primary);
+}
+.customText span:not(.different) {
+  color: var(--goodhr-text-secondary);
+}
+.stack label > :global(.ant-input-affix-wrapper),
+.stack label > :global(.ant-input-textarea) {
+  margin-top: 6px;
 }
 .copyButton {
   height: auto;
@@ -353,16 +381,6 @@
   .workspace .section {
     gap: 10px;
     padding: 14px 16px;
-  }
-  .editorHeader:has(.copy) {
-    grid-template-columns: max-content minmax(0, 1fr);
-  }
-  .editorHeader .copy {
-    flex-wrap: nowrap;
-    justify-content: flex-end;
-  }
-  .editorHeader .copy small {
-    display: none;
   }
   .copy .picker {
     min-width: 116px;

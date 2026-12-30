@@ -29,6 +29,69 @@ func runReplyAction(t *testing.T, handler http.HandlerFunc, method, path string,
 	return w.Body.String()
 }
 
+// TestReplyCustomFAQ 校验题目上限、重复检测、空白处理及与静默和移除话术的兼容性。
+func TestReplyCustomFAQ(t *testing.T) {
+	for _, bad := range []map[string]string{
+		{"custom:？": ""}, {"custom:每周休几天?": "重复"}, {"custom:AB？": "", "custom:a b": "重复"},
+		{"custom:带\n回车": "不行"}, {"custom:测试": "回答\n换行"}, {"custom:" + strings.Repeat("长", 101): "超长"},
+		{"custom:测试": strings.Repeat("长", 301)}, {"unknown": "未知"},
+	} {
+		if validateReplyAnswers(bad) == nil {
+			t.Fatalf("非法问题被接受: %v", bad)
+		}
+	}
+	faq := map[string]string{"hours": " "}
+	for i := 1; i <= maxCustomQuestions; i++ {
+		faq["custom:"+strings.Repeat("问", i)] = " "
+	}
+	if validateReplyAnswers(faq) != nil || len(faq) != maxCustomQuestions || withReplyAnswers("原文", faq) != "原文" {
+		t.Fatal("空白题目进入运行资料或保存失败")
+	}
+	faq["custom:新增"] = "超过限制"
+	if validateReplyAnswers(faq) == nil {
+		t.Fatal("缺少题目上限")
+	}
+	lib := emptyPhraseLibrary()
+	silent, removed := lib.Phrases[1], lib.Phrases[2]
+	silent.Content = ""
+	removed.Deleted, removed.Content = true, ""
+	cfg := PositionAutoReplyConfig{FAQ: map[string]string{"custom:B": "第二个", "custom:A": "第一个"}, PhraseOverrides: []ReplyPhrase{silent, removed}}
+	if err := prepareReplyOverrides(&cfg, nil, lib); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := cfg.forAgent()
+	if !strings.HasSuffix(snapshot.PositionDescription, "问：A　答：第一个\n问：B　答：第二个") || len(snapshot.Phrases) != 3 || snapshot.Phrases[1].Content != "" || !snapshot.Phrases[2].Deleted || snapshot.Phrases[2].Content != "" {
+		t.Fatalf("问答顺序或静默和移除话术错误: %+v", snapshot)
+	}
+}
+
+// TestReplyCustomLimit 检查保存问答、编辑话术和修改岗位说明均不能静默截掉自定义答案。
+func TestReplyCustomLimit(t *testing.T) {
+	f, _, _ := newQuestionMailFixture(t)
+	ctx := context.Background()
+	const email = "fact-hr@example.test"
+	answers := map[string]string{"custom:需要自备电脑吗？": "公司提供电脑"}
+	cfg, err := f.store.GetPositionAutoReplyConfig(ctx, f.tenant, f.pos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.db.Exec(`UPDATE position_auto_reply_configs SET faq_answers='{"custom:需要自备电脑吗？":"公司提供电脑"}' WHERE position_id=$1`, f.pos); err != nil {
+		t.Fatal(err)
+	}
+	cfg.PhraseOverrides = []ReplyPhrase{{ID: "job_project", Category: "入职", Title: "原有话术", Scene: "入职时", Content: "欢迎加入"}}
+	saved, err := f.store.SavePositionAutoReplyConfig(ctx, email, cfg, cfg.Version)
+	if err != nil || saved.FAQ["custom:需要自备电脑吗？"] != "公司提供电脑" {
+		t.Fatal("保存话术丢失已填问答", err)
+	}
+	saved.PositionDescription = strings.Repeat("岗", 6000)
+	if _, err = f.store.SavePositionAutoReplyConfig(ctx, email, saved, saved.Version); err == nil || !strings.Contains(err.Error(), "6000") {
+		t.Fatal("过长的说明截掉了问答", err)
+	}
+	if validateCustomFAQSize(saved.PositionDescription, answers, "岗位") == nil || validateCustomFAQSize(saved.PositionDescription, map[string]string{"rest": "休一天", "custom:空题": ""}, "岗位") != nil {
+		t.Fatal("长度校验影响了原有岗位")
+	}
+}
+
 // TestReplyWorkspaceAtomic 验证遗漏、越权、版本冲突及开关撤销，旧正文和显式问答分别存放。
 func TestReplyWorkspaceAtomic(t *testing.T) {
 	f, s, _ := newQuestionMailFixture(t)
@@ -55,7 +118,7 @@ func TestReplyWorkspaceAtomic(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &response); err != nil || len(response.Jobs) != 2 || strings.Contains(raw, "不应读到") {
 		t.Fatal(raw, err)
 	}
-	first := map[string]any{"id": f.pos, "version": 1, "enabled": true, "company_profile_id": f.company, "faq_answers": map[string]string{"rest": " 周末双休 "}}
+	first := map[string]any{"id": f.pos, "version": 1, "enabled": true, "company_profile_id": f.company, "faq_answers": map[string]string{"rest": " 周末双休 ", "custom:提供班车吗？": " 有，地铁口接送 ", "custom:能带宠物吗？": ""}}
 	next := map[string]any{"id": second, "version": 0, "enabled": true, "company_profile_id": f.company, "faq_answers": map[string]string{"hours": "朝九晚五"}}
 	body := map[string]any{"platform_id": "liepin", "jobs": []any{first}}
 	runReplyAction(t, s.Workspace, "PUT", path, body, 409)
@@ -72,7 +135,7 @@ func TestReplyWorkspaceAtomic(t *testing.T) {
 	runReplyAction(t, s.Workspace, "PUT", path, body, 200)
 	runReplyAction(t, s.Workspace, "PUT", path, body, 409)
 	cfg, err := f.store.GetPositionAutoReplyConfig(ctx, f.tenant, f.pos)
-	if err != nil || cfg.Version != 2 || cfg.PositionDescription != "原有岗位职责" || cfg.FAQ["rest"] != "周末双休" || !strings.Contains(cfg.forAgent().PositionDescription, "每周休息安排：周末双休") || cfg.forAgent().FAQ != nil {
+	if err != nil || cfg.Version != 2 || cfg.PositionDescription != "原有岗位职责" || cfg.FAQ["rest"] != "周末双休" || cfg.FAQ["custom:提供班车吗？"] != "有，地铁口接送" || !strings.Contains(cfg.forAgent().PositionDescription, "问：提供班车吗？　答：有，地铁口接送") || strings.Contains(cfg.forAgent().PositionDescription, "宠物") || !strings.Contains(cfg.forAgent().PositionDescription, "每周休息安排：周末双休") || cfg.forAgent().FAQ != nil {
 		t.Fatal("问答快照不正确", cfg, err)
 	}
 	first["version"] = 2
@@ -148,13 +211,13 @@ func TestReplyWorkspacePreview(t *testing.T) {
 	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		b, _ := io.ReadAll(req.Body)
-		if !strings.Contains(string(b), "周末双休") || !strings.Contains(string(b), "原有岗位职责") {
+		if !strings.Contains(string(b), "提供班车吗") || !strings.Contains(string(b), "地铁口接送") || strings.Contains(string(b), "带宠物") || !strings.Contains(string(b), "周末双休") || !strings.Contains(string(b), "原有岗位职责") {
 			t.Error("没有读取问答和岗位对外资料")
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"双休"}}]}`))}, nil
 	})
 	path := "/api/auto-reply/positions/" + f.pos + "/preview"
-	body := map[string]any{"version": 1, "company_profile_id": f.company, "question": "休几天？", "faq_answers": map[string]string{"rest": "周末双休"}}
+	body := map[string]any{"version": 1, "company_profile_id": f.company, "question": "休几天？", "faq_answers": map[string]string{"rest": "周末双休", "custom:提供班车吗？": "地铁口接送", "custom:能带宠物吗？": ""}}
 	if raw := runReplyAction(t, s.Position, "POST", path, body, 200); !strings.Contains(raw, "双休") {
 		t.Fatal(raw)
 	}

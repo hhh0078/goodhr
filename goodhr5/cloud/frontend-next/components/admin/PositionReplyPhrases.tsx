@@ -11,12 +11,13 @@ import styles from "./position-auto-reply.module.css";
 
 type Props = {
   config: PositionAutoReplyConfig;
+  expanded?: boolean;
   onChange: (overrides: ReplyPhraseOverride[]) => void;
   onLegacyChange: (message: string) => void;
 };
 
 /** PositionReplyPhrases 保持可见列表与待保存覆盖一致，单独收纳岗位已移除的默认条目。 */
-export default function PositionReplyPhrases({ config, onChange, onLegacyChange }: Props) {
+export default function PositionReplyPhrases({ config, onChange, onLegacyChange, expanded }: Props) {
   const [editing, setEditing] = useState<ReplyPhrase | null>(null);
   const defaults = new Map(config.default_phrases.map(row => [row.id, row]));
   const overrides = config.phrase_overrides;
@@ -35,7 +36,7 @@ export default function PositionReplyPhrases({ config, onChange, onLegacyChange 
     setEditing(null);
   }
   return <section className={styles.section}>
-    <details className={styles.library}>
+    <details className={styles.library} open={expanded || undefined}>
       <summary><span className={styles.sectionTitle}>沟通话术</span><span className={styles.count}>{config.phrases_version ? phrases.length : 1} 条</span><DownOutlined className={styles.chevron} aria-hidden /></summary>
       {config.phrases_version ? <>
         <p className={styles.muted}>内容留空时，该场景不发文字；原生资料请求仍按现有规则处理。</p>

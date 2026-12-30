@@ -39,6 +39,34 @@ export const replyFields: [string, string, string[]][] = [
   ["start", "需要多久到岗？", []],
 ];
 
+export const customPrefix = "custom:";
+export const maxQuestions = 30;
+
+/** questionID 合并仅空格、大小写或末尾问号不同的题目，展示与保存仍用原文。 */
+export function questionID(title: string) {
+  return title
+    .toLowerCase()
+    .replace(/\s/g, "")
+    .replace(/[?？]+$/, "");
+}
+
+/** customQuestions 返回规范题目与原始字段的对应关系，批量处理时保留各岗位原来的写法。 */
+export function customQuestions(answers: ReplyJob["faq_answers"]) {
+  return new Map(
+    Object.keys(answers)
+      .filter((k) => k.startsWith(customPrefix))
+      .map((k) => [questionID(k.slice(customPrefix.length)), k]),
+  );
+}
+
+/** answeredQuestions 启动前只核对有答案的项目，不把留待填写的题目当作已核实信息。 */
+export function answeredQuestions(answers: ReplyJob["faq_answers"]) {
+  return [
+    ...replyFields.map(([key, title]) => [key, title]),
+    ...Array.from(customQuestions(answers).values(), (key) => [key, key.slice(customPrefix.length)]),
+  ].filter(([key]) => answers[key]?.trim());
+}
+
 /** loadReplyJobs 只接收完整的本人岗位记录，残缺的列表不能被当成全量保存。 */
 export async function loadReplyJobs(): Promise<ReplyJob[]> {
   const data = await cloudRequest("/api/auto-reply/workspace");

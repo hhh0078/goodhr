@@ -167,10 +167,11 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 	}
 	var currentVersion int
 	var previouslyEnabled bool
-	var previousJSON []byte
+	var previousJSON, previousFAQ []byte
+	var previousCompany, previousDescription string
 	// 与 HR 补充归档锁定同一配置行；版本核对到写入之间不能插入一次新归档。
 	// 顺序固定为岗位、配置、话术库；归档不会反向锁岗位，避免引入互相等待。
-	err = tx.QueryRowContext(ctx, `SELECT version,phrase_overrides,enabled FROM position_auto_reply_configs WHERE position_id=$1 FOR UPDATE`, item.PositionID).Scan(&currentVersion, &previousJSON, &previouslyEnabled)
+	err = tx.QueryRowContext(ctx, `SELECT version,phrase_overrides,enabled,faq_answers,coalesce(company_profile_id::text,''),position_description FROM position_auto_reply_configs WHERE position_id=$1 FOR UPDATE`, item.PositionID).Scan(&currentVersion, &previousJSON, &previouslyEnabled, &previousFAQ, &previousCompany, &previousDescription)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return PositionAutoReplyConfig{}, err
 	}
@@ -185,6 +186,16 @@ func (s *PostgresAutoReplyStore) SavePositionAutoReplyConfig(ctx context.Context
 	}
 	if compareVersion && version != currentVersion {
 		return PositionAutoReplyConfig{}, newAutoReplyValidationError("岗位配置刚刚有更新，请重新打开设置后再保存")
+	}
+	// 同公司改写对外说明时按数据库现有问答核对，切换公司会清空原问答，不受旧内容限制。
+	if previousCompany == item.CompanyProfileID && strings.TrimSpace(item.PositionDescription) != previousDescription && len(previousFAQ) > 0 {
+		var answers map[string]string
+		if err = json.Unmarshal(previousFAQ, &answers); err != nil {
+			return PositionAutoReplyConfig{}, err
+		}
+		if err = validateCustomFAQSize(item.PositionDescription, answers, ""); err != nil {
+			return PositionAutoReplyConfig{}, err
+		}
 	}
 	// 与管理员更新使用同一行锁，避免基于旧默认值保存覆盖。
 	var rawLibrary string

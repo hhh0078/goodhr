@@ -13,7 +13,7 @@ import PositionFloatingStatus, { openPositionFloatingWindow, type PositionAnalys
 import { ensureLocalAgentReady, getToken, localRequest } from "@/lib/admin-api";
 import ReplyWorkspace from "./ReplyWorkspace";
 import ReplyMailbox from "./ReplyMailbox";
-import {verifyReplyPlan,platformLabels,replyFields,type ReplyPlan} from "@/lib/reply-workspace";
+import {verifyReplyPlan,platformLabels,answeredQuestions,type ReplyPlan} from "@/lib/reply-workspace";
 import { canUseAutoReply } from "@/lib/subscription";
 import { AUTO_REPLY_ROLLOUT_CLOSED, AUTO_REPLY_ROLLOUT_MESSAGE, isAutoReplyPlatformSupported } from "@/lib/auto-reply-rollout";
 
@@ -223,8 +223,8 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
       {plan&&<div className={styles.review}>
        <strong>{platformLabels[plan.platform]} · 本次将回复 {plan.jobs.length} 个岗位</strong>
        {plan.jobs.map(j=><div className={styles.reviewJob} key={j.id}><b>{j.name} · {plan.companies[j.company_profile_id]}</b>
-         {Object.keys(j.faq_answers).length?<details><summary>已填 {Object.keys(j.faq_answers).length} 项 · 核对答案</summary>
-          {replyFields.filter(([key])=>j.faq_answers[key]).map(([key,title])=><div key={key}>{title} {j.faq_answers[key]}</div>)}</details>:<span>未填常见问答</span>}</div>)}
+         {answeredQuestions(j.faq_answers).length?<details><summary>已填 {answeredQuestions(j.faq_answers).length} 项 · 核对答案</summary>
+          {answeredQuestions(j.faq_answers).map(([key,title])=><div key={key}>{title} {j.faq_answers[key]}</div>)}</details>:<span>未填常见问答</span>}</div>)}
        <Typography.Text type="secondary">先在招聘浏览器中登录这个平台。开始后会处理已有未读和新消息，也可能向候选人发送回复。</Typography.Text>
       </div>}
       <Alert type="warning" showIcon title="开始时将会清空日志。" style={{marginBottom:12}} />

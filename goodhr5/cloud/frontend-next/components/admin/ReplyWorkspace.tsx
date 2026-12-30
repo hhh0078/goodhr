@@ -7,6 +7,7 @@ import {
   PlusOutlined,
   SettingOutlined,
   MailOutlined,
+  MessageOutlined,
   PlayCircleOutlined,
   StopOutlined,
   CommentOutlined,
@@ -20,7 +21,14 @@ import {
   loadCompanyProfiles,
   type CompanyProfile,
 } from "@/lib/auto-reply";
-import { jobChanges, loadReplyJobs, platformLabels, type ReplyJob, type ReplyPlan } from "@/lib/reply-workspace";
+import {
+  answeredQuestions,
+  jobChanges,
+  loadReplyJobs,
+  platformLabels,
+  type ReplyJob,
+  type ReplyPlan,
+} from "@/lib/reply-workspace";
 import { canUseAutoReply } from "@/lib/subscription";
 import { useAdmin } from "./AdminApp";
 import AutoReplyTestNotice from "./AutoReplyTestNotice";
@@ -79,6 +87,7 @@ export default function ReplyWorkspace({
   const [company, setCompany] = useState("");
   const [platform, setPlatform] = useState("");
   const [advanced, setAdvanced] = useState<ReplyJob | null>(null);
+  const [phraseJob, setPhraseJob] = useState<ReplyJob | null>(null);
   const [manage, setManage] = useState(false);
   const [mail, setMail] = useState(false);
   const [tab, setTab] = useState("edit");
@@ -275,6 +284,25 @@ export default function ReplyWorkspace({
           </span>
         </div>
         <div className={styles.tools}>
+          <Tooltip
+            title={
+              dirty
+                ? "先保存问答，再编辑话术"
+                : !available.length
+                  ? "当前公司没有可选岗位"
+                  : "按岗位查看和编辑沟通话术"
+            }
+          >
+            <Button
+              type="primary"
+              ghost
+              icon={<MessageOutlined aria-hidden />}
+              disabled={dirty || locked || !available.length}
+              onClick={() => setPhraseJob(available.find((j) => j.id === focusID) || selected[0] || available[0])}
+            >
+              沟通话术
+            </Button>
+          </Tooltip>
           <Button onClick={() => setMail(true)} icon={<MailOutlined />}>
             邮件提醒
           </Button>
@@ -450,8 +478,8 @@ export default function ReplyWorkspace({
                           <span>
                             <b>{j.name}</b>
                             <small>
-                              {Object.keys(j.faq_answers).length
-                                ? "已填 " + Object.keys(j.faq_answers).length + " 项常见问答"
+                              {answeredQuestions(j.faq_answers).length
+                                ? "已填 " + answeredQuestions(j.faq_answers).length + " 项常见问答"
                                 : j.position_description
                                   ? "已有岗位说明"
                                   : "还没填常见问答"}
@@ -524,7 +552,12 @@ export default function ReplyWorkspace({
                           撤销修改
                         </Button>
                       )}
-                      <Button disabled={!dirty || locked} loading={saving} onClick={() => void save(false)}>
+                      <Button
+                        aria-label="保存设置"
+                        disabled={!dirty || locked}
+                        loading={saving}
+                        onClick={() => void save(false)}
+                      >
                         保存设置
                       </Button>
                       <Button
@@ -569,13 +602,25 @@ export default function ReplyWorkspace({
         )}
       </AdminDialog>
       <AutoReplyPositionDialog
-        open={!!advanced}
-        position={advanced}
+        open={!!advanced || !!phraseJob}
+        position={phraseJob || advanced}
+        phrasePicker={
+          phraseJob
+            ? {
+                options: available.map((j) => ({
+                  value: j.id,
+                  label: j.name + " · " + platformLabels[j.platform_id],
+                })),
+                select: (id) => setPhraseJob(available.find((j) => j.id === id) || null),
+              }
+            : undefined
+        }
         notify={notify}
         confirm={confirm}
         allowAutoReply={canUseAutoReply(subscription)}
         onClose={() => {
           setAdvanced(null);
+          setPhraseJob(null);
           void reload();
         }}
         onRequireMax={() => router.push("/admin/subscription")}

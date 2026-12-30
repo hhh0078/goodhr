@@ -1,7 +1,7 @@
 /** 文件作用说明：在岗位内配置对外资料、公司、候选人条件与回复话术，并按配置版本保存。 */
 "use client";
 
-import { Alert, Button, Form, Input, Skeleton, Switch } from "antd";
+import { Alert, Button, Form, Input, Select, Skeleton, Switch } from "antd";
 import { useEffect, useId, useRef, useState } from "react";
 import { duplicateConditionContent, emptyPositionAutoReplyConfig, loadCompanyProfiles, loadPositionAutoReplyConfig, savePositionAutoReplyConfig,
   type CompanyProfile, type PositionAutoReplyConfig } from "@/lib/auto-reply";
@@ -18,6 +18,7 @@ type Position = { id: string; name: string; requirement?: string; platform_id?: 
 type Props = {
   open: boolean;
   position: Position | null;
+  phrasePicker?: { options: {value: string; label: string}[]; select: (id: string) => void };
   allowAutoReply: boolean;
   notify: (message: string, severity?: "success" | "error" | "warning" | "info") => void;
   confirm: (title: string, message: string) => Promise<boolean>;
@@ -32,7 +33,7 @@ export default function AutoReplyPositionDialog({ open, position, ...props }: Pr
 }
 
 /** PositionForm 只保存本岗位的选择和话术；团队公司资料使用单独的保存入口。 */
-function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax, onClose, onSaved }: Omit<Props, "open" | "position"> & { position: Position }) {
+function PositionForm({ position, phrasePicker, allowAutoReply, notify, confirm, onRequireMax, onClose, onSaved }: Omit<Props, "open" | "position"> & { position: Position }) {
   const [config, setConfig] = useState<PositionAutoReplyConfig>(emptyPositionAutoReplyConfig(position.id));
   const [profiles, setProfiles] = useState<CompanyProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,7 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
   const savingRef = useRef(false);
   const loadedEnabled = useRef(false);
   const initialCompany=useRef("");
+  const initial = useRef<PositionAutoReplyConfig | null>(null);
   const id = useId();
   const platformSupported = isAutoReplyPlatformSupported(position.platform_id);
   useEffect(() => {
@@ -53,12 +55,21 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
         if (!active) return;
         loadedEnabled.current = loaded.enabled;
         initialCompany.current=loaded.company_profile_id;
+        initial.current = loaded;
         setConfig(loaded); setProfiles(companies); setConflict(false);
       })
       .catch(cause => { if (active) setLoadError(cause instanceof Error ? cause.message : "岗位配置没读出来，请再试一次。"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [position.id, retry]);
+  /** leave 在退出或切换岗位之前确认尚未保存的话术，避免把一个岗位的草稿带到另一个岗位。 */
+  async function leave(next?: string) {
+    if (savingRef.current) return;
+    if (phrasePicker && initial.current && config !== initial.current &&
+        !await confirm("放弃未保存的话术？", "当前岗位的话术还没保存，离开后会放弃这次修改。")) return;
+    if (next && phrasePicker) phrasePicker.select(next);
+    else onClose();
+  }
   /** save 校验岗位选择并按加载时的配置版本提交；重复点击只产生一个请求。 */
   async function save() {
     if (loading || loadError || savingRef.current) return;
@@ -71,23 +82,27 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
     savingRef.current = true; setSaving(true);
     try {
       const saved = await savePositionAutoReplyConfig(config);
-      onSaved(saved.enabled); notify("岗位自动回复配置已保存。", "success"); onClose();
+      onSaved(saved.enabled); notify(phrasePicker ? "本岗位的话术已保存。" : "岗位自动回复配置已保存。", "success"); onClose();
     } catch (cause) {
       if (cause && typeof cause === "object" && "status" in cause && cause.status === 409) setConflict(true);
       notify(cause instanceof Error ? cause.message : "这次没保存成功，草稿还在。", "error");
     } finally { savingRef.current = false; setSaving(false); }
   }
-  return <AdminDialog open title={<span className={styles.dialogTitle}>自动回复 · {position.name}</span>} onClose={onClose} onConfirm={() => void save()} confirmText="保存配置"
+  return <AdminDialog open title={<span className={styles.dialogTitle}>{phrasePicker ? "沟通话术" : "自动回复 · " + position.name}</span>} onClose={() => void leave()} onConfirm={() => void save()} confirmText={phrasePicker ? "保存话术" : "保存配置"}
     loading={saving} confirmDisabled={loading || Boolean(loadError)} maxWidth="md">
+    {phrasePicker && <Form.Item label="当前岗位" extra="只调整这个岗位的话术，其他岗位保持原样。">
+      <Select aria-label="话术岗位" options={phrasePicker.options} value={position.id} disabled={saving}
+        onChange={next => void leave(next)} />
+    </Form.Item>}
     {loading ? <Skeleton active paragraph={{ rows: 6 }} /> : loadError ? <Alert type="warning" showIcon title={loadError}
       action={<Button onClick={() => setRetry(retry + 1)}>重试</Button>} /> :
       <Form layout="vertical" component="div" disabled={saving} className={styles.form}>
-        <AutoReplyTestNotice />
+        {!phrasePicker && <AutoReplyTestNotice />}
         {!platformSupported ? <Alert type="warning" showIcon title={AUTO_REPLY_ROLLOUT_MESSAGE} description="仍可查看、修改和关闭已有配置。" />
           : !allowAutoReply && <Alert type="warning" showIcon title="自动回复需要 Max 或全功能体验会员。您仍可查看、修改和关闭已有配置。" />}
         {conflict && <Alert type="warning" showIcon title="配置已更新，可以放弃当前草稿并重新载入。"
           action={<Button onClick={() => setRetry(retry + 1)}>载入最新配置</Button>} />}
-        <section className={styles.section}>
+        {!phrasePicker && <><section className={styles.section}>
           <div className={styles.heading}><h3>岗位自动回复</h3>
             <Switch checked={config.enabled} disabled={!platformSupported && !config.enabled} aria-label="开启岗位自动回复" onChange={enabled => {
               if (!platformSupported && enabled) notify(AUTO_REPLY_ROLLOUT_MESSAGE, "info");
@@ -104,9 +119,10 @@ function PositionForm({ position, allowAutoReply, notify, confirm, onRequireMax,
           onSelect={company_profile_id => setConfig(current => ({ ...current, company_profile_id }))} notify={notify} confirm={confirm} />
         <PositionReplyConditions positionID={position.id} requirement={position.requirement || ""} description={config.position_description} conditions={config.conditions}
           presets={config.condition_options} onChange={conditions => setConfig(current => ({ ...current, conditions }))} />
-        <PositionReplyPhrases config={config} onChange={phrase_overrides => setConfig(current => ({ ...current, phrase_overrides }))}
+        </>}
+        <PositionReplyPhrases expanded={!!phrasePicker} config={config} onChange={phrase_overrides => setConfig(current => ({ ...current, phrase_overrides }))}
           onLegacyChange={resume_request_message => setConfig(current => ({ ...current, resume_request_message }))} />
-        <p className={styles.foot}>自动回复会生成并复用简历，无需手机号。入库超过 30 天仍无手机号的简历，每晚会自动清理。</p>
+        {!phrasePicker && <p className={styles.foot}>自动回复会生成并复用简历，无需手机号。入库超过 30 天仍无手机号的简历，每晚会自动清理。</p>}
       </Form>}
   </AdminDialog>;
 }

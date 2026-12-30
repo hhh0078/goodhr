@@ -8,15 +8,16 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
 
 // replyFAQKeys 限定向候选人公开的资料及输出顺序，未回答的问题不出现在快照中。
-var replyFAQKeys = [][2]string{
-	{"rest", "每周休息安排"}, {"holiday", "法定节假日安排"}, {"hours", "上下班时间"}, {"overtime", "加班安排"},
-	{"pay", "薪资构成与底薪"}, {"commission", "提成规则"}, {"probation", "试用期和工资"}, {"benefits", "五险一金"}, {"payday", "发薪日"},
-	{"location", "工作地点"}, {"commute", "交通补贴"}, {"meals", "食宿安排"}, {"interview", "面试方式"}, {"interview_time", "面试时间"}, {"start", "入职时间"},
+var replyFAQKeys = [][3]string{
+	{"rest", "每周休息安排", "每周休几天？"}, {"holiday", "法定节假日安排", "法定节假日能休息吗？"}, {"hours", "上下班时间", "几点上班、几点下班？"}, {"overtime", "加班安排", "平时需要加班吗？"},
+	{"pay", "薪资构成与底薪", "底薪多少，工资怎么算？"}, {"commission", "提成规则", "提成怎么算？"}, {"probation", "试用期和工资", "试用期多久，工资多少？"}, {"benefits", "五险一金", "五险一金怎么交？"}, {"payday", "发薪日", "每月几号发工资？"},
+	{"location", "工作地点", "工作地点在哪里？"}, {"commute", "交通补贴", "有交通补贴吗？"}, {"meals", "食宿安排", "包吃住吗？"}, {"interview", "面试方式", "线上还是现场面试？"}, {"interview_time", "面试时间", "什么时候可以面试？"}, {"start", "入职时间", "需要多久到岗？"},
 }
 
 type replyWorkspaceJob struct {
@@ -39,30 +40,83 @@ func withReplyAnswers(text string, answers map[string]string) string {
 			facts = append(facts, field[1]+"："+v)
 		}
 	}
+	// 自定义问题没有固定编号，按原题排序，保证预览和每次运行得到同样的资料。
+	var custom []string
+	for key, answer := range answers {
+		if title, ok := strings.CutPrefix(key, customFAQPrefix); ok && strings.TrimSpace(answer) != "" {
+			custom = append(custom, "问："+title+"　答："+strings.TrimSpace(answer))
+		}
+	}
+	sort.Strings(custom)
+	facts = append(facts, custom...)
 	if len(facts) == 0 {
 		return text
 	}
 	return strings.TrimSpace(text + "\n\n【本岗位已核实的常见问答，同项以此为准，未明确的内容请向 HR 核实】\n" + strings.Join(facts, "\n"))
 }
 
-// validateReplyAnswers 仅接受列出的文本字段，禁止整段非结构化资料伪装成问答。
+const customFAQPrefix = "custom:"
+const maxCustomQuestions = 30
+
+// replyQuestionIdentity 忽略题目中的空白、大小写及末尾问号，保留原文供 HR 编辑。
+func replyQuestionIdentity(title string) string {
+	return strings.TrimRight(strings.ToLower(strings.Join(strings.Fields(title), "")), "?？")
+}
+
+// validateReplyAnswers 同时校验预设字段和自定义题目，未填的自定义题目保留给 HR，运行时不发送。
 func validateReplyAnswers(answers map[string]string) error {
-	count := 0
+	presets := map[string]bool{}
+	seen := map[string]bool{}
 	for _, field := range replyFAQKeys {
-		if v, ok := answers[field[0]]; ok {
-			if strings.ContainsAny(v, "\x00\r\n") || utf8.RuneCountInString(v) > 300 {
-				return newAutoReplyValidationError("每项请填单行文字，最多 300 字")
-			}
-			if strings.TrimSpace(v) == "" {
-				delete(answers, field[0])
+		presets[field[0]] = true
+		seen[replyQuestionIdentity(field[2])] = true
+	}
+	custom := 0
+	for key, value := range answers {
+		if strings.ContainsAny(value, "\x00\r\n\u2028\u2029") || utf8.RuneCountInString(value) > 300 {
+			return newAutoReplyValidationError("每项请填单行文字，最多 300 字")
+		}
+		answer := strings.TrimSpace(value)
+		if presets[key] {
+			if answer == "" {
+				delete(answers, key)
 				continue
 			}
-			answers[field[0]] = strings.TrimSpace(v)
-			count++
+		} else {
+			title, ok := strings.CutPrefix(key, customFAQPrefix)
+			if !ok {
+				return newAutoReplyValidationError("常见问题已更新，请重新打开工作台")
+			}
+			id := replyQuestionIdentity(title)
+			if id == "" || strings.TrimSpace(title) != title || strings.ContainsAny(title, "\x00\r\n\u2028\u2029") || utf8.RuneCountInString(title) > 100 {
+				return newAutoReplyValidationError("请填写单行问题，最多 100 字")
+			}
+			if seen[id] {
+				return newAutoReplyValidationError("同一个问题只需填写一次，请检查重复题目")
+			}
+			seen[id] = true
+			custom++
+			if custom > maxCustomQuestions {
+				return newAutoReplyValidationError("每个岗位最多可添加 30 个自定义问题")
+			}
 		}
+		answers[key] = answer
 	}
-	if count != len(answers) {
-		return newAutoReplyValidationError("常见问题已更新，请重新打开工作台")
+	return nil
+}
+
+// validateCustomFAQSize 保持旧客户端 6000 字的岗位上下文边界，防止新答案在真实回复中只剩半句话。
+func validateCustomFAQSize(description string, answers map[string]string, name string) error {
+	for key, answer := range answers {
+		if strings.HasPrefix(key, customFAQPrefix) && strings.TrimSpace(answer) != "" {
+			if utf8.RuneCountInString(withReplyAnswers(description, answers)) > 6000 {
+				if name != "" {
+					name = "「" + name + "」的"
+				}
+				return newAutoReplyValidationError(name + "岗位说明和问答合计超过 6000 字，请精简后再试，以免回答不完整")
+			}
+			break
+		}
 	}
 	return nil
 }
@@ -144,6 +198,11 @@ func (s *PostgresAutoReplyStore) saveReplyWorkspace(ctx context.Context, tenant,
 		}
 		if job.Company == c.Company && job.Enabled == *c.Enabled && maps.Equal(job.FAQ, c.FAQ) {
 			continue
+		}
+		if !maps.Equal(job.FAQ, c.FAQ) {
+			if err = validateCustomFAQSize(job.Description, c.FAQ, job.Name); err != nil {
+				return err
+			}
 		}
 		if c.Company == "" && (*c.Enabled || len(c.FAQ) > 0) {
 			return newAutoReplyValidationError("请先为岗位选择所属公司")
@@ -250,6 +309,10 @@ func (s *AutoReplyService) replyPreview(w http.ResponseWriter, r *http.Request, 
 	}
 	if cfg.Version != in.Version || cfg.CompanyProfileID != "" && cfg.CompanyProfileID != in.Company {
 		writeAutoReplyStoreError(w, errReplyStateConflict, "请重新打开页面")
+		return
+	}
+	if err = validateCustomFAQSize(cfg.PositionDescription, in.FAQ, pos.Name); err != nil {
+		writeAutoReplyStoreError(w, err, "请精简岗位说明或问答")
 		return
 	}
 	company, err := s.store.GetCompanyProfile(r.Context(), a.Tenant.ID, in.Company)

@@ -11,7 +11,16 @@ import {
 } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
 import { cloudRequest, getToken } from "@/lib/admin-api";
-import { replyFields, platformLabels, type ReplyJob } from "@/lib/reply-workspace";
+import CustomReplyQuestions from "./CustomReplyQuestions";
+import {
+  customPrefix,
+  customQuestions,
+  questionID,
+  maxQuestions,
+  replyFields,
+  platformLabels,
+  type ReplyJob,
+} from "@/lib/reply-workspace";
 import { useAdmin } from "./AdminApp";
 import styles from "./reply-workspace.module.css";
 
@@ -48,6 +57,7 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
   useEffect(() => {
     setExplicit([]);
     setCustom([]);
+    setSample("rest");
   }, [scopeKey]);
   /** update 按当前使用范围改写单项，保留其它答案和独立的岗位说明。 */
   function update(key: string, value: string) {
@@ -65,19 +75,34 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
   /** copyBlank 从同公司来源填充未回答项，保留单岗特殊情况及已填写的内容。 */
   function copyBlank() {
     if (!from || locked) return;
-    let count = 0;
+    let count = 0,
+      skipped = 0;
     const next = jobs.map((j) => {
       if (j.id === from.id || !editing.includes(j) || j.company_profile_id !== from.company_profile_id) return j;
       const faq_answers = { ...j.faq_answers };
+      const keys = customQuestions(faq_answers);
       for (const [key, value] of Object.entries(from.faq_answers)) {
-        if (!faq_answers[key]?.trim() && value.trim()) {
-          faq_answers[key] = value;
+        if (!value.trim()) continue;
+        let target = key;
+        if (key.startsWith(customPrefix)) {
+          const id = questionID(key.slice(customPrefix.length));
+          if (!keys.has(id) && keys.size >= maxQuestions) {
+            skipped++;
+            continue;
+          }
+          target = keys.get(id) || key;
+          keys.set(id, target);
+        }
+        if (!faq_answers[target]?.trim()) {
+          faq_answers[target] = value;
           count++;
         }
       }
       return { ...j, faq_answers };
     });
     if (count) change(next);
+    if (skipped)
+      return notify("已补齐 " + count + " 处。每个岗位最多 30 道自定义题，跳过 " + skipped + " 处。", "warning");
     notify(
       count ? "已补齐 " + count + " 处空白，原答案都保留了。" : "没有需要补的空白，原答案已保留。",
       count ? "success" : "info",
@@ -188,56 +213,60 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
   return (
     <div className={styles.columns}>
       <section className={styles.section}>
-        <div className={styles.editorHeader}>
-          <div className={styles.between}>
-            <h3>候选人常问</h3>
-            {selected.length > 1 ? (
-              <Select
-                aria-label="填写范围"
-                className={styles.picker}
-                value={individual?.id || ""}
-                onChange={(id) => {
-                  setScope(id);
-                  if (id) setTrial(id);
-                }}
-                options={[
-                  { label: "统一填 · " + selected.length + " 个岗位", value: "" },
-                  ...selected.map((j) => ({ label: "只改 · " + j.name, value: j.id })),
-                ]}
-              />
-            ) : (
-              <small>只填确定的就好</small>
-            )}
-          </div>
-          {from && (
-            <div className={styles.copy}>
-              {sources.length > 1 && (
-                <>
-                  <small>从其他岗位复制</small>
-                  <Select
-                    className={styles.picker}
-                    aria-label="复制来源岗位"
-                    value={from.id}
-                    options={sources.map((j) => ({
-                      label: j.name + " · " + platformLabels[j.platform_id],
-                      value: j.id,
-                    }))}
-                    onChange={setSource}
-                  />
-                </>
-              )}
-              <Button
-                className={styles.copyButton}
-                title="只补空白，不覆盖已填答案"
-                icon={<CopyOutlined />}
-                disabled={locked}
-                onClick={copyBlank}
-              >
-                {sources.length > 1 ? "只填空白" : "用「" + from.name + "」的答案填空"}
-              </Button>
-            </div>
+        <CustomReplyQuestions
+          key={scopeKey}
+          jobs={jobs}
+          editing={editing}
+          locked={locked}
+          change={change}
+          preview={setSample}
+        >
+          {selected.length > 1 ? (
+            <Select
+              aria-label="填写范围"
+              className={styles.picker}
+              value={individual?.id || ""}
+              onChange={(id) => {
+                setScope(id);
+                if (id) setTrial(id);
+              }}
+              options={[
+                { label: "统一填 · " + selected.length + " 个岗位", value: "" },
+                ...selected.map((j) => ({ label: "只改 · " + j.name, value: j.id })),
+              ]}
+            />
+          ) : (
+            <small>只填确定的就好</small>
           )}
-        </div>
+        </CustomReplyQuestions>
+        {from && (
+          <div className={styles.copy}>
+            {sources.length > 1 && (
+              <>
+                <small>从其他岗位复制</small>
+                <Select
+                  className={styles.picker}
+                  aria-label="复制来源岗位"
+                  value={from.id}
+                  options={sources.map((j) => ({
+                    label: j.name + " · " + platformLabels[j.platform_id],
+                    value: j.id,
+                  }))}
+                  onChange={setSource}
+                />
+              </>
+            )}
+            <Button
+              className={styles.copyButton}
+              title="只补空白，不覆盖已填答案"
+              icon={<CopyOutlined />}
+              disabled={locked}
+              onClick={copyBlank}
+            >
+              {sources.length > 1 ? "只填空白" : "用「" + from.name + "」的答案填空"}
+            </Button>
+          </div>
+        )}
         {!job && <p>先在上面选岗位。答案留空也没关系，拿不准的我会请你补充。</p>}
         {replyFields.slice(0, 3).map(question)}
         {more && replyFields.slice(3).map(question)}
@@ -268,7 +297,12 @@ export function ReplyQuestionsEditor({ jobs, selected, locked, change, focusID }
           ) : (
             job && <p>{job.name}</p>
           )}
-          <ReplyTrial key={job?.id || "empty"} job={job} sample={sample} setSample={setSample} />
+          <ReplyTrial
+            key={(job?.id || "empty") + ":" + scopeKey}
+            job={job}
+            sample={sample}
+            setSample={setSample}
+          />
         </section>
       </aside>
     </div>
@@ -332,12 +366,14 @@ function ReplyTrial({
       }
     }
   }
-  const fact = job?.faq_answers[sample]?.trim();
+  const title = sample.startsWith(customPrefix) ? sample.slice(customPrefix.length) : "";
+  const sampleKey = title && job ? customQuestions(job.faq_answers).get(questionID(title)) || sample : sample;
+  const fact = job?.faq_answers[sampleKey]?.trim();
   return (
     <>
       <div className={styles.chat} aria-live="polite">
         <small>候选人</small>
-        <div>{result?.question || replyFields.find((f) => f[0] === sample)?.[1]}</div>
+        <div>{result?.question || title || replyFields.find((f) => f[0] === sample)?.[1]}</div>
         <small>{result ? "AI 试答" : "回复示例"}</small>
         <div>
           {result?.answer ||
@@ -346,10 +382,11 @@ function ReplyTrial({
       </div>
       <Flex gap={8} wrap>
         {[
+          ...(title ? [[sample, "用这题试答"]] : []),
           ["rest", "每周休息"],
           ["holiday", "节假日"],
           ["hours", "上班时间"],
-        ].map(([k, title]) => (
+        ].map(([k, label]) => (
           <Button
             key={k}
             size="small"
@@ -357,11 +394,12 @@ function ReplyTrial({
             className={styles.sample}
             aria-pressed={!result && sample === k}
             onClick={() => {
+              if (k.startsWith(customPrefix)) setInput(k.slice(customPrefix.length));
               setResult(undefined);
               setSample(k);
             }}
           >
-            {title}
+            {label}
           </Button>
         ))}
       </Flex>

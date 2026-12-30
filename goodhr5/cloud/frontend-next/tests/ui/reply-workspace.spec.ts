@@ -31,6 +31,7 @@ async function setup(page: Page, empty = false) {
     starts: 0,
     logs: 0,
     previews: 0,
+    phraseSaves: [] as { position: string; body: Record<string, unknown> }[],
     wrong: false,
     shared: [] as string[],
     conflict: false,
@@ -64,7 +65,52 @@ async function setup(page: Page, empty = false) {
         path = new URL(req.url()).pathname;
       if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
       let data: unknown;
-      if (path.endsWith("/workspace")) {
+      if (path.endsWith("/config") && path.includes("/positions/")) {
+        const position = path.split("/").at(-2)!;
+        const j = state.jobs.find((job) => job.id === position)!;
+        const defaults = [
+          "首次问候",
+          "索要简历",
+          "收到简历",
+          "附件打不开",
+          "索要手机号",
+          "收到手机号",
+          "索要微信",
+          "收到微信",
+          "确认通话时间",
+          "澄清候选人的问题",
+          "确认工作地点",
+          "询问到岗时间",
+          "信息需要核实",
+          "候选人暂不考虑",
+          "必要条件明确不符",
+        ].map((title, i) => ({
+          id: "p" + i,
+          title,
+          category: i < 4 ? "开场与简历" : "沟通跟进",
+          scene: title,
+          content: "默认话术 " + title,
+        }));
+        if (method === "PUT") state.phraseSaves.push({ position, body: req.postDataJSON() });
+        data = {
+          config: {
+            position_id: j.id,
+            version: j.version,
+            enabled: j.enabled,
+            company_profile_id: j.company_profile_id,
+            position_description: "原岗位说明",
+            conditions: [],
+            phrases_version: "v1",
+            default_phrases: defaults,
+            phrase_overrides: [
+              { ...defaults[0], content: "您好，方便聊聊吗？" },
+              { ...defaults[1], content: "" },
+              { ...defaults[2], content: "", deleted: true },
+              { ...defaults[3], id: "existing", title: "原有自定义话术", content: "原话术保留" },
+            ],
+          },
+        };
+      } else if (path.endsWith("/workspace")) {
         if (method === "PUT") {
           if (state.conflict) return route.fulfill({ headers, status: 409, json: { message: "岗位有变化" } });
           const items = req.postDataJSON().jobs;
@@ -95,8 +141,13 @@ async function setup(page: Page, empty = false) {
         data = { email: state.email };
       } else if (path.endsWith("/preview")) {
         state.previews++;
-        expect(req.postDataJSON().question).toBe("周末上班吗？");
-        data = { reply: "您好，我们是周末双休。" };
+        if (req.postDataJSON().question === "公司有班车吗？") {
+          expect(req.postDataJSON().faq_answers["custom:公司有班车吗？"]).toBe("早晚各一班");
+          data = { reply: "班车早晚各一班。" };
+        } else {
+          expect(req.postDataJSON().question).toBe("周末上班吗？");
+          data = { reply: "您好，我们是周末双休。" };
+        }
       } else if (path.endsWith("/supplements")) {
         if (method === "POST") state.shared = req.postDataJSON().targets.map((j: ReplyJob) => j.id);
         data = {
@@ -146,6 +197,100 @@ async function setup(page: Page, empty = false) {
 }
 
 for (const width of [1366, 390]) {
+  test("自定义问题批量与单岗互不覆盖，话术保留原配置 " + width, async ({ page }) => {
+    const { state } = await setup(page);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+    await page.goto("/admin/auto-reply");
+    const root = page.getByRole("region", { name: "自动回复工作台", exact: true });
+    await root.getByRole("button", { name: /课程助教 还没/ }).click();
+    await root.getByRole("button", { name: "自定义问题", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "添加自定义问题" });
+    await expect(dialog.getByText(/修改所选 2 个岗位/)).toBeVisible();
+    await dialog.getByLabel("自定义问题").fill("每周休几天?");
+    await expect(dialog.getByRole("button", { name: "添加到问答" })).toBeDisabled();
+    await dialog.getByLabel("自定义问题").fill("公司有班车吗？");
+    await dialog.getByLabel("自定义答案").fill("早晚各一班");
+    await page.screenshot({ path: "artifacts/faq-add-" + width + ".png", animations: "disabled" });
+    await dialog.getByRole("button", { name: "添加到问答" }).click();
+    await root.getByRole("button", { name: "用这题试答" }).click();
+    await root.getByRole("button", { name: "试答", exact: true }).click();
+    await expect(root.getByText("班车早晚各一班。")).toBeVisible();
+    await root.getByRole("button", { name: "保存设置", exact: true }).click();
+    const key = "custom:公司有班车吗？";
+    await expect.poll(() => state.jobs[1].faq_answers[key]).toBe("早晚各一班");
+    expect(state.jobs[0].faq_answers[key]).toBe("早晚各一班");
+    expect(state.jobs[2].faq_answers[key]).toBeUndefined();
+    expect(state.jobs[3].faq_answers[key]).toBeUndefined();
+    await expect(root.getByRole("button", { name: "沟通话术" })).toBeEnabled();
+    for (const close of await page.locator(".ant-notification-notice-close").all())
+      if (await close.isVisible()) await close.click();
+    await expect(page.locator(".ant-notification-notice")).toHaveCount(0);
+    await root.getByRole("button", { name: "沟通话术" }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "artifacts/faq-" + width + ".png", animations: "disabled", fullPage: true });
+    await root.getByRole("button", { name: "沟通话术" }).click();
+    const phrases = page.getByRole("dialog", { name: "沟通话术", exact: true });
+    await expect(phrases.getByText("您好，方便聊聊吗？")).toBeVisible();
+    await expect(phrases.getByText("原有自定义话术")).toBeVisible();
+    await expect(phrases.getByText("留空，不发文字", { exact: true })).toBeVisible();
+    await expect(phrases.getByText("已移除的默认话术（1）")).toBeVisible();
+    await expect(phrases.getByRole("button", { name: /编辑话术：/ })).toHaveCount(15);
+    await page.screenshot({ path: "artifacts/phrases-" + width + ".png", animations: "disabled" });
+    await phrases.getByRole("button", { name: "编辑话术：首次问候" }).click();
+    const editor = page.getByRole("dialog", { name: "编辑话术", exact: true });
+    await editor.getByLabel("回复内容").fill("最近有考虑新机会吗？");
+    await editor.getByRole("button", { name: /确\s*定/ }).click();
+    await phrases.getByRole("button", { name: "保存话术" }).click();
+    await expect.poll(() => state.phraseSaves.length).toBe(1);
+    expect(state.phraseSaves[0]).toMatchObject({
+      position: "j0",
+      body: {
+        position_description: "原岗位说明",
+        enabled: true,
+        phrase_overrides: [
+          { content: "最近有考虑新机会吗？" },
+          { content: "" },
+          { deleted: true, content: "" },
+          { content: "原话术保留" },
+        ],
+      },
+    });
+    expect(state.phraseSaves[0].body).not.toHaveProperty("faq_answers");
+    await root.getByRole("combobox", { name: "填写范围" }).click();
+    await page.getByText("只改 · 课程助教", { exact: true }).last().click();
+    await root.getByRole("button", { name: "编辑问题：公司有班车吗？" }).click();
+    const edit = page.getByRole("dialog", { name: "编辑自定义问题" });
+    await edit.getByLabel("自定义答案").fill("晚班有车");
+    await edit.getByRole("button", { name: "应用修改" }).click();
+    await root.getByRole("button", { name: /答案填空/ }).click();
+    await expect(root.getByText("晚班有车", { exact: true })).toBeVisible();
+    await root.getByRole("combobox", { name: "填写范围" }).click();
+    await page.getByText("统一填 · 2 个岗位", { exact: true }).last().click();
+    await root.getByRole("button", { name: "编辑问题：公司有班车吗？" }).click();
+    await expect(edit.getByLabel("自定义答案")).toBeDisabled();
+    await edit.getByLabel("自定义问题").fill("通勤有班车吗？");
+    await edit.getByRole("button", { name: "应用修改" }).click();
+    await root.getByRole("button", { name: "保存设置", exact: true }).click();
+    const renamed = "custom:通勤有班车吗？";
+    await expect.poll(() => state.jobs[1].faq_answers[renamed]).toBe("晚班有车");
+    expect(state.jobs[0].faq_answers[renamed]).toBe("早晚各一班");
+    expect(state.jobs[0].faq_answers[key]).toBeUndefined();
+    await root.getByRole("combobox", { name: "填写范围" }).click();
+    await page.getByText("只改 · 课程助教", { exact: true }).last().click();
+    await root.getByRole("button", { name: "删除问题：通勤有班车吗？" }).click();
+    await page
+      .getByRole("dialog", { name: "删除这个问题？" })
+      .getByRole("button", { name: /确\s*认/ })
+      .click();
+    await root.getByRole("button", { name: "保存设置", exact: true }).click();
+    await expect.poll(() => state.jobs[1].faq_answers[renamed]).toBeUndefined();
+    expect(state.jobs[0].faq_answers[renamed]).toBe("早晚各一班");
+    await root.getByRole("button", { name: /答案填空/ }).click();
+    await root.getByRole("button", { name: "保存设置", exact: true }).click();
+    await expect.poll(() => state.jobs[1].faq_answers[renamed]).toBe("早晚各一班");
+    expect(state.starts + state.logs + state.sends).toBe(0);
+    expect(state.previews).toBe(1);
+  });
+
   test("工作台完整操作 " + width, async ({ page }) => {
     const { base, state } = await setup(page);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
