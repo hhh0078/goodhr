@@ -212,13 +212,27 @@ func TestReplyWorkspacePreview(t *testing.T) {
 	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		calls++
 		b, _ := io.ReadAll(req.Body)
-		if !strings.Contains(string(b), "提供班车吗") || !strings.Contains(string(b), "地铁口接送") || strings.Contains(string(b), "带宠物") || !strings.Contains(string(b), "周末双休") || !strings.Contains(string(b), "原有岗位职责") {
-			t.Error("没有读取问答和岗位对外资料")
+		var payload struct{ Messages []AIMsg }
+		var question struct {
+			Public   json.RawMessage    `json:"本岗位公开资料"`
+			History  []replyPreviewTurn `json:"前几轮模拟问答"`
+			Question string             `json:"候选人提问"`
+		}
+		if json.Unmarshal(b, &payload) != nil || len(payload.Messages) != 2 ||
+			json.Unmarshal([]byte(payload.Messages[1].Content), &question) != nil ||
+			question.Question != "休几天？" || len(question.History) != 1 || question.History[0].Answer != "只是假设" {
+			t.Fatal("本轮提问和之前的模拟对话应单独传入")
+		}
+		public := string(question.Public)
+		if !strings.Contains(public, "提供班车吗") || !strings.Contains(public, "地铁口接送") || strings.Contains(public, "带宠物") || !strings.Contains(public, "周末双休") || !strings.Contains(public, "原有岗位职责") ||
+			strings.Contains(public, "只是假设") || strings.Contains(public, "休几天？") {
+			t.Error("岗位事实应包含公开说明与非空问答，不包含模拟对话")
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"双休"}}]}`))}, nil
 	})
 	path := "/api/auto-reply/positions/" + f.pos + "/preview"
 	body := map[string]any{"version": 1, "company_profile_id": f.company, "question": "休几天？", "faq_answers": map[string]string{"rest": "周末双休", "custom:提供班车吗？": "地铁口接送", "custom:能带宠物吗？": ""}}
+	body["history"] = []replyPreviewTurn{{Question: "有额外假期吗？", Answer: "只是假设"}}
 	if raw := runReplyAction(t, s.Position, "POST", path, body, 200); !strings.Contains(raw, "双休") {
 		t.Fatal(raw)
 	}

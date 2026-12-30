@@ -124,3 +124,103 @@ func TestReplyJDMixedPriority(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+// TestReplyJDQuestionBoundaries 验证一个带标签的字段后紧接无关句子时，不扩大模型引用或兜底结果。
+func TestReplyJDQuestionBoundaries(t *testing.T) {
+	jd := "工作地点：南区摄影棚。总部在东莞，面试时间待定。\n到岗时间:体检合格后3天内。须能看懂装配图，需接受站立作业。"
+	for _, raw := range []string{
+		"{}",
+		`{"faq_answers":{"location":"南区摄影棚","start":"体检合格后3天内"}}`,
+		`{"faq_answers":{"location":"南区摄影棚。总部在东莞，面试时间待定。","start":"体检合格后3天内。须能看懂装配图，需接受站立作业。"}}`,
+	} {
+		x, err := parseReplyJD(raw, jd)
+		if err != nil || !strings.HasSuffix(x.Answers["location"], "南区摄影棚") || !strings.HasSuffix(x.Answers["start"], "体检合格后3天内") {
+			t.Fatal(raw, x, err)
+		}
+	}
+}
+
+// TestReplyJDShiftAndArrival 区分节日排班、日常加班，以及可协商到岗和明确强制期限。
+func TestReplyJDShiftAndArrival(t *testing.T) {
+	raw := `{"faq_answers":{"overtime":"节假日活动期间需要值班，值班后可调休","holiday":"节假日活动期间需要值班，值班后可调休"},"conditions":[{"type":"required","content":"两周内入职","source":"两周内入职"}]}`
+	for _, tc := range []struct{ jd, want string }{
+		{"录用后可在两周内入职。", "confirm"},
+		{"必须在两周内入职。", "required"},
+		{"需要在两周内入职。", "required"},
+		{"无须在两周内入职。", "confirm"},
+	} {
+		x, err := parseReplyJD(raw, "节假日活动期间需要值班，值班后可调休。"+tc.jd)
+		if err != nil || x.Answers["holiday"] == "" || x.Answers["overtime"] != "" || len(x.Conditions) != 1 || x.Conditions[0].Type != tc.want {
+			t.Fatal(tc, x, err)
+		}
+	}
+	for _, answer := range []string{"平时不加班，节假日轮班", "大促加班，节假日另调休", "加班自愿，按小时结算"} {
+		x, err := parseReplyJD(`{"faq_answers":{"overtime":"`+answer+`"}}`, answer)
+		if err != nil || x.Answers["overtime"] != answer {
+			t.Fatal(x, err)
+		}
+	}
+}
+
+// TestReplyJDMaterialRequest 验证简历附件缺项补回、去重与排除明确不需要和受保护的内容。
+func TestReplyJDMaterialRequest(t *testing.T) {
+	jd := "简历请附近期项目说明。投递简历无需附上作品集。简历请附上年龄和婚育状况。"
+	for _, raw := range []string{"{}", `{"conditions":[{"type":"confirm","content":"近期项目说明","source":"简历请附近期项目说明"}]}`} {
+		x, err := parseReplyJD(raw, jd)
+		if err != nil || len(x.Conditions) != 1 || !strings.Contains(x.Conditions[0].Content, "近期项目说明") || x.Conditions[0].Type != "confirm" {
+			t.Fatal(x, err)
+		}
+	}
+}
+
+// TestReplyJDSharedNegation 检查并列福利中的共同否定和有例外时的原文保留。
+func TestReplyJDSharedNegation(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want map[string]string
+	}{
+		{"不提供社保、公积金、食宿和通勤补贴。", map[string]string{"benefits": "不提供社保、公积金", "meals": "不提供食宿", "commute": "不提供通勤补贴"}},
+		{"不提供住宿和班车，但晚班可报销。", map[string]string{"commute": "不提供住宿和班车，但晚班可报销。"}},
+	} {
+		raw, _ := json.Marshal(replyJDResult{Answers: map[string]string{"benefits": tc.text, "meals": tc.text, "commute": tc.text}})
+		x, err := parseReplyJD(string(raw), tc.text)
+		for key, want := range tc.want {
+			if err != nil || x.Answers[key] != want {
+				t.Fatal(key, x, err)
+			}
+		}
+	}
+}
+
+// TestReplyJDNoCrossFieldLeakage 防止上班地点自动成为公司地址、截断的并列否定词变成肯定。
+func TestReplyJDNoCrossFieldLeakage(t *testing.T) {
+	jd := "工作地点：天府三街。总部在东莞，面试在总部。\n不提供社保、公积金、食宿和通勤补贴。"
+	raw := `{"company":{"address":"东莞"},"faq_answers":{"location":"天府三街","meals":"食宿","commute":"通勤补贴"}}`
+	got, err := parseReplyJD(raw, jd)
+	if err != nil || got.Company["address"] != "东莞" || got.Answers["meals"] != "不提供食宿" || got.Answers["commute"] != "不提供通勤补贴" {
+		t.Fatal(got, err)
+	}
+	got, err = parseReplyJD(`{"company":{"address":"天府三街"},"faq_answers":{"location":"天府三街"}}`, "在天府三街办公。")
+	if err != nil || got.Company["address"] != "" || got.Answers["location"] != "天府三街" {
+		t.Fatal(got, err)
+	}
+}
+
+// TestReplyJDQualifierScope 不能为缩短回答丢掉试用期、例外、否定范围和强制条件。
+func TestReplyJDQualifierScope(t *testing.T) {
+	jd := "休息安排：试用期单休，转正后双休。面试另约。\n试用期不提供食宿和班车，转正后提供。\n入职后必须接受出差。"
+	raw := `{"faq_answers":{"rest":"双休","meals":"试用期不提供食宿和班车，转正后提供"},"conditions":[{"type":"required","content":"必须接受出差","source":"入职后必须接受出差"}]}`
+	x, err := parseReplyJD(raw, jd)
+	if err != nil || x.Answers["rest"] != "试用期单休，转正后双休" || x.Answers["meals"] != "试用期不提供食宿和班车，转正后提供" || x.Answers["commute"] != "" || len(x.Conditions) != 1 || x.Conditions[0].Type != "required" {
+		t.Fatal(x, err)
+	}
+}
+
+// TestReplyJDPaymentUnit 防止只摘取金额时漏掉计薪单位、税前和补贴上限。
+func TestReplyJDPaymentUnit(t *testing.T) {
+	jd := "薪资：税前每小时26元。面试另约。\n交通补贴：每月300元封顶。"
+	x, err := parseReplyJD(`{"faq_answers":{"pay":"26元","commute":"300元"}}`, jd)
+	if err != nil || x.Answers["pay"] != "税前每小时26元" || x.Answers["commute"] != "每月300元封顶" {
+		t.Fatal(x, err)
+	}
+}
