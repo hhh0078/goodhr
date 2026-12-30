@@ -8,17 +8,15 @@ import type { ReplyQuestion } from "../../lib/auto-reply-inbox";
 import { mockUniformAdmin, uniformOrigin } from "./admin-uniform-fixture";
 
 const output = resolve(process.env.UI_TEST_SCREENSHOT_DIR || "output/auto-reply-20261030");
-test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, localStorage: [{ name: "goodhr5_access_token", value: "auto-reply-synthetic-token" }] }] } });
+test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, localStorage: [{ name: "goodhr5_access_token", value: "auto-reply-synthetic-token" },
+  { name: "goodhr5_local_agent_detect_cache", value: JSON.stringify({ baseURL: "http://127.0.0.1:" + (process.env.UI_UNIFORM_AGENT_PORT || "43129"), checkedAt: Date.now() }) }] }] } });
 
 /** fixture 在内存中模拟岗位配置和本地任务，未列入的写操作不会触达任何服务。 */
 async function fixture(page: Page, agentOnline = true) {
   const base = await mockUniformAdmin(page);
   await page.addLocatorHandler(page.getByRole("dialog", {name:"本地程序未连接"}), async () => { await page.keyboard.press("Escape"); });
   // 本组验证已连接设备的业务界面；端口探测本身另有单测，避免450ms探测被模拟路由调度耗时干扰。
-  await page.addInitScript(({port,online}) => {
-    if(online) localStorage.setItem("goodhr5_local_agent_detect_cache",JSON.stringify({baseURL:`http://127.0.0.1:${port}`,checkedAt:Date.now()}));
-    else localStorage.removeItem("goodhr5_local_agent_detect_cache");
-  }, {port:process.env.UI_UNIFORM_AGENT_PORT || "43129",online:agentOnline});
+  if (!agentOnline) await page.route("http://127.0.0.1:" + (process.env.UI_UNIFORM_AGENT_PORT || "43129") + "/**", route => route.abort());
   const reports = { blocked: 0, resumeBlocked: 0, retries: 0, failure: "" };
   const defaults: ReplyPhrase[] = [
     { id: "receive_resume", title: "收到简历", category: "简历", scene: "候选人刚刚发来简历", content: "简历收到了，谢谢你发过来。" },
@@ -107,7 +105,7 @@ for (const width of [1366, 390]) test(`空话术在岗位和管理员表单保�
   await page.goto("/admin/positions");
   await page.locator('.ant-card[data-position-id="uniform-position-1"]').getByRole("button", { name: /自动回复设置$/ }).click();
   const dialog = page.getByRole("dialog", { name: /^自动回复 · / });
-  await dialog.locator("summary").filter({ hasText: "沟通话术" }).click();
+  await expect(dialog.getByRole("button", { name: "新增话术", exact: true })).toBeVisible();
   await expect(dialog.getByText("留空，不发文字", { exact: true })).toHaveCount(1);
   await dialog.getByRole("button", { name: "编辑话术：收到简历", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "编辑话术", exact: true });
@@ -163,8 +161,10 @@ for (const width of [1366, 390]) test(`空话术在岗位和管理员表单保�
 async function openReplyWorkspace(page: Page) {
   // 上一步保存提示不参与本用例；手机顶部提示停在鼠标下时会一直遮住新的紧凑启停按钮。
   for (const close of await page.locator(".ant-notification-notice-close").all()) if (await close.isVisible()) await close.click();
-  await page.getByTestId("auto-reply-global").click();
-  const dialog = page.getByRole("dialog", { name: "自动回复", exact: true });
+  if (new URL(page.url()).pathname !== "/admin/auto-reply") await page.getByTestId("auto-reply-global").click();
+  await expect(page).toHaveURL(/\/admin\/auto-reply$/);
+  await expect(page.getByRole("dialog", { name: "自动回复", exact: true })).toHaveCount(0);
+  const dialog = page.getByRole("region", { name: "自动回复工作台", exact: true });
   await expect(dialog).toBeVisible();
   return dialog;
 }
@@ -180,7 +180,7 @@ test("批量设置同步岗位卡",async({page})=>{
   await workspace.getByRole("button",{name:"保存设置",exact:true}).click();
   await expect.poll(()=>state.config.enabled).toBe(true);
   await expect(workspace.getByRole("button",{name:"开始自动回复"})).toBeEnabled();
-  await workspace.getByRole("button",{name:"关闭",exact:true}).last().click();
+  await page.goto("/admin/positions");
   await expect(card.getByRole("switch")).toBeChecked();
   expect(state.starts).toBe(0);
 });
@@ -266,7 +266,7 @@ test("待确认汇总失败显示未知，离线回复后仍能看到关闭岗�
   await page.route(/http:\/\/127\.0\.0\.1:43999\//,route=>route.abort());
   await page.goto("/admin/positions");await page.addLocatorHandler(page.getByRole("dialog",{name:"本地程序未连接"}),async()=>{await page.keyboard.press("Escape");});
   const dialog=await openReplyQuestions(page);await expect(dialog.getByText("数量暂未读到",{exact:true})).toBeVisible();await expect(dialog.getByText("0 项待处理",{exact:true})).toHaveCount(0);
-  await expect(page.getByRole("dialog",{name:"自动回复",exact:true}).getByRole("button",{name:"开始自动回复",exact:true})).toBeVisible();
+  await expect(page.getByRole("region", { name: "自动回复工作台", exact: true }).getByRole("button",{name:"开始自动回复",exact:true})).toBeVisible();
   inbox.summaryFailure=false;await dialog.getByRole("button",{name:"重试",exact:true}).click();
   const editor=dialog.getByRole("group",{name:"HR回复：可以确认事项1吗？",exact:true});
   await editor.getByRole("textbox").fill("已核实的信息");await editor.getByRole("button",{name:"保存回复",exact:true}).click();
@@ -408,7 +408,7 @@ test("慢轮询不重叠，读取失败重试后保留岗位待确认问题的�
     await route.fulfill({headers,json:{questions:[question],next_cursor:"",pending_count:1}});
   });
   await page.goto("/admin/positions");
-  await openReplyWorkspace(page);
+  await (await openReplyWorkspace(page)).getByRole("button", {name:"待补充消息",exact:true}).click();
   await expect(page.getByRole("status").filter({hasText:"正在读取待确认问题"})).toBeVisible();
   await expect(page.getByText("暂时没有需要你补充的问题。")).toHaveCount(0);
   await expect.poll(() => reads).toBeGreaterThan(0);
@@ -451,7 +451,8 @@ test("条件建议失败可以重试，旧请求晚到时保留新草稿", async
   const dialog = page.getByRole("dialog", { name: /^自动回复 · / });
   const generate = dialog.getByRole("button", { name: "根据 AI 生成" });
   await generate.click();
-  await expect(dialog.getByText("模型暂时繁忙", { exact: true })).toBeVisible();
+  await expect(page.getByText("模型暂时繁忙", { exact: true })).toHaveCount(1);
+  await expect(page.locator(".ant-notification-notice").getByText("模型暂时繁忙", { exact: true })).toBeVisible();
   await generate.click();
   await expect.poll(() => calls).toBe(2);
   await dialog.getByRole("textbox", { name: "自动回复岗位描述" }).fill("下一份岗位的资料");
@@ -459,7 +460,7 @@ test("条件建议失败可以重试，旧请求晚到时保留新草稿", async
   release();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await open.click();
-  await dialog.getByRole("button", { name: "添加条件" }).click();
+  await dialog.getByRole("button", { name: "添加待确认点" }).click();
   await expect(dialog.getByRole("checkbox", { name: "上一份岗位说明里的条件" })).toHaveCount(0);
   await expect(dialog.getByRole("textbox", { name: "自动回复岗位描述" })).toHaveValue(state.config.position_description);
   expect(state.config.conditions).toEqual([]);
@@ -487,12 +488,12 @@ for (const width of [1366, 390]) {
     await page.locator('.ant-card[data-position-id="uniform-position-1"]').getByRole("button", { name: /自动回复设置$/ }).click();
     const dialog = page.getByRole("dialog", { name: /^自动回复 · / });
     await expect(dialog.getByRole("radio", { name: "合成公司", exact: true })).not.toBeChecked();
-    await expect(dialog.getByText("简历收到了，谢谢你发过来。")).toBeHidden();
+    await expect(dialog.getByText("简历收到了，谢谢你发过来。")).toBeVisible();
     await dialog.getByRole("radio", { name: secondCompany.name }).check();
     mkdirSync(output, { recursive: true });
     await page.screenshot({ path: resolve(output, `settings-${width}.png`), animations: "disabled" });
     const generate = dialog.getByRole("button", { name: "根据 AI 生成" });
-    const add = dialog.getByRole("button", { name: "添加条件" });
+    const add = dialog.getByRole("button", { name: "添加待确认点" });
     const addBox = await add.boundingBox(); const aiBox = await generate.boundingBox();
     expect(aiBox!.x).toBeGreaterThan(addBox!.x);
     await generate.click();
@@ -504,14 +505,14 @@ for (const width of [1366, 390]) {
     await expect(generate).toHaveAttribute("aria-busy", "false");
     await offered.check();
     await add.click();
-    await dialog.locator("summary").filter({ hasText: "沟通话术" }).click();
+    await expect(dialog.getByRole("button", { name: "新增话术", exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "编辑话术：收到简历" }).click();
     const editor = page.getByRole("dialog", { name: "编辑话术", exact: true });
     await editor.getByLabel("回复内容").fill("收到简历，谢谢您。");
     await editor.getByRole("button", { name: "确定", exact: true }).click();
     await expect(dialog.getByText("收到简历，谢谢您。", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "移除话术：收到手机号" }).click();
-    await dialog.locator("summary").filter({ hasText: "已移除的默认话术" }).click();
+    await expect(dialog.getByText(/已移除的默认话术/)).toBeVisible();
     await dialog.getByRole("button", { name: "恢复话术：收到手机号" }).click();
     await expect(dialog.getByText("号码收到了，谢谢。", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "新增话术" }).click();
@@ -554,7 +555,7 @@ for (const width of [1366, 390]) {
     const workspace = await openReplyWorkspace(page);
     await workspace.getByRole("button", { name: "开始自动回复", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "确认当前招聘账号", exact: true })).toBeVisible();
-    await expect(alert).toBeVisible();expect(state.starts).toBe(0);
+    await expect(workspace.getByText(reports.failure, {exact:true})).toBeVisible();expect(state.starts).toBe(0);
   });
 
   test(`自动回复 ${width}px 保留岗位配置、关闭和既有运行停止`, async ({ page }) => {
@@ -583,7 +584,7 @@ for (const width of [1366, 390]) {
     const restoredWorkspace = await openReplyWorkspace(page);
     await restoredWorkspace.getByRole("button", { name: "停止自动回复", exact: true }).click();
     await expect(page.getByRole("button", { name: "开始自动回复", exact: true })).toBeVisible(); expect(state.stops).toBe(1);
-    await restoredWorkspace.getByRole("button", { name: "关闭", exact: true }).last().click();
+    await page.goto("/admin/positions");
     await page.screenshot({ path: resolve(output, `positions-${width}.png`), fullPage: true, animations: "disabled" });
     const create = await page.getByRole("button", { name: "新建岗位", exact: true }).boundingBox();
     expect(create!.x + create!.width).toBeLessThanOrEqual(width);
@@ -754,7 +755,7 @@ test("主动退出先撤销本机内存凭证再返回登录页", async ({ page 
   await page.goto("/admin/positions");
   const workspace = await openReplyWorkspace(page);
   await expect(workspace.getByRole("button", { name:"开始自动回复", exact:true })).toBeEnabled();
-  await workspace.getByRole("button", {name:"关闭",exact:true}).last().click();
+  await page.goto("/admin/positions");
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   expect(unbound).toBe(true);
@@ -796,8 +797,6 @@ for (const width of [1366, 390]) test(`紧凑自动回复工作台与独立补�
   await page.goto("/admin/positions");
   const workspace = await openReplyWorkspace(page);
   const supplements = page.getByRole("dialog", { name: "待补充消息", exact: true });
-  await expect(supplements).toBeVisible();
-  await supplements.getByRole("button", { name: "关闭", exact: true }).last().click();
   await expect(supplements).toBeHidden();
   await workspace.getByRole("button",{name:"运行日志",exact:true}).click();
   const logs = workspace.getByTestId("auto-reply-logs");
@@ -812,9 +811,10 @@ for (const width of [1366, 390]) test(`紧凑自动回复工作台与独立补�
   await expect(supplements).toBeVisible();
   await supplements.getByRole("button", { name: "关闭", exact: true }).last().click();
   await page.screenshot({ path: testInfo.outputPath(`auto-reply-workbench-${width}.png`), animations: "disabled" });
-  expect(await workspace.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  await workspace.getByRole("button", { name: "关闭", exact: true }).last().click();
+  const bounds = (await workspace.boundingBox())!;
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
+  await page.goto("/admin/positions");
   await openReplyWorkspace(page);
-  await expect(supplements).toBeVisible();
+  await expect(supplements).toBeHidden();
   expect(base.errors).toEqual([]);
 });

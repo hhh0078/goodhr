@@ -1,7 +1,7 @@
 /** 文件作用说明：在岗位设置中按场景收纳话术，编辑岗位覆盖并允许恢复后台默认。 */
 "use client";
 
-import { DeleteOutlined, DownOutlined, EditOutlined, PlusOutlined, UndoOutlined } from "@ant-design/icons";
+import { DeleteOutlined, EditOutlined, PlusOutlined, UndoOutlined } from "@ant-design/icons";
 import { Button, Flex, Input } from "antd";
 import { useState } from "react";
 import type { PositionAutoReplyConfig, ReplyPhrase, ReplyPhraseOverride } from "@/lib/auto-reply";
@@ -11,13 +11,12 @@ import styles from "./position-auto-reply.module.css";
 
 type Props = {
   config: PositionAutoReplyConfig;
-  expanded?: boolean;
   onChange: (overrides: ReplyPhraseOverride[]) => void;
   onLegacyChange: (message: string) => void;
 };
 
 /** PositionReplyPhrases 保持可见列表与待保存覆盖一致，单独收纳岗位已移除的默认条目。 */
-export default function PositionReplyPhrases({ config, onChange, onLegacyChange, expanded }: Props) {
+export default function PositionReplyPhrases({ config, onChange, onLegacyChange }: Props) {
   const [editing, setEditing] = useState<ReplyPhrase | null>(null);
   const defaults = new Map(config.default_phrases.map(row => [row.id, row]));
   const overrides = config.phrase_overrides;
@@ -36,12 +35,13 @@ export default function PositionReplyPhrases({ config, onChange, onLegacyChange,
     setEditing(null);
   }
   return <section className={styles.section}>
-    <details className={styles.library} open={expanded || undefined}>
-      <summary><span className={styles.sectionTitle}>沟通话术</span><span className={styles.count}>{config.phrases_version ? phrases.length : 1} 条</span><DownOutlined className={styles.chevron} aria-hidden /></summary>
+    <div>
+      <div className={styles.heading}><div className={styles.phraseTitle}><span className={styles.sectionTitle}>沟通话术</span><span className={styles.count}>{config.phrases_version ? phrases.length : 1} 条</span></div>
+        {config.phrases_version ? <Button icon={<PlusOutlined aria-hidden />} disabled={phrases.length >= 64}
+          onClick={() => setEditing({ id: "job_" + crypto.randomUUID(), title: "", category: "", scene: "", content: "" })}>新增话术</Button> : null}
+      </div>
       {config.phrases_version ? <>
         <p className={styles.muted}>内容留空时，该场景不发文字；原生资料请求仍按现有规则处理。</p>
-        <div className={styles.tools}><Button icon={<PlusOutlined />} disabled={phrases.length >= 64}
-          onClick={() => setEditing({ id: "job_" + crypto.randomUUID(), title: "", category: "", scene: "", content: "" })}>新增话术</Button></div>
         {categories.map(category => <section className={styles.category} key={category}>
           <h4>{category}</h4>
           {phrases.filter(row => row.category === category).map(row => {
@@ -58,12 +58,12 @@ export default function PositionReplyPhrases({ config, onChange, onLegacyChange,
           })}
         </section>)}
         {!phrases.length && <p className={styles.muted}>还没有话术，可以添加本岗位常用的回复。</p>}
-        {hidden.length > 0 && <details className={styles.removed}><summary>已移除的默认话术（{hidden.length}）</summary>
+        {hidden.length > 0 && <section className={styles.removed}><strong>已移除的默认话术（{hidden.length}）</strong>
           {hidden.map(row => <div className={styles.phraseRow} key={row.id}><span>{row.title}</span><Button type="link" onClick={() => reset(row.id)} aria-label={'恢复话术：' + row.title}>恢复</Button></div>)}
-        </details>}
+        </section>}
       </> : <label className={styles.legacy}>索要简历<Input.TextArea aria-label="索要简历话术" value={config.resume_request_message} autoSize={{ minRows: 2, maxRows: 5 }}
         onChange={event => onLegacyChange(event.target.value)} /></label>}
-    </details>
+    </div>
     {editing && <ReplyPhraseEditor key={editing.id} phrase={editing} categories={Array.from(new Set([...config.default_phrases.map(row => row.category), ...categories]))}
       onClose={() => setEditing(null)} onSave={save} />}
   </section>;

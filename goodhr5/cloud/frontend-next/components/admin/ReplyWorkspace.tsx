@@ -2,7 +2,7 @@
 "use client";
 import { Alert, Badge, Button, Empty, Input, Select, Skeleton, Tooltip } from "antd";
 import {
-  RobotOutlined,
+  ExperimentOutlined,
   SearchOutlined,
   CheckCircleFilled,
   PlusOutlined,
@@ -38,6 +38,8 @@ import AutoReplyTestNotice from "./AutoReplyTestNotice";
 import AutoReplyPositionDialog from "./AutoReplyPositionDialog";
 import AdminDialog from "./AdminDialog";
 import PositionReplyCompanies from "./PositionReplyCompanies";
+import ReplyPreviewDialog from "./ReplyPreviewDialog";
+import { ReplyLogo } from "./ReplyLogo";
 import ReplyMailbox from "./ReplyMailbox";
 import ReplySupplements from "./ReplySupplements";
 import { ReplyQuestionsEditor } from "./ReplyQuestionsEditor";
@@ -59,7 +61,6 @@ type Props = {
   onInbox: () => void;
   logs: ReactNode;
   revision: number;
-  onDirty: (value: boolean) => void;
 };
 
 /** ReplyWorkspace 先核对同平台全量参与范围，再在当前公司内批量编辑，可独立保存或进入启动确认。 */
@@ -76,7 +77,6 @@ export default function ReplyWorkspace({
   onInbox,
   logs,
   revision,
-  onDirty,
 }: Props) {
   const {
     agentBase,
@@ -92,6 +92,7 @@ export default function ReplyWorkspace({
   const [savedCompanies, setSavedCompanies] = useState<CompanyProfile[]>([]);
   const [library, setLibrary] = useState<ReplyLibrary>();
   const [admin, setAdmin] = useState(false);
+  const [trial, setTrial] = useState<string>();
   const [panel, setPanel] = useState("faq");
   const [chat, setChat] = useState(true);
   const [aiBusy, setAIBusy] = useState(false);
@@ -191,7 +192,6 @@ export default function ReplyWorkspace({
     else void reload();
   }, [revision, dirty, reload]);
   useEffect(() => {
-    onDirty(dirty || saving);
     if (!dirty) return;
     /** leave 离开有草稿的页面时提示防止误刷新。 */
     function leave(event: BeforeUnloadEvent) {
@@ -200,7 +200,7 @@ export default function ReplyWorkspace({
     }
     window.addEventListener("beforeunload", leave);
     return () => window.removeEventListener("beforeunload", leave);
-  }, [dirty, saving, onDirty]);
+  }, [dirty]);
   /** changePlatform 保留跨平台草稿，切换后默认显示当前公司的勾选范围。 */
   function changePlatform(next: string) {
     setPlatform(next);
@@ -367,10 +367,13 @@ export default function ReplyWorkspace({
       return;
     }
     setTab("edit");
-    setPanel(next === "trial" ? "faq" : next);
+    if (next === "trial") {
+      setTrial("rest");
+      return;
+    }
+    setPanel(next);
     requestAnimationFrame(() => {
-      if (next === "trial") scroll.current?.querySelector("aside")?.scrollIntoView({ block: "nearest" });
-      else if (scroll.current) scroll.current.scrollTop = 0;
+      if (scroll.current) scroll.current.scrollTop = 0;
     });
   }
   /** applyDraft 只替换助手已核对的草稿和当前查看范围。 */
@@ -432,14 +435,20 @@ export default function ReplyWorkspace({
           </span>
         </Tooltip>
         <div className={styles.tools}>
+          {tab === "edit" && (
+            <Button aria-label="测试回答" title="测试回答" icon={<ExperimentOutlined />}
+              disabled={loading || !!loadError || aiBusy || !editor || !company}
+              onClick={() => setTrial("rest")}>
+              <span className={styles.toolLabel}>测试回答</span>
+            </Button>
+          )}
           {library ? (
             tab === "edit" &&
             !chat && (
               <Button
-                type="primary"
                 aria-label="AI 设置助手"
                 title="AI 设置助手"
-                icon={<RobotOutlined aria-hidden />}
+                icon={<ReplyLogo size={20} />}
                 onClick={() => setChat(true)}
               >
                 <span className={styles.toolLabel}>AI 设置助手</span>
@@ -559,6 +568,7 @@ export default function ReplyWorkspace({
                 {!!companies.length && (
                   <Select
                     aria-label="所属公司"
+                    showSearch={{ optionFilterProp: "label" }}
                     placeholder="选择公司"
                     disabled={aiBusy || saving || loading}
                     value={company || undefined}
@@ -678,11 +688,6 @@ export default function ReplyWorkspace({
                       公司资料
                     </Button>
                   )}
-                  {panel === "faq" && (
-                    <Button type="link" size="small" onClick={() => switchPanel("trial")}>
-                      预览试答
-                    </Button>
-                  )}
                 </div>
                 <div className={desk.content} ref={scroll}>
                   {(conflict || outdated) && (
@@ -762,7 +767,7 @@ export default function ReplyWorkspace({
                         key={platform + company}
                         jobs={jobs}
                         selected={editJobs}
-                        profile={library ? companies.find((c) => c.id === company) : undefined}
+                        preview={setTrial}
                         change={updateAnswers}
                         locked={locked || !editJobs.length}
                         focusID={target?.id || ""}
@@ -829,6 +834,17 @@ export default function ReplyWorkspace({
           />
         )}
       </div>
+      {trial !== undefined && editor && company && (
+        <ReplyPreviewDialog
+          key={platform + ":" + company}
+          jobs={available}
+          initialID={editor.id}
+          company={company}
+          profile={library ? companies.find((c) => c.id === company) : undefined}
+          sample={trial}
+          close={() => setTrial(undefined)}
+        />
+      )}
       <AutoReplyTestNotice compact />
       <AdminDialog
         open={manage}

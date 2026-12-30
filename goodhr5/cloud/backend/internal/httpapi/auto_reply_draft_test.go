@@ -4,6 +4,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -204,6 +205,17 @@ func TestDraftJobListAndBalance(t *testing.T) {
 			t.Fatal(raw)
 		}
 	}
+	// 使用真实站内计费入口复现余额为负时旧接口吞掉 402 的场景。
+	server := &Server{ai: s.ai, autoReply: s, systemConfigs: s.systemConfigs}
+	preview := map[string]any{"question": "您好", "company_profile_id": f.company, "version": 1, "faq_answers": map[string]string{}}
+	for _, raw := range []string{
+		runReplyAction(t, s.Position, "POST", "/api/auto-reply/positions/"+f.pos+"/preview", preview, 402),
+		runReplyAction(t, server.suggestAutoReplyConditions, "POST", "/api/positions/"+f.pos+"/auto-reply/condition-suggestions", map[string]string{"position_description": "必须有经验"}, 402),
+	} {
+		if !strings.Contains(raw, "AI_BALANCE_INSUFFICIENT") || !strings.Contains(raw, "AI 余额不足") {
+			t.Fatal(raw)
+		}
+	}
 	plans := NewMemoryAITimeStore(wallet)
 	plans.accounts["test-plan"] = AITimeAccount{ID: "test-plan", UserEmail: email, ExpiresAt: time.Now().Add(time.Hour)}
 	wallet.timePackages = plans
@@ -227,7 +239,7 @@ func TestDraftJobListAndBalance(t *testing.T) {
 	d.Input.Jobs[0].ID = "other"
 	runReplyAction(t, s.WorkspaceAssistant, "POST", path, d.Input, 409)
 	current, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
-	if err != nil || current.Version != 1 || len(current.FAQ) != 0 || calls != 4 || wallet.balances[email] != -48 {
+	if err != nil || current.Version != 1 || len(current.FAQ) != 0 || calls != 6 || wallet.balances[email] != -48 {
 		t.Fatalf("查询或失败的指令不应计费、重试或写库: %d %v", calls, err)
 	}
 }
@@ -290,15 +302,74 @@ func TestDraftPreview(t *testing.T) {
 	s.ai = NewAIConfigService(s.auth, store, s.systemConfigs)
 	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		raw, _ := io.ReadAll(req.Body)
-		if !strings.Contains(string(raw), "新公司地址") || !strings.Contains(string(raw), "草稿工作内容") {
+		if !strings.Contains(string(raw), "新公司地址") || !strings.Contains(string(raw), "草稿工作内容") || !strings.Contains(string(raw), "前一轮上班时间") || !strings.Contains(string(raw), "早上九点") {
 			t.Fatal("试答没有读取当前草稿")
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"还没确定"}}]}`))}, nil
 	})
 	body := map[string]any{"question": "在哪上班？", "version": 1, "faq_answers": map[string]string{}, "company_profile_id": "new_demo", "profile": replyDraftCompany{ID: "new_demo", Name: "测试", Address: "新公司地址"}, "position_description": "草稿工作内容"}
+	body["history"] = []replyPreviewTurn{{Question: "前一轮上班时间", Answer: "早上九点"}}
 	runReplyAction(t, s.Position, "POST", "/api/auto-reply/positions/"+f.pos+"/preview", body, 200)
+	for _, invalid := range [][]replyPreviewTurn{{{Question: "你好"}}, {{Question: "你好", Answer: strings.Repeat("字", 2001)}}, make([]replyPreviewTurn, 7)} {
+		body["history"] = invalid
+		runReplyAction(t, s.Position, "POST", "/api/auto-reply/positions/"+f.pos+"/preview", body, 400)
+	}
 	cfg, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
 	if err != nil || cfg.Version != 1 || cfg.CompanyProfileID != f.company {
 		t.Fatal(err, cfg.Version)
+	}
+}
+
+// TestDraftReplyAIErrors 验证错误分类不触发网站退出，也不向页面暴露外部模型的原始报错。
+func TestDraftReplyAIErrors(t *testing.T) {
+	s := &AutoReplyService{}
+	for _, tc := range []struct {
+		upstream   int
+		reason     string
+		want       int
+		code, hint string
+	}{
+		{402, "payment_required", 402, "AI_BALANCE_INSUFFICIENT", "服务商账户"},
+		{401, "http_status", 409, "AI_CONFIG_INVALID", "模型权限"},
+		{403, "http_status", 409, "AI_CONFIG_INVALID", "个人配置"},
+		{429, "http_status", 429, "AI_RATE_LIMITED", "频繁"},
+		{504, "http_status", 504, "AI_TIMEOUT", "超时"},
+		{0, "timeout", 504, "AI_TIMEOUT", "超时"},
+		{200, "model_json_invalid", 502, "AI_RESULT_INVALID", "可用的内容"},
+		{200, "empty_content", 502, "AI_RESULT_INVALID", "可用的内容"},
+		{503, "http_status", 502, "PREVIEW_FAILED", "稍后再试"},
+	} {
+		w := httptest.NewRecorder()
+		failure := &serverAIRequestError{Status: tc.upstream, Reason: tc.reason, Detail: "private-upstream-data"}
+		s.writeReplyAIError(w, failure, aiConfigRequest{BaseURL: "https://provider.invalid/v1"}, "", "PREVIEW_FAILED", "稍后再试")
+		body := w.Body.String()
+		if w.Code != tc.want || !strings.Contains(body, tc.code) || !strings.Contains(body, tc.hint) || strings.Contains(body, "private-upstream-data") {
+			t.Fatalf("上游响应 %d %s 映射错误: %d %s", tc.upstream, tc.reason, w.Code, body)
+		}
+	}
+}
+
+// TestDraftCompanyProtection 验证管理员可以删除闲置档案，非管理员或仍有岗位使用时保留原资料。
+func TestDraftCompanyProtection(t *testing.T) {
+	f, _, draft := newDraftFixture(t)
+	ctx := context.Background()
+	const email = "fact-hr@example.test"
+	active, unused := draft.Input.Companies[0], draft.Input.Companies[1]
+	active.Deleted, unused.Deleted = true, true
+	if err := f.store.saveReplyWorkspace(ctx, f.tenant, email, replyWorkspaceSave{Companies: []replyDraftCompany{active}}, true); err == nil {
+		t.Fatal("已关联岗位的档案不能删除")
+	}
+	body := replyWorkspaceSave{Companies: []replyDraftCompany{unused}}
+	if err := f.store.saveReplyWorkspace(ctx, f.tenant, email, body, false); !errors.Is(err, ErrAutoReplyForbidden) {
+		t.Fatal("普通成员不能删除公司", err)
+	}
+	if err := f.store.saveReplyWorkspace(ctx, f.tenant, email, body, true); err != nil {
+		t.Fatal("删除闲置公司失败", err)
+	}
+	if _, err := f.store.GetCompanyProfile(ctx, f.tenant, unused.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("删除后仍能读到该公司", err)
+	}
+	if _, err := f.store.GetCompanyProfile(ctx, f.tenant, active.ID); err != nil {
+		t.Fatal("其他公司不应受影响", err)
 	}
 }

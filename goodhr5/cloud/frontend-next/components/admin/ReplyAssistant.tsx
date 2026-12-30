@@ -1,7 +1,9 @@
 /** 本文件提供可收起的自动回复助手。模型只能提议编辑，所有保存、启动及邮箱验证均需 HR 手动操作。 */
 "use client";
-import { Button, Input, Tooltip } from "antd";
-import { ArrowUpOutlined, CloseOutlined, DeleteOutlined, RobotOutlined, UndoOutlined } from "@ant-design/icons";
+import { Button, Tooltip } from "antd";
+import { ReplyLogo } from "./ReplyLogo";
+import { ReplyComposer } from "./ReplyComposer";
+import { CloseOutlined, DeleteOutlined, UndoOutlined } from "@ant-design/icons";
 import { useEffect, useRef, useState } from "react";
 import { cloudRequest, getToken } from "@/lib/admin-api";
 import type { CompanyProfile } from "@/lib/auto-reply";
@@ -174,9 +176,7 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
   return (
     <aside aria-label="AI 设置助手" hidden={!visible} className={desk.chat}>
       <div className={desk.chatHead}>
-        <span className={desk.avatar}>
-          <RobotOutlined />
-        </span>
+        <ReplyLogo />
         <strong>AI 设置助手</strong>
         <Tooltip title="清空本页对话">
           <Button
@@ -250,38 +250,9 @@ export default function ReplyAssistant({ view, visible, close, locked, pending, 
           撤销上次 AI 修改
         </Button>
       )}
-      <div className={desk.compose}>
-        <Input.TextArea
-          aria-label="告诉 AI 怎么改"
-          variant="borderless"
-          placeholder="说说你想改什么…"
-          disabled={locked}
-          maxLength={3000}
-          autoSize={{ minRows: 1, maxRows: 5 }}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onPressEnter={(e) => {
-            if (!e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void ask();
-            }
-          }}
-        />
-        <div className={desk.send}>
-          {pending ? (
-            <Button onClick={() => request.current?.abort()}>停止</Button>
-          ) : (
-            <Button
-              type="primary"
-              shape="circle"
-              aria-label="发送给 AI"
-              disabled={!input.trim() || locked}
-              icon={<ArrowUpOutlined />}
-              onClick={() => void ask()}
-            />
-          )}
-        </div>
-      </div>
+      <ReplyComposer label="告诉 AI 怎么改" sendLabel="发送给 AI" placeholder="说说你想改什么…"
+        value={input} maxLength={3000} locked={locked} pending={pending} change={setInput}
+        stop={() => request.current?.abort()} submit={() => void ask()} />
     </aside>
   );
 }

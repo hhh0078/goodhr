@@ -273,9 +273,13 @@ for (const width of [1366, 390]) {
     await dialog.getByLabel("自定义答案").fill("早晚各一班");
     await page.screenshot({ path: "artifacts/faq-add-" + width + ".png", animations: "disabled" });
     await dialog.getByRole("button", { name: "添加到问答" }).click();
-    await root.getByRole("button", { name: "用这题试答" }).click();
-    await root.getByRole("button", { name: "试答", exact: true }).click();
-    await expect(root.getByText("班车早晚各一班。")).toBeVisible();
+    await root.getByRole("button", { name: /公司有班车吗？ 早晚各一班/ }).click();
+    const trial = page.getByRole("dialog", { name: "测试回答" });
+    await expect(trial.getByLabel("模拟候选人提问")).toHaveValue("公司有班车吗？");
+    await trial.getByRole("button", { name: "发送测试问题" }).click();
+    await expect(trial.getByText("班车早晚各一班。")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trial).toBeHidden();
     await root.getByRole("button", { name: "保存设置", exact: true }).click();
     const key = "custom:公司有班车吗？";
     await expect.poll(() => state.jobs[1].faq_answers[key]).toBe("早晚各一班");
@@ -316,16 +320,14 @@ for (const width of [1366, 390]) {
       },
     });
     expect(state.phraseSaves[0].body).not.toHaveProperty("faq_answers");
-    await root.getByRole("combobox", { name: "填写范围" }).click();
-    await page.getByText("只改 · 课程助教", { exact: true }).last().click();
+    await root.getByRole("button", { name: "编辑岗位 课程助教", exact: true }).click();
     await root.getByRole("button", { name: "编辑问题：公司有班车吗？" }).click();
     const edit = page.getByRole("dialog", { name: "编辑自定义问题" });
     await edit.getByLabel("自定义答案").fill("晚班有车");
     await edit.getByRole("button", { name: "应用修改" }).click();
     await root.getByRole("button", { name: /答案填空/ }).click();
     await expect(root.getByText("晚班有车", { exact: true })).toBeVisible();
-    await root.getByRole("combobox", { name: "填写范围" }).click();
-    await page.getByText("统一填 · 2 个岗位", { exact: true }).last().click();
+    await root.getByRole("button", { name: /批量填写 · 2 个岗位/ }).click();
     await root.getByRole("button", { name: "编辑问题：公司有班车吗？" }).click();
     await expect(edit.getByLabel("自定义答案")).toBeDisabled();
     await edit.getByLabel("自定义问题").fill("通勤有班车吗？");
@@ -335,8 +337,7 @@ for (const width of [1366, 390]) {
     await expect.poll(() => state.jobs[1].faq_answers[renamed]).toBe("晚班有车");
     expect(state.jobs[0].faq_answers[renamed]).toBe("早晚各一班");
     expect(state.jobs[0].faq_answers[key]).toBeUndefined();
-    await root.getByRole("combobox", { name: "填写范围" }).click();
-    await page.getByText("只改 · 课程助教", { exact: true }).last().click();
+    await root.getByRole("button", { name: "编辑岗位 课程助教", exact: true }).click();
     await root.getByRole("button", { name: "删除问题：通勤有班车吗？" }).click();
     await page
       .getByRole("dialog", { name: "删除这个问题？" })
@@ -371,22 +372,24 @@ for (const width of [1366, 390]) {
     });
     const box = await root.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
-    await root.getByRole("combobox", { name: "填写范围" }).click();
-    await page.getByText("只改 · 课程助教", { exact: true }).last().click();
-    await root.getByRole("button", { name: "每周单休", exact: true }).click();
+    await root.getByRole("button", { name: "编辑岗位 课程助教", exact: true }).click();
+    await root.getByLabel("每周休几天？", { exact: true }).fill("每周单休");
     await root.getByRole("button", { name: /答案填空/ }).click();
-    await expect(root.getByRole("button", { name: "每周单休" })).toHaveAttribute("aria-pressed", "true");
+    await expect(root.getByLabel("每周休几天？", { exact: true })).toHaveValue("每周单休");
     await root.getByRole("button", { name: "保存设置", exact: true }).click();
     await expect.poll(() => state.jobs[1].faq_answers.rest).toBe("每周单休");
     expect(state.jobs[0].faq_answers.rest).toBe("周末双休");
     expect(state.jobs[1].faq_answers.hours).toBe("09:00–18:00");
     expect(state.jobs[3].enabled).toBe(false);
-    await root.getByRole("combobox", { name: "填写范围" }).click();
-    await page.getByText("统一填 · 2 个岗位", { exact: true }).last().click();
+    await root.getByRole("button", { name: /批量填写 · 2 个岗位/ }).click();
     await expect(root.getByText("各岗位答案不同")).toBeVisible();
-    await root.getByLabel("模拟候选人提问").fill("周末上班吗？");
-    await root.getByRole("button", { name: "试答", exact: true }).click();
-    await expect(root.getByText("您好，我们是周末双休。", { exact: true })).toBeVisible();
+    await root.getByRole("button", { name: "测试回答" }).click();
+    const trial = page.getByRole("dialog", { name: "测试回答" });
+    await trial.getByLabel("模拟候选人提问").fill("周末上班吗？");
+    await trial.getByRole("button", { name: "发送测试问题" }).click();
+    await expect(trial.getByText("您好，我们是周末双休。", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trial).toBeHidden();
     expect(state.starts + state.logs + state.sends).toBe(0);
     await root.getByRole("button", { name: "开始自动回复" }).click();
     const dialog = page.getByRole("dialog", { name: "确认当前招聘账号" });
@@ -441,10 +444,10 @@ test("邮箱登录自动沿用，冲突保留草稿，未保存不开启", async
   await expect(page.getByLabel("提醒邮箱")).toHaveCount(0);
   await page.getByRole("button", { name: /取\s*消/ }).click();
   state.conflict = true;
-  await page.getByRole("button", { name: "每周单休" }).click();
+  await page.getByLabel("每周休几天？", { exact: true }).fill("每周单休");
   await page.getByRole("button", { name: "开始自动回复" }).click();
   await expect(page.getByText(/资料刚有更新/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "每周单休" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("每周休几天？", { exact: true })).toHaveValue("每周单休");
   expect(state.starts + state.logs + state.sends).toBe(0);
 });
 
@@ -480,7 +483,7 @@ test("新用户直接填公司名称，勾选岗位后答案仍为空", async ({
   const job = page.getByRole("button", { name: /课程顾问 还没/ });
   await job.click();
   await expect(job).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("button", { name: "周末双休" })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByLabel("每周休几天？", { exact: true })).toHaveValue("");
   await page.getByRole("button", { name: "保存设置" }).click();
   await expect.poll(() => state.jobs[0].company_profile_id).toBe("first");
   expect(state.jobs[0].faq_answers).toEqual({});
@@ -590,14 +593,14 @@ for (const width of [1366, 390]) {
     await expect(header.getByRole("heading", { name: "自动回复" })).toHaveCount(0);
     const tabs = header.getByRole("navigation", { name: "自动回复内容" });
     const tabsBox = (await tabs.boundingBox())!;
-    for (const name of ["回复设置", "已补充", "运行日志", "邮件提醒", "待补充消息"]) {
+    for (const name of ["回复设置", "已补充", "运行日志", "测试回答", "邮件提醒", "待补充消息"]) {
       const action = header.getByRole("button", { name, exact: true });
       await expect(action).toBeInViewport();
       const box = (await action.boundingBox())!;
       expect(Math.abs(box.y + box.height / 2 - tabsBox.y - tabsBox.height / 2)).toBeLessThan(6);
     }
     await page.screenshot({ path: "artifacts/desk-" + width + ".png", animations: "disabled" });
-    await root.getByRole("button", { name: "每周单休", exact: true }).click();
+    await root.getByLabel("每周休几天？", { exact: true }).fill("每周单休");
     const toggle = root.getByRole("button", { name: "AI 设置助手", exact: true });
     for (let i = 0; i < 2; i++) {
       if (width === 390) await toggle.click();
@@ -626,10 +629,7 @@ for (const width of [1366, 390]) {
       if (width === 390) await toggle.click();
       if (i === 0) {
         await root.getByRole("button", { name: "撤销上次 AI 修改" }).click();
-        await expect(root.getByRole("button", { name: "每周单休", exact: true })).toHaveAttribute(
-          "aria-pressed",
-          "true",
-        );
+        await expect(root.getByLabel("每周休几天？", { exact: true })).toHaveValue("每周单休");
       }
     }
     expect(writes).toBe(0);
@@ -639,11 +639,26 @@ for (const width of [1366, 390]) {
     await expect(root.getByLabel("告诉 AI 怎么改")).toBeHidden();
     await root.getByRole("button", { name: "公司资料", exact: true }).click();
     await expect(root.getByLabel("公司地址")).toHaveValue("杭州");
+    const findCompany = root.getByRole("combobox", { name: "搜索并切换公司" });
+    await expect(root.getByRole("button", { name: "删除公司", exact: true })).toBeDisabled();
+    await findCompany.fill("星河");
+    await page.locator('.ant-select-item-option[title="星河科技"]').click();
+    await expect(root.getByLabel("公司地址")).toHaveValue("深圳");
+    await root.getByRole("button", { name: "新增公司", exact: true }).click();
+    await root.getByLabel("公司名称", { exact: true }).fill("临时测试公司");
+    await root.getByLabel("公司地址").fill("上海");
+    await page.screenshot({ path: "artifacts/companies-" + width + ".png", animations: "disabled" });
+    await root.getByRole("button", { name: "删除公司", exact: true }).click();
+    await expect(root.getByLabel("公司地址")).toHaveValue("杭州");
+    expect(writes).toBe(0);
     await root.getByLabel("公开联系方式").fill("张老师");
+    await root.getByRole("button", { name: "编辑岗位 课程助教", exact: true }).click();
     await root.getByRole("button", { name: "岗位设置", exact: true }).click();
     await root.getByLabel("对外岗位说明").fill("协助老师备课");
-    await root.getByRole("button", { name: "自定义条件" }).click();
-    await root.getByLabel("条件内容 1").fill("有教学经验");
+    await root.getByRole("button", { name: "自定义待确认点" }).click();
+    await root.getByLabel("待确认点内容 1").fill("有教学经验");
+    await expect(root.getByRole("heading", { name: "待确认点", exact: true })).toBeVisible();
+    await page.screenshot({ path: "artifacts/confirm-" + width + ".png", animations: "disabled" });
     await root.getByRole("button", { name: "保存设置", exact: true }).click();
     await expect.poll(() => writes).toBe(1);
     await expect(root.getByRole("button", { name: "保存设置", exact: true })).toBeDisabled();
@@ -653,5 +668,63 @@ for (const width of [1366, 390]) {
     expect(profiles[0].contact).toBe("张老师");
     expect(profiles[0].address).toBe("杭州");
     expect(state.starts + state.logs + state.sends).toBe(0);
+  });
+}
+
+for (const width of [1366, 390]) {
+  test("测试回答只带同岗最近六轮，切换岗位清空，失败只提示一次 " + width, async ({ page }) => {
+    const { state } = await setup(page);
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
+    const calls: { history: { question: string; answer: string }[]; question: string; id: string }[] = [];
+    await page.route("**/api/auto-reply/positions/*/preview", async route => {
+      const req = route.request();
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      const body = req.postDataJSON();
+      calls.push({ ...body, id: new URL(req.url()).pathname.split("/").at(-2) });
+      if (body.question === "余额不足") return route.fulfill({
+        status: 402, headers, json: { ok: false, error: { code: "AI_BALANCE_INSUFFICIENT", message: "AI 余额不足，充值后就能继续。" } },
+      });
+      return route.fulfill({ headers, json: { ok: true, reply: "模拟回答 " + calls.length } });
+    });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+    await page.goto("/admin/auto-reply");
+    const root = page.getByRole("region", { name: "自动回复工作台" });
+    const initial = JSON.stringify(state.jobs);
+    await expect(root.getByLabel("每周休几天？", { exact: true })).toHaveValue("周末双休");
+    await expect(root.getByRole("button", { name: "自己填" })).toHaveCount(0);
+    await expect(root.getByRole("combobox", { name: "填写范围" })).toHaveCount(0);
+    await root.getByRole("button", { name: "测试回答", exact: true }).click();
+    const trial = page.getByRole("dialog", { name: "测试回答" });
+    const input = trial.getByLabel("模拟候选人提问");
+    await expect(trial.getByText("回复示例 · 不消耗 AI")).toBeVisible();
+    expect(calls).toHaveLength(0);
+    for (let i = 1; i <= 8; i++) {
+      await input.fill(i === 1 ? "周末休息吗？" : "追问 " + i);
+      await input.press("Enter");
+      await expect(trial.getByText("模拟回答 " + i, { exact: true })).toBeVisible();
+      if (i === 2) await page.screenshot({ path: "artifacts/trial-" + width + ".png", animations: "disabled" });
+    }
+    expect(calls[1].history).toEqual([{ question: "周末休息吗？", answer: "模拟回答 1" }]);
+    expect(calls[7].history).toHaveLength(6);
+    expect(calls[7].history[0].question).toBe("追问 2");
+    await trial.getByRole("combobox", { name: "测试岗位" }).click();
+    await expect(page.locator('.ant-select-item-option[title="人事专员"]')).toHaveCount(0);
+    await page.locator('.ant-select-item-option[title="课程助教"]').click();
+    await expect(trial.getByText(/模拟回答/)).toHaveCount(0);
+    await input.fill("余额不足");
+    await input.press("Enter");
+    await expect(page.getByText("AI 余额不足，充值后就能继续。", { exact: true })).toHaveCount(1);
+    await expect(input).toHaveValue("余额不足");
+    await input.fill("几点上班？");
+    await input.press("Enter");
+    await expect(trial.getByText("模拟回答 10")).toBeVisible();
+    expect(calls[9].id).toBe("j1");
+    expect(calls[9].history).toEqual([]);
+    await trial.getByRole("button", { name: "清空测试对话" }).click();
+    await expect(trial.getByText("模拟回答 10")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(trial).toBeHidden();
+    expect(state.starts + state.logs + state.sends).toBe(0);
+    expect(JSON.stringify(state.jobs)).toBe(initial);
   });
 }

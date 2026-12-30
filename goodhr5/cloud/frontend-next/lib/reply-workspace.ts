@@ -50,22 +50,22 @@ export const platformLabels: Record<string, string> = {
   hliepin: "猎聘猎头端",
   zhaopin: "智联招聘",
 };
-export const replyFields: [string, string, string[]][] = [
-  ["rest", "每周休几天？", ["周末双休", "每周单休", "大小周", "排班轮休"]],
-  ["holiday", "法定节假日能休息吗？", ["按法定节假日放假", "轮班调休"]],
-  ["hours", "几点上班、几点下班？", ["09:00–18:00", "09:30–18:30", "弹性工作"]],
-  ["overtime", "平时需要加班吗？", []],
-  ["pay", "底薪多少，工资怎么算？", []],
-  ["commission", "提成怎么算？", []],
-  ["probation", "试用期多久，工资多少？", []],
-  ["benefits", "五险一金怎么交？", []],
-  ["payday", "每月几号发工资？", []],
-  ["location", "工作地点在哪里？", []],
-  ["commute", "有交通补贴吗？", []],
-  ["meals", "包吃住吗？", []],
-  ["interview", "线上还是现场面试？", ["线上面试", "现场面试"]],
-  ["interview_time", "什么时候可以面试？", []],
-  ["start", "需要多久到岗？", []],
+export const replyFields: [string, string][] = [
+  ["rest", "每周休几天？"],
+  ["holiday", "法定节假日能休息吗？"],
+  ["hours", "几点上班、几点下班？"],
+  ["overtime", "平时需要加班吗？"],
+  ["pay", "底薪多少，工资怎么算？"],
+  ["commission", "提成怎么算？"],
+  ["probation", "试用期多久，工资多少？"],
+  ["benefits", "五险一金怎么交？"],
+  ["payday", "每月几号发工资？"],
+  ["location", "工作地点在哪里？"],
+  ["commute", "有交通补贴吗？"],
+  ["meals", "包吃住吗？"],
+  ["interview", "线上还是现场面试？"],
+  ["interview_time", "什么时候可以面试？"],
+  ["start", "需要多久到岗？"],
 ];
 
 export const customPrefix = "custom:";

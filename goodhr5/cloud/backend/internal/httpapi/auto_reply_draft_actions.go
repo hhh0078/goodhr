@@ -353,7 +353,7 @@ func editDraftCondition(s *replyDraftSettings, op replyDraftAction, v string) (s
 	}
 	if op.Op == "condition_add" {
 		s.Conditions = append(s.Conditions, PositionReplyCondition{Content: v, Enabled: true, Type: op.Kind})
-		return "新增条件 · " + v, nil
+		return "新增待确认点 · " + v, nil
 	}
 	i, err := strconv.Atoi(op.Key)
 	if err != nil || i < 1 || i > len(s.Conditions) {
@@ -367,16 +367,16 @@ func editDraftCondition(s *replyDraftSettings, op replyDraftAction, v string) (s
 	case "condition_remove":
 		old := c.Content
 		c.Type = deletedDraftCondition
-		return "删除条件 · " + old, nil
+		return "删除待确认点 · " + old, nil
 	case "condition_switch":
 		if v != "on" && v != "off" {
 			return "", errDraftAction
 		}
 		c.Enabled = v == "on"
 		if c.Enabled {
-			return "启用条件 · " + c.Content, nil
+			return "启用待确认点 · " + c.Content, nil
 		}
-		return "停用条件 · " + c.Content, nil
+		return "停用待确认点 · " + c.Content, nil
 	case "condition":
 		if op.Kind != "" {
 			c.Type = op.Kind
@@ -384,7 +384,7 @@ func editDraftCondition(s *replyDraftSettings, op replyDraftAction, v string) (s
 		if op.Value != nil {
 			c.Content = v
 		}
-		return "调整条件 · " + c.Content, nil
+		return "调整待确认点 · " + c.Content, nil
 	}
 	return "", errDraftAction
 }

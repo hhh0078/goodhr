@@ -25,12 +25,8 @@
 .optionGroup { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px 16px; }
 .optionGroup legend, .category h4 { padding: 0; color: var(--goodhr-text-secondary); font-size: 12px; font-weight: 600; margin: 0 0 6px; }
 .optionGroup :global(.ant-checkbox-wrapper) { overflow-wrap: anywhere; }
-.library > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; padding: 2px 0; }
-.library > summary::-webkit-details-marker { display: none; }
-.library > summary:focus-visible { outline: 2px solid var(--goodhr-primary); outline-offset: 2px; }
+.phraseTitle { display: flex; align-items: center; gap: 8px; }
 .count { color: var(--goodhr-text-secondary); font-size: 12px; }
-.chevron { margin-inline-start: auto; color: var(--goodhr-text-secondary); }
-.library[open] > summary .chevron { transform: rotate(180deg); }
 .tools { display: flex; justify-content: flex-end; margin: 8px 0; }
 .category + .category { margin-top: 16px; }
 .category h4 { color: var(--goodhr-primary-dark); }
@@ -39,7 +35,7 @@
 .phraseBody { overflow-wrap: anywhere; min-width: 0; }
 .phraseBody p { margin: 2px 0 0; white-space: pre-wrap; line-height: 1.5; color: var(--goodhr-text-secondary); }
 .removed { margin-top: 12px; color: var(--goodhr-text-secondary); }
-.removed summary { cursor: pointer; }
+.removed > strong { display: block; margin-bottom: 8px; }
 .legacy { display: grid; gap: 6px; padding-top: 12px; }
 @media (max-width: 599px) {
   .section { padding-block: 12px; }

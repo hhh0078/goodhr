@@ -34,12 +34,42 @@ export function ReplyCompanyFields({ rows, id, canDelete, inUse, change }: Compa
   return (
     <div className={desk.fields}>
       <div className={desk.row}>
-        <strong>公司资料</strong>
-        <Button icon={<PlusOutlined />} disabled={rows.some((c) => !c.name.trim())} onClick={add}>
+        <strong>公司资料 · {rows.length} 家</strong>
+        <Button icon={<PlusOutlined aria-hidden />} disabled={rows.some((c) => !c.name.trim())} onClick={add}>
           新增公司
         </Button>
       </div>
-      <small>同一家公司下的岗位共用这些资料。请只填可以告诉候选人的信息。</small>
+      {rows.length > 0 && (
+        <div className={desk.companyTools}>
+          <Select
+            aria-label="搜索并切换公司"
+            showSearch={{ optionFilterProp: "label" }}
+            placeholder="搜索或选择公司"
+            notFoundContent="没找到这家公司"
+            value={id || undefined}
+            options={rows.map((c) => ({ value: c.id, label: c.name.trim() || "新公司" }))}
+            onChange={(next) => change(rows, next)}
+          />
+          {record && (canDelete || id.startsWith("new_")) && (
+            <Button
+              danger
+              disabled={inUse}
+              icon={<DeleteOutlined aria-hidden />}
+              onClick={() => {
+                const next = rows.filter((c) => c.id !== id);
+                change(next, next[0]?.id || "");
+              }}
+            >
+              删除公司
+            </Button>
+          )}
+        </div>
+      )}
+      <small>
+        {!record ? "点击「新增公司」填写第一份公司资料。" : "同一家公司下的岗位共用这些资料。"}
+        {record && !canDelete && !id.startsWith("new_") ? "已保存的公司仅管理员可删除。" :
+          inUse ? "有岗位在使用，需先更换岗位所属公司才能删除。" : ""}
+      </small>
       {record && (
         <>
           {fields.map(([key, label]) => (
@@ -60,21 +90,6 @@ export function ReplyCompanyFields({ rows, id, canDelete, inUse, change }: Compa
               />
             </label>
           ))}
-          {(canDelete || id.startsWith("new_")) && (
-            <div className={desk.row}>
-              <Button
-                danger
-                disabled={inUse}
-                onClick={() => {
-                  const next = rows.filter((c) => c.id !== id);
-                  change(next, next[0]?.id || "");
-                }}
-              >
-                删除公司档案
-              </Button>
-              {inUse && <small>有岗位在使用这份资料</small>}
-            </div>
-          )}
         </>
       )}
     </div>
@@ -107,7 +122,6 @@ export function ReplyJobFields({ job, library, companies, phrases, change, bind 
     return (
       <div className={desk.fields}>
         <PositionReplyPhrases
-          expanded
           config={{
             ...settings,
             position_id: job.id,
@@ -183,12 +197,12 @@ export function ReplyJobFields({ job, library, companies, phrases, change, bind 
         <div key={c.id || i} className={desk.condition}>
           <Switch
             size="small"
-            aria-label={"启用条件 " + (i + 1)}
+            aria-label={"启用待确认点 " + (i + 1)}
             checked={c.enabled}
             onChange={(enabled) => edit(i, { enabled })}
           />
           <Input.TextArea
-            aria-label={"条件内容 " + (i + 1)}
+            aria-label={"待确认点内容 " + (i + 1)}
             autoSize
             maxLength={1000}
             value={c.content}
@@ -196,7 +210,7 @@ export function ReplyJobFields({ job, library, companies, phrases, change, bind 
             onChange={(e) => edit(i, { content: e.target.value })}
           />
           <Select
-            aria-label={"条件类型 " + (i + 1)}
+            aria-label={"待确认点类型 " + (i + 1)}
             value={c.type}
             onChange={(type) => edit(i, { type })}
             options={[
@@ -207,14 +221,14 @@ export function ReplyJobFields({ job, library, companies, phrases, change, bind 
           />
           <Button
             type="text"
-            aria-label={"删除条件 " + (i + 1)}
+            aria-label={"删除待确认点 " + (i + 1)}
             icon={<DeleteOutlined />}
             onClick={() => patch({ conditions: conditions.filter((_, idx) => idx !== i) })}
           />
         </div>
       ))}
       <Button
-        icon={<PlusOutlined />}
+        icon={<PlusOutlined aria-hidden />}
         onClick={() =>
           patch({
             conditions: [
@@ -224,7 +238,7 @@ export function ReplyJobFields({ job, library, companies, phrases, change, bind 
           })
         }
       >
-        自定义条件
+        自定义待确认点
       </Button>
     </div>
   );

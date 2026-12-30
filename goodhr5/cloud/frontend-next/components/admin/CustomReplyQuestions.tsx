@@ -2,7 +2,7 @@
 "use client";
 import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import { Alert, Button, Checkbox, Flex, Input } from "antd";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   customPrefix,
   customQuestions,
@@ -21,12 +21,11 @@ type Props = {
   locked: boolean;
   change: (jobs: ReplyJob[]) => void;
   preview: (key: string) => void;
-  children: ReactNode;
 };
 type Draft = { original: string; title: string; answer: string; mixed: boolean; replace: boolean };
 
 /** CustomReplyQuestions 根据填写范围合并同名题目，不把某个岗位的答案默认带给其他岗位。 */
-export default function CustomReplyQuestions({ jobs, editing, locked, change, preview, children }: Props) {
+export default function CustomReplyQuestions({ jobs, editing, locked, change, preview }: Props) {
   const { confirm, notify } = useAdmin();
   const [draft, setDraft] = useState<Draft>();
   const grouped = new Map(editing.map((job) => [job, customQuestions(job.faq_answers)]));
@@ -64,7 +63,6 @@ export default function CustomReplyQuestions({ jobs, editing, locked, change, pr
         return { ...job, faq_answers };
       }),
     );
-    preview("rest");
   }
   /** apply 统一修改需要显式同意，单纯改题时保留每个岗位自己的回答。 */
   function apply() {
@@ -83,26 +81,22 @@ export default function CustomReplyQuestions({ jobs, editing, locked, change, pr
         return { ...job, faq_answers };
       }),
     );
-    preview(key);
     setDraft(undefined);
     notify("已加入草稿，点「保存设置」后生效。", "success");
   }
   return (
     <>
       <div className={styles.between}>
-        <Flex align="center" gap={8} wrap>
-          <h3>候选人常问</h3>
-          <Button
-            type="primary"
-            ghost
-            icon={<PlusOutlined aria-hidden />}
-            disabled={locked || !editing.length}
-            onClick={() => setDraft({ original: "", title: "", answer: "", mixed: false, replace: true })}
-          >
-            自定义问题
-          </Button>
-        </Flex>
-        {children}
+        <h3>候选人常问</h3>
+        <Button
+          type="primary"
+          ghost
+          icon={<PlusOutlined aria-hidden />}
+          disabled={locked || !editing.length}
+          onClick={() => setDraft({ original: "", title: "", answer: "", mixed: false, replace: true })}
+        >
+          自定义问题
+        </Button>
       </div>
       {Array.from(questions, ([key, raw]) => {
         const label = raw.slice(customPrefix.length);

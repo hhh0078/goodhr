@@ -120,7 +120,7 @@ function PositionForm({ position, phrasePicker, allowAutoReply, notify, confirm,
         <PositionReplyConditions positionID={position.id} requirement={position.requirement || ""} description={config.position_description} conditions={config.conditions}
           presets={config.condition_options} onChange={conditions => setConfig(current => ({ ...current, conditions }))} />
         </>}
-        <PositionReplyPhrases expanded={!!phrasePicker} config={config} onChange={phrase_overrides => setConfig(current => ({ ...current, phrase_overrides }))}
+        <PositionReplyPhrases config={config} onChange={phrase_overrides => setConfig(current => ({ ...current, phrase_overrides }))}
           onLegacyChange={resume_request_message => setConfig(current => ({ ...current, resume_request_message }))} />
         {!phrasePicker && <p className={styles.foot}>自动回复会生成并复用简历，无需手机号。入库超过 30 天仍无手机号的简历，每晚会自动清理。</p>}
       </Form>}

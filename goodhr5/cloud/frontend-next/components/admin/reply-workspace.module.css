@@ -1,10 +1,9 @@
-/* 本文件沿用后台主题，组织自动回复的岗位卡、问答编辑区、试答气泡与启动确认在不同屏幕的布局。 */
+/* 本文件沿用后台主题，组织自动回复的岗位卡、问答编辑区、启动确认在不同屏幕的布局。 */
 .workspace,
 .stack,
 .section,
 .mail,
 .review,
-.side,
 .question {
   display: flex;
   flex-direction: column;
@@ -180,8 +179,7 @@
   min-width: 0;
   padding-right: 8px;
 }
-.tile[data-chosen="true"],
-.choice[aria-pressed="true"] {
+.tile[data-chosen="true"] {
   background: var(--goodhr-primary-soft) !important;
   border-color: var(--goodhr-primary) !important;
   color: var(--goodhr-primary-dark) !important;
@@ -226,12 +224,7 @@
   gap: 12px;
   align-items: start;
 }
-.workspace .columns > .section,.workspace .side > .section{border:0;border-radius:0}
-.workspace .side > .section {border-top:1px solid var(--goodhr-border)}
-.side{position:static}
-.side h3 :global(.anticon) {
-  color: var(--goodhr-primary);
-}
+.workspace .columns > .section { border: 0; border-radius: 0; }
 .copy {
   justify-content: flex-start;
 }
@@ -284,10 +277,6 @@
   padding-top: 12px;
   gap: 8px;
 }
-.question .choice {
-  font-size: 13px;
-  padding-inline: 12px;
-}
 .different {
   color: #975c19;
 }
@@ -299,41 +288,6 @@
 }
 .variation span:first-child {
   color: var(--goodhr-text-secondary);
-}
-.more,
-.sample[aria-pressed="true"] {
-  color: var(--goodhr-primary-dark) !important;
-  background: var(--goodhr-primary-soft) !important;
-}
-.chat {
-  display: flex;
-  flex-direction: column;
-  padding: 16px 12px;
-  gap: 5px;
-  background: var(--goodhr-bg);
-  border-radius: 11px;
-  align-items: flex-start;
-  min-height: 162px;
-}
-.chat div {
-  max-width: 90%;
-  line-height: 1.65;
-  padding: 9px 13px;
-  background: white;
-  border: 1px solid var(--goodhr-border);
-  border-radius: 3px 14px 14px;
-}
-.chat small:nth-child(3) {
-  align-self: flex-end;
-  margin-top: 10px;
-}
-.chat div:last-child {
-  align-self: flex-end;
-  background: #d9f3e5;
-  border-color: #d9f3e5;
-  color: #164831;
-  border-radius: 14px 3px 14px 14px;
-  white-space: pre-wrap;
 }
 .footer {
   position: sticky;
@@ -406,17 +360,10 @@
     padding-top: 9px;
     gap: 6px;
   }
-  .chat {
-    min-height: 138px;
-    padding: 10px;
-  }
 }
 @container (max-width:750px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .side {
-    position: static;
   }
   .section {
     padding: 12px;
@@ -457,13 +404,13 @@
     gap: 4px;
   }
   .header .state {
-    padding: 4px;
+    padding: 2px;
   }
   .tabs {
     gap: 8px;
   }
 }
-@container (max-width:349px) {
+@container (max-width:480px) {
   .state > span {
     display: none;
   }
@@ -509,10 +456,7 @@
     gap: 10px;
   }
   .tabs {
-    gap: 16px;
-  }
-  .question .choice {
-    padding-inline: 10px;
+    gap: 6px;
   }
   .fact > div {
     width: 100%;

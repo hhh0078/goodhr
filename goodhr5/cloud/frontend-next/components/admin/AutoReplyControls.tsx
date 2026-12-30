@@ -54,7 +54,6 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
   const {replySummary:{summary,summaryError,summaryLoading,refreshInbox}}=useAdmin();
   const [plan,setPlan]=useState<ReplyPlan|null>(null);
   const [revision,setRevision]=useState(0);
-  const [dirty,setDirty]=useState(false);
   const { agentBase, subscription, notify, confirm, user, ensureStartBalance, showInsufficientBalance } = useAdmin();
   const router = useRouter();
   const [task, setTask] = useState<ReplyTask | null>(null);
@@ -64,9 +63,7 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
   const [statusError, setStatusError] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
   const [replyAccount, setReplyAccount] = useState("");
-  const [inboxOpen, setInboxOpen] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
-  const autoOpenQuestions = useRef(false);
   const owner = user?.email || "";
   const operation = useRef(false);
   const currentAgent = useRef(agentBase);
@@ -77,14 +74,7 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
   const failureReason = replyStatusText(task?.error_message?.trim() || (task?.current_step !== "finished" ? task?.current_step?.trim() : "")) || "这次没跑顺，请检查本地程序和招聘页面。";
   const currentStep = task?.status === "failed" ? failureReason : replyStatusText(task?.current_step);
 
-  useEffect(() => {
-    if (inboxOpen && autoOpenQuestions.current && summary && !summaryError && !summaryLoading) {
-      autoOpenQuestions.current = false;
-      if (summary.pending_count > 0) setQuestionsOpen(true);
-    }
-  }, [inboxOpen, summary, summaryError, summaryLoading]);
-
-  useEffect(()=>{setInboxOpen(false);setQuestionsOpen(false);setDirty(false);setPlan(null);setAccountOpen(false);setReplyAccount("");autoOpenQuestions.current=false},[owner]);
+  useEffect(()=>{setQuestionsOpen(false);setPlan(null);setAccountOpen(false);setReplyAccount("")},[owner]);
   useEffect(() => {
     setTask(null); setStatusError(""); setAccountOpen(false); setReplyAccount("");
     if (!agentBase) return;
@@ -189,10 +179,10 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
     } finally { operation.current = false; setBusy(false); }
   }
   const workspace=<ReplyWorkspace key={owner} onConfigured={onConfigured} standalone={standalone} busy={busy} running={running} ready={task!==null&&!statusError}
-    error={statusError||(task?.status==="failed"?failureReason:"")} onDirty={setDirty} revision={revision}
+    error={statusError||(task?.status==="failed"?failureReason:"")} revision={revision}
     retry={blockedCount>0?<Button disabled={busy} onClick={()=>void retryReports()}>重试待办（{blockedCount}）</Button>:null}
     onInbox={()=>{setQuestionsOpen(true);refreshInbox()}} onStop={()=>void changeRunning()} onReview={value=>void changeRunning(undefined,value)}
-    logs={<AutoReplyLogs key={owner+logsRevision} active={standalone||inboxOpen} onClear={()=>void clearLogsManually()} clearing={logClearing} disabled={busy}/>}/>;
+    logs={<AutoReplyLogs key={owner+logsRevision} active={standalone} onClear={()=>void clearLogsManually()} clearing={logClearing} disabled={busy}/>}/>;
   return <>
     {standalone?workspace:<>
     <Flex vertical gap={8} style={{ minWidth: 0, maxWidth: "min(320px, 55vw)" }}>
@@ -201,7 +191,7 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
       <span style={{ paddingInlineEnd: 8 }}><Badge showZero size="small" offset={[0, 7]} color={!summaryError && summary?.pending_count === 0 ? "var(--goodhr-text-secondary)" : undefined}
         count={summaryError ? "?" : summary ? summary.pending_count : "…"} overflowCount={99} title={summaryError || (summary ? `${summary.pending_count} 项待确认补充` : "正在核对待确认数量")}>
         <Button type="primary" data-testid="auto-reply-global" aria-label="自动回复工作台" icon={running ? <CommentOutlined aria-hidden="true" /> : <PlayCircleOutlined aria-hidden="true" />}
-          loading={busy} onClick={() => { autoOpenQuestions.current = true; setInboxOpen(true); refreshInbox(); if (AUTO_REPLY_ROLLOUT_CLOSED && !running) notify(AUTO_REPLY_ROLLOUT_MESSAGE, "info"); }}>
+          loading={busy} onClick={() => router.push("/admin/auto-reply")}>
           {running ? "自动回复运行中" : "自动回复"}
         </Button>
       </Badge></span>
@@ -211,12 +201,9 @@ export function AutoReplyGlobalControl({standalone=false,onConfigured}:{standalo
       title="自动回复已停止" description={<>{failureReason}<br />{AUTO_REPLY_ROLLOUT_CLOSED ? "打开自动回复工作台，仍可查看待确认问题和配置。" : "处理后点击“开始自动回复”重试。"}</>}
       style={{ overflowWrap: "anywhere" }} />}
     </Flex>
-    <AdminDialog open={inboxOpen} title="自动回复" cancelText="关闭" maxWidth="lg" loading={busy}
-      onClose={async()=>{if(!dirty||await confirm("关闭自动回复？","还有未保存的修改。关闭后将放弃本次修改。")){setInboxOpen(false);setDirty(false)}}}>
-      {inboxOpen&&workspace}
-    </AdminDialog></>}
-    <AdminDialog open={(standalone || inboxOpen) && questionsOpen} title="待补充消息" cancelText="关闭" maxWidth="md" onClose={() => setQuestionsOpen(false)}>
-      <AutoReplyInbox key={owner} summary={summary} loading={summaryLoading} error={summaryError} active={(standalone || inboxOpen) && questionsOpen} onRetry={refreshInbox} onApplied={()=>{refreshInbox();setRevision(n=>n+1)}} />
+    </>}
+    <AdminDialog open={standalone && questionsOpen} title="待补充消息" cancelText="关闭" maxWidth="md" onClose={() => setQuestionsOpen(false)}>
+      <AutoReplyInbox key={owner} summary={summary} loading={summaryLoading} error={summaryError} active={standalone && questionsOpen} onRetry={refreshInbox} onApplied={()=>{refreshInbox();setRevision(n=>n+1)}} />
     </AdminDialog>
     <AdminDialog open={accountOpen} title="确认当前招聘账号" confirmText="清空日志并开始" loading={busy}
       confirmDisabled={!replyAccount.trim()||!plan||running||!agentBase||!!statusError} onClose={() => setAccountOpen(false)} onConfirm={() => void changeRunning(replyAccount)}>

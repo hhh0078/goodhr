@@ -2,7 +2,8 @@
 import { test, expect } from "@playwright/test";
 import { mockUniformAdmin, uniformOrigin } from "./admin-uniform-fixture";
 
-test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, localStorage: [{ name: "goodhr5_access_token", value: "balance-only-synthetic-token" }] }] } });
+test.use({ storageState: { cookies: [], origins: [{ origin: uniformOrigin, localStorage: [{ name: "goodhr5_access_token", value: "balance-only-synthetic-token" },
+  { name: "goodhr5_local_agent_detect_cache", value: JSON.stringify({ baseURL: "http://127.0.0.1:" + (process.env.UI_UNIFORM_AGENT_PORT || "43129"), checkedAt: Date.now() }) }] }] } });
 test.setTimeout(90_000);
 const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
 const models = [{ id: "synthetic-a", name: "合成低价模型", description: "合成模型说明", input_price_per_1m_cents: 10, output_price_per_1m_cents: 20 }, { id: "synthetic-b", name: "合成视觉模型", description: "仅用于图片能力界面验证", input_price_per_1m_cents: 30, output_price_per_1m_cents: 40 }];
@@ -104,6 +105,9 @@ for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"])
     const path = new URL(route.request().url()).pathname;
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     if (path.endsWith("/auto-reply/status")) return route.fulfill({ headers, json: { ok: true, data: { status: "stopped" } } });
+    if (path.endsWith("/workspace")) return route.fulfill({ headers, json: { jobs: [{ id: "uniform-position-1", name: "测试岗位", platform_id: "boss", company_profile_id: "company-one", enabled: true, version: 1, faq_answers: {}, position_description: "", requirement: "" }] } });
+    if (path.endsWith("/company-profiles")) return route.fulfill({ headers, json: { company_profiles: [{id: "company-one", name: "测试公司"}] } });
+    if (path.endsWith("/mailbox")) return route.fulfill({ headers, json: {email: "uniform@example.invalid"} });
     if (path.endsWith("/questions/summary")) return route.fulfill({ headers, json: { pending_count: 0, positions: [] } });
     if (path.endsWith("/logs")) return route.fulfill({ headers, json: { items: [], next_cursor: "" } });
     if (/\/positions\/[^/]+\/status$/.test(path)) return route.fulfill({ headers, json: { configured_enabled: false, enabled: false, version: 1 } });
@@ -116,7 +120,7 @@ for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"])
   if (entry === "岗位") await page.getByRole("button", { name: "开始", exact: true }).first().click();
   else {
     await page.getByTestId("auto-reply-global").click();
-    await page.getByRole("dialog", { name: "自动回复", exact: true }).getByRole("button", { name: "开始自动回复", exact: true }).click();
+    await page.getByRole("region", { name: "自动回复工作台", exact: true }).getByRole("button", { name: "开始自动回复", exact: true }).click();
   }
   const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
   const notice = recharge.getByRole("alert").filter({ hasText: "当前余额不足 0.1 元，请充值余额或订阅后再试。" });
@@ -141,7 +145,7 @@ for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"])
     await page.getByRole("button", { name: "开始", exact: true }).first().click();
     await expect(page.getByRole("dialog", { name: "开始招聘岗位", exact: true })).toBeVisible();
   } else {
-    await page.getByRole("dialog", { name: "自动回复", exact: true }).getByRole("button", { name: "开始自动回复", exact: true }).click();
+    await page.getByRole("region", { name: "自动回复工作台", exact: true }).getByRole("button", { name: "开始自动回复", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "确认当前招聘账号", exact: true })).toBeVisible();
   }
 });
@@ -155,6 +159,9 @@ test("余额不足仍可停止自动回复，不额外检查启动余额", async
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     if (path.endsWith("/auto-reply/status")) return route.fulfill({ headers, json: { ok: true, data: { status: running ? "running" : "stopped" } } });
     if (path.endsWith("/auto-reply/stop")) { stopped++; running = false; return route.fulfill({ headers, json: { ok: true, data: { status: "stopped" } } }); }
+    if (path.endsWith("/workspace")) return route.fulfill({ headers, json: { jobs: [{ id: "uniform-position-1", name: "测试岗位", platform_id: "boss", company_profile_id: "company-one", enabled: true, version: 1, faq_answers: {}, position_description: "", requirement: "" }] } });
+    if (path.endsWith("/company-profiles")) return route.fulfill({ headers, json: { company_profiles: [{id: "company-one", name: "测试公司"}] } });
+    if (path.endsWith("/mailbox")) return route.fulfill({ headers, json: {email: "uniform@example.invalid"} });
     if (path.endsWith("/questions/summary")) return route.fulfill({ headers, json: { pending_count: 0, positions: [] } });
     if (path.endsWith("/logs")) return route.fulfill({ headers, json: { items: [], next_cursor: "" } });
     if (/\/positions\/[^/]+\/status$/.test(path)) return route.fulfill({ headers, json: { enabled: false, version: 1 } });
@@ -162,7 +169,8 @@ test("余额不足仍可停止自动回复，不额外检查启动余额", async
   });
   await page.goto("/admin/positions");
   await page.getByTestId("auto-reply-global").click();
-  const workspace = page.getByRole("dialog", { name: "自动回复", exact: true });
+  const workspace = page.getByRole("region", { name: "自动回复工作台", exact: true });
+  await expect(workspace.getByRole("button", { name: "停止自动回复", exact: true })).toBeVisible();
   const readsBeforeStop = walletReads;
   await workspace.getByRole("button", { name: "停止自动回复", exact: true }).click();
   await expect.poll(() => stopped).toBe(1);

@@ -121,7 +121,7 @@ func (s *AIConfigService) requestAICompletion(ctx context.Context, config aiConf
 	resp, err := doServerAIRequest(s.httpClient, req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", errors.New("AI 服务请求超时，请检查接口地址和网络")
+			return "", fmt.Errorf("AI 服务请求超时，请检查接口地址和网络：%w", context.DeadlineExceeded)
 		}
 		return "", fmt.Errorf("AI 服务连接失败：%w", err)
 	}
@@ -131,16 +131,19 @@ func (s *AIConfigService) requestAICompletion(ctx context.Context, config aiConf
 	if err != nil {
 		return "", fmt.Errorf("读取 AI 服务响应失败：%w", err)
 	}
-	// 设置助手需要区分余额不足和模型故障，避免把上游的原始错误正文发给用户。
-	if structured && resp.StatusCode == http.StatusPaymentRequired {
-		return "", &serverAIRequestError{Status: resp.StatusCode, Reason: "payment_required", Attempts: 1}
+	// 文本与 JSON 请求共用状态分类，不把供应商原始报错转交给自动回复页面。
+	switch resp.StatusCode {
+	case http.StatusPaymentRequired:
+		return "", &serverAIRequestError{Status: resp.StatusCode, Reason: "payment_required", Attempts: 1, Detail: "AI 可用额度不足"}
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return "", &serverAIRequestError{Status: resp.StatusCode, Reason: "http_status", Attempts: 1, Detail: "请检查 AI 接口地址、密钥和模型权限"}
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return "", fmt.Errorf("AI 服务返回状态码 %d：%s", resp.StatusCode, aiErrorMessage(body))
 	}
 	content := aiResponseContent(body)
 	if content == "" {
-		return "", errors.New("AI 服务响应中没有可用内容，请检查模型名称")
+		return "", &serverAIRequestError{Status: resp.StatusCode, Reason: "empty_content", Attempts: 1, Detail: "AI 服务响应中没有可用内容，请检查模型名称"}
 	}
 	return content, nil
 }

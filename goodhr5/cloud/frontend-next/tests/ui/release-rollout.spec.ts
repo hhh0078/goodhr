@@ -6,7 +6,8 @@ import { mockUniformAdmin, uniformOrigin } from "./admin-uniform-fixture";
 import { AUTO_REPLY_ROLLOUT_MESSAGE, AUTO_REPLY_TEST_NOTICE } from "../../lib/auto-reply-rollout";
 
 const output=resolve(process.env.UI_TEST_SCREENSHOT_DIR||"../../../output/release-rollout-20261109");
-test.use({storageState:{cookies:[],origins:[{origin:uniformOrigin,localStorage:[{name:"goodhr5_access_token",value:"rollout-synthetic-token"}]}]}});
+test.use({storageState:{cookies:[],origins:[{origin:uniformOrigin,localStorage:[{name:"goodhr5_access_token",value:"rollout-synthetic-token"},
+  { name: "goodhr5_local_agent_detect_cache", value: JSON.stringify({ baseURL: "http://127.0.0.1:" + (process.env.UI_UNIFORM_AGENT_PORT || "43129"), checkedAt: Date.now() }) }]}]}});
 
 /** rolloutFixture 按角色、会员与连接状态模拟灰度管理，不向真实账号、Agent或云端发送业务请求。 */
 async function rolloutFixture(page:Page,options:{role?:string;member?:boolean;online?:boolean;enabled?:boolean;platform?:string}={}){
@@ -14,10 +15,7 @@ async function rolloutFixture(page:Page,options:{role?:string;member?:boolean;on
   const state={balance:"100.9999" as string|null,running:false,writes:[] as Array<{path:string;body:Record<string,unknown>}>,config:{position_id:"uniform-position-1",company_profile_id:"company-one",enabled:Boolean(options.enabled),position_description:"原岗位说明",resume_request_message:"请发一份简历。",conditions:[],condition_options:[],default_phrases:[],phrase_overrides:[],phrases_version:"rollout-1",poll_interval_seconds:5,max_threads_per_checkpoint:3,version:1}};
   const headers={"access-control-allow-origin":"*","access-control-allow-methods":"*","access-control-allow-headers":"*"};
   await page.addLocatorHandler(page.getByRole("dialog",{name:"本地程序未连接",exact:true}),async()=>{await page.keyboard.press("Escape");});
-  await page.addInitScript(({port,online})=>{
-    if(online)localStorage.setItem("goodhr5_local_agent_detect_cache",JSON.stringify({baseURL:`http://127.0.0.1:${port}`,checkedAt:Date.now()}));
-    else localStorage.removeItem("goodhr5_local_agent_detect_cache");
-  },{port:process.env.UI_UNIFORM_AGENT_PORT||"43129",online});
+
   await page.route(/\/api\/(?:auth\/me|subscription\/status|ai-wallet$|positions(?:\?|$)|auto-reply\/|v1\/local\/auto-reply\/)/,async route=>{
     const request=route.request(),path=new URL(request.url()).pathname,method=request.method();
     if(method==="OPTIONS")return route.fulfill({status:204,headers});
@@ -26,6 +24,8 @@ async function rolloutFixture(page:Page,options:{role?:string;member?:boolean;on
     else if(path==="/api/auth/me")data={user:{id:"uniform-user",email:"uniform@example.invalid",role:options.role||"super_admin",tenant_id:"uniform-team",has_openid:true}};
     else if(path==="/api/subscription/status")data={subscription:{active:member,member_type:member?"max":"free",member_name:"合成Max会员",remaining_days:30,allow_auto_reply:member,allow_ai:member}};
     else if(path==="/api/ai-wallet")data={balance:state.balance,balance_units:1009999};
+    else if(path==="/api/auto-reply/workspace") data={jobs:[{id:"uniform-position-1",name:"测试岗位",platform_id:options.platform||"boss",company_profile_id:"company-one",enabled:state.config.enabled,version:state.config.version,faq_answers:{},position_description:state.config.position_description,requirement:""}]};
+    else if(path==="/api/auto-reply/mailbox") data={email:"uniform@example.invalid"};
     else if(path==="/api/auto-reply/questions/summary")data={pending_count:0,positions:[]};
     else if(path==="/api/auto-reply/logs")data=method==="DELETE"?{ok:true,deleted_count:0}:{items:[],next_cursor:"",retention_limit:1000};
     else if(path.endsWith("/auto-reply/status"))data={ok:true,data:{status:state.running?"running":"stopped"}};
@@ -63,7 +63,7 @@ for(const width of [1366,390]) for(const platform of ["boss","liepin","zhaopin",
   await settings.getByRole("button",{name:"保存配置",exact:true}).click();await expect(settings).toBeHidden();
   expect(state.config.enabled).toBe(["boss","liepin","hliepin","zhaopin"].includes(platform));
   await page.getByTestId("auto-reply-global").click();
-  const workspace=page.getByRole("dialog",{name:"自动回复",exact:true});
+  const workspace=page.getByRole("region", { name: "自动回复工作台", exact: true });
   await expect(workspace.getByText(AUTO_REPLY_TEST_NOTICE,{exact:true})).toBeVisible();
   await expect(workspace.getByRole("link",{name:"添加作者微信",exact:true})).toBeVisible();
  });
@@ -76,7 +76,7 @@ test("未开放平台仍可编辑和关闭已有配置，并停止既有运行",
  await settings.getByRole("textbox",{name:"自动回复岗位描述",exact:true}).fill("保留可编辑正文");
  await settings.getByRole("button",{name:"保存配置",exact:true}).click();await expect(settings).toBeHidden();expect(state.config.enabled).toBe(true);
  await card.getByRole("switch").click();await expect(card.getByRole("switch")).not.toBeChecked();await expect(card.getByRole("switch")).toBeDisabled();
- await page.getByTestId("auto-reply-global").click();const workspace=page.getByRole("dialog",{name:"自动回复",exact:true});
+ await page.getByTestId("auto-reply-global").click();const workspace=page.getByRole("region", { name: "自动回复工作台", exact: true });
  await workspace.getByRole("button",{name:"停止自动回复",exact:true}).click();expect(state.running).toBe(false);
 });
 
@@ -103,8 +103,12 @@ for(const width of [1366,390])test(`会员页 ${width}px 保留余额原精度�
 
 // 已确认的测试开放不要求先添加微信，账号核对完成后才发起一次启动。
 test("测试提示不阻止确认账号后启动",async({page})=>{
- const {state}=await rolloutFixture(page);await page.goto("/admin/positions");
- await page.getByTestId("auto-reply-global").click();const workspace=page.getByRole("dialog",{name:"自动回复",exact:true});
+ const {state}=await rolloutFixture(page,{enabled:true});
+ const headers={"access-control-allow-origin":"*","access-control-allow-methods":"*","access-control-allow-headers":"*"};
+ await page.route("**/api/v1/page/url", route=>route.fulfill({headers,json:{ok:true,data:{url:"https://example.invalid/chat"}}}));
+ await page.route("**/api/platforms/config/", route=>route.fulfill({headers,json:{platforms:[{platform_id:"boss",auth:{pages:[{url:"https://example.invalid/chat"}]},public:{pages:[{url:"https://example.invalid/login",code:"login"}]}}]}}));
+ await page.goto("/admin/positions");
+ await page.getByTestId("auto-reply-global").click();const workspace=page.getByRole("region", { name: "自动回复工作台", exact: true });
  await workspace.getByRole("button",{name:"开始自动回复",exact:true}).click();
  const account=page.getByRole("dialog",{name:"确认当前招聘账号",exact:true});await expect(account).toBeVisible();
  await account.getByRole("textbox",{name:"当前招聘账号",exact:true}).fill("合成招聘账号");
@@ -123,7 +127,7 @@ for(const width of [1366,390]) test(`共享后台菜单 ${width}px 保持可见�
 
 // 云端执行故障显示真实原因；恢复状态后允许开启，避免要求用户反复安装客户端。
 for (const width of [1366, 390]) test(`自动回复 ${width}px 显示云端错误并在恢复后允许开启`, async ({ page }) => {
- const { state } = await rolloutFixture(page);
+ const { state } = await rolloutFixture(page,{enabled:true});
  let unavailable = true;
  await page.route("**/api/v1/local/auto-reply/status", async route => {
   const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "*", "access-control-allow-headers": "*" };
@@ -132,7 +136,7 @@ for (const width of [1366, 390]) test(`自动回复 ${width}px 显示云端错�
  });
  await page.setViewportSize({ width, height: 960 }); await page.goto("/admin/positions");
  await page.getByTestId("auto-reply-global").click();
- const workspace = page.getByRole("dialog", { name: "自动回复", exact: true });
+ const workspace = page.getByRole("region", { name: "自动回复工作台", exact: true });
  await expect(workspace.getByText("云端执行程序尚未配置好", { exact: true })).toBeVisible();
  await expect(workspace.getByRole("button", { name: "开始自动回复", exact: true })).toBeDisabled();
  mkdirSync(output, { recursive: true }); await workspace.screenshot({ path: resolve(output, `auto-reply-cloud-error-${width}.png`), animations: "disabled" });

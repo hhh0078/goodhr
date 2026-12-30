@@ -190,6 +190,15 @@
   gap: 12px;
   min-width: 0;
 }
+.companyTools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.companyTools > :global(.ant-select) {
+  flex: 1;
+  min-width: 0;
+}
 .fields label:not(:global(.ant-checkbox-wrapper)) {
   display: flex;
   flex-direction: column;
@@ -230,15 +239,73 @@
   font-size: 14px;
 }
 .avatar {
-  display: grid;
-  place-items: center;
-  background: var(--goodhr-primary);
-  color: white;
-  border-radius: 10px;
-  width: 32px;
-  height: 32px;
-  font-size: 19px;
-  margin-right: 3px;
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.previewTitle,
+.previewBar,
+.samples {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.preview {
+  --line: var(--goodhr-border);
+  --soft: var(--goodhr-primary-soft);
+  --ink: var(--goodhr-primary-dark);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: min(510px, calc(100dvh - 224px));
+  min-height: 320px;
+  gap: 12px;
+  font-size: 13px;
+}
+.previewBar > :global(.ant-select) {
+  flex: 1;
+  min-width: 0;
+}
+.preview .messages {
+  background: var(--goodhr-bg);
+  border-radius: 12px;
+  padding: 16px;
+}
+.preview .reply {
+  background: white;
+  border: 1px solid var(--line);
+  max-width: 92%;
+}
+.preview .turn:first-child,
+.preview .compose {
+  margin: 0;
+}
+.preview small,
+.example > span {
+  color: var(--goodhr-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.example {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+}
+.example > span {
+  align-self: center;
+}
+.samples {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.samples button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--soft);
+}
+@media (max-width: 520px) {
+  .preview { gap: 8px; }
+  .preview .messages { padding: 12px; }
 }
 .messages {
   padding: 16px 12px;
