@@ -60,7 +60,12 @@ func candidatePostgresTestDB(t *testing.T, beforeNotes ...bool) *sql.DB {
 		}
 	}
 	// 简历模块隔离夹具补齐接收模块新增的只读字段，保留最小依赖，不加载其他业务表。
-	if _, err = db.Exec(`ALTER TABLE candidate_recommendations ADD COLUMN source_stage_label TEXT NOT NULL DEFAULT '';ALTER TABLE candidate_recommendation_events ADD COLUMN source_stage_label TEXT NOT NULL DEFAULT '',ADD COLUMN source_order INTEGER;ALTER TABLE candidate_tags ADD COLUMN color TEXT NOT NULL DEFAULT '',ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;`); err != nil {
+	if _, err = db.Exec(`ALTER TABLE positions ADD COLUMN customer_id TEXT,
+ ADD COLUMN business_config JSONB NOT NULL DEFAULT '{}', ADD COLUMN automation_configured BOOLEAN NOT NULL DEFAULT true;
+ COMMENT ON COLUMN positions.customer_id IS '测试岗位关联的客户';
+ COMMENT ON COLUMN positions.business_config IS '测试岗位的业务配置';
+ COMMENT ON COLUMN positions.automation_configured IS '测试岗位是否已配置自动招聘';
+ ALTER TABLE candidate_recommendations ADD COLUMN source_stage_label TEXT NOT NULL DEFAULT '';ALTER TABLE candidate_recommendation_events ADD COLUMN source_stage_label TEXT NOT NULL DEFAULT '',ADD COLUMN source_order INTEGER;ALTER TABLE candidate_tags ADD COLUMN color TEXT NOT NULL DEFAULT '',ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;`); err != nil {
 		t.Fatal(err)
 	}
 	return db
