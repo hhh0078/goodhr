@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildRuntimeInstallPayload, hasMissingRequiredRuntime, missingRequiredRuntimeURLs, requiredRuntimeComponents, runtimeDiskFull, runtimeMilestones, waitForRuntimeInstall } from "./admin-runtime.ts";
+import { browserStartupPhase, buildRuntimeInstallPayload, hasMissingRequiredRuntime, missingRequiredRuntimeURLs, requiredRuntimeComponents, runtimeDiskFull, runtimeMilestones, waitForRuntimeInstall } from "./admin-runtime.ts";
 
 test("解压时仅对明确的磁盘空间错误给出清理建议", () => {
 	for (const message of ["解压 Camoufox 失败：There is not enough space on the disk.", "磁盘空间不足。", "write: no space left on device"]) {
@@ -102,4 +102,33 @@ test("组件下载统计识别自动安装和失败进度，排除检查、跳�
 		installed_versions: { camoufox: { installed_at: at } },
 	}, now), { ...empty, download_at: at });
 	assert.deepEqual(runtimeMilestones({ installed_versions: { node_runtime: { installed_at: at } } }, now), { ...empty, download_at: at });
+});
+
+test("只恢复下载前停滞的浏览器检查，已校验、解压、下载及明确的安装错误保持原流程", () => {
+	const queued = { component: "camoufox", stage: "queued", running: false, percent: 0 };
+	assert.equal(browserStartupPhase(null), "");
+	assert.equal(browserStartupPhase({ install_progress: queued }), "waiting");
+	assert.equal(browserStartupPhase({ install_progress: { ...queued, running: true, percent: 1, stage: "check" } }), "checking");
+	assert.equal(browserStartupPhase({ install_progress: { ...queued, stage: "failed", percent: 1, message: "清单没读到" } }), "failed");
+	for (const change of [
+		{ component: "ocr" }, { component: "node_runtime" }, { stage: "download" }, { stage: "extract" },
+		{ received: 128 }, { percent: 95, stage: "check" }, { stage: "failed", message: "磁盘空间不足" },
+		{ stage: "failed", message: "Access is denied." }, { stage: "failed", message: "解压失败" },
+	]) {
+		assert.equal(browserStartupPhase({ install_progress: { ...queued, ...change } }), "");
+	}
+	for (const status of [{ camoufox_verified: true }, { camoufox_installed: true }, { runtime: { camoufox_installed: true } }]) {
+		assert.equal(browserStartupPhase({ ...status, install_progress: queued }), "");
+	}
+});
+
+test("安装期间本地程序重启时交还检查，安装进度轮询立即结束", async () => {
+	const waiting = { install_progress: { component: "camoufox", stage: "queued", percent: 0, running: false } };
+	const seen = [];
+	const status = await waitForRuntimeInstall(async () => {
+		assert.equal(seen.length, 0);
+		return waiting;
+	}, value => seen.push(value), true);
+	assert.equal(status, waiting);
+	assert.deepEqual(seen, [waiting]);
 });

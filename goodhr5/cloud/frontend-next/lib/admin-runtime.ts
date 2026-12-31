@@ -79,10 +79,23 @@ export function hasMissingDownloadableRuntime(runtime: any) {
 	return requiredRuntimeComponents(runtime).some((item) => item.key !== "system_runtime" && !item.installed);
 }
 
+/** browserStartupPhase 只识别下载前的浏览器检查。首次校验未过时，即使安装过，客户端也会暂时报未安装。 */
+export function browserStartupPhase(status: any) {
+	const progress = status?.install_progress;
+	if (status?.camoufox_installed || status?.runtime?.camoufox_installed || status?.camoufox_verified || progress?.component !== "camoufox" ||
+		Number(progress.received) > 0 || Number(progress.percent) > 1) return "";
+	if (progress.stage === "queued" || progress.stage === "check") return progress.running ? "checking" : "waiting";
+	if (progress.stage === "failed" && !progress.running && !runtimeDiskFull(String(progress.message || "")) &&
+		!/解压|磁盘|空间不足|权限|拒绝访问|access is denied|permission denied/i.test(progress.message || "")) return "failed";
+	return "";
+}
+
 /** waitForRuntimeInstall 等待本地异步安装真正完成，并把进度交给页面展示。 */
 export async function waitForRuntimeInstall(
 	readStatus: () => Promise<unknown>,
 	onStatus: (status: Record<string, unknown>) => void,
+	// 本地程序在安装途中重启时，允许强制安装弹窗接手启动检查，避免两个轮询同时等待。
+	handoffStartup = false,
 ) {
 	const deadline = Date.now() + 30 * 60 * 1000;
 	while (Date.now() < deadline) {
@@ -90,6 +103,7 @@ export async function waitForRuntimeInstall(
 		if (!response || typeof response !== "object") throw new Error("组件状态没拿到，请重试一次");
 		const status = response as Record<string, unknown>;
 		onStatus(status);
+		if (handoffStartup && browserStartupPhase(status)) return status;
 		const progress = status.install_progress && typeof status.install_progress === "object"
 			? status.install_progress as Record<string, unknown> : {};
 		if (!progress.running) {

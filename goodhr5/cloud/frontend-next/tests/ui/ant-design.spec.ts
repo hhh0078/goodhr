@@ -778,7 +778,9 @@ test.describe("旧版本地程序的浏览器检查", () => {
       });
       await page.goto("/admin/accounts");
       const dialog = page.getByRole("dialog", { name: "准备必要组件", exact: true });
-      await expect(dialog.getByText("正在检查浏览器修补包，请稍等")).toBeVisible();
+      await expect(dialog.getByRole("status")).toContainText("正在检查浏览器组件");
+      await expect(dialog.getByText(/等账号连接|连接后自动安装/)).toHaveCount(0);
+      await expect(dialog.getByRole("progressbar")).toHaveCount(0);
       await expect(dialog.getByText("未安装", { exact: true })).toHaveCount(0);
       await expect(dialog.getByText(/请刷新后台/)).toHaveCount(0);
       await expect(dialog).toHaveCSS("transform", "none");

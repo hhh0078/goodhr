@@ -309,13 +309,16 @@ export default function AdminApp({ children }: { children: ReactNode }) {
     };
   }, [user]);
 
-  /** refreshAgent 合并正在进行的探测，并返回本地程序是否已连上。 */
-  const refreshAgent = useCallback((fresh = false) => {
+  /** refreshAgent 合并正在进行的探测。组件检查重试只允许使用发起检查时的账号，短暂断线时保留重试入口。 */
+  const refreshAgent = useCallback((fresh = false, retryToken?: string) => {
     if (agentChecking.current) return agentChecking.current;
     const request = (async () => {
       try {
         const nextBase = await detectLocalAgent(agentBaseRef.current, fresh);
+        const timeoutMS = retryToken ? 10000 : 45000;
+        if (retryToken && retryToken !== getToken()) throw new Error("登录状态已变化，请刷新页面后再试。");
         if (!nextBase) {
+          if (retryToken) throw new Error("没收到本地程序的回应，请确认 GoodHR 已打开，再点「重新检查」。");
           agentBaseRef.current = "";
           setAgentBase("");
           setAgentVersion("");
@@ -325,14 +328,14 @@ export default function AdminApp({ children }: { children: ReactNode }) {
         setAgentBase(nextBase);
         setAgentVersion("");
         const token = getToken();
-        await syncCloudSessionToLocalAgent(nextBase, 45000, token);
+        await syncCloudSessionToLocalAgent(nextBase, timeoutMS, token);
         void reportUserFlow({
           step: "agent_detected",
           source: "frontend_agent_probe",
         });
         const [runtimeResult, healthResult] = await Promise.allSettled([
-          readRuntimeAfterSession(nextBase, token),
-          localRequest(nextBase, "/health"),
+          readRuntimeAfterSession(nextBase, token, timeoutMS),
+          localRequest(nextBase, "/health", { timeoutMS }),
         ]);
         const health =
           healthResult.status === "fulfilled" ? healthResult.value : {};
@@ -372,6 +375,7 @@ export default function AdminApp({ children }: { children: ReactNode }) {
             message: "运行组件状态读取失败",
             source: "frontend_agent_probe",
           });
+          if (retryToken) throw runtimeResult.reason;
         }
         return true;
       } finally {
@@ -1033,6 +1037,8 @@ export default function AdminApp({ children }: { children: ReactNode }) {
             onRetry={() => refreshAgent(true)}
           />}
           <RequiredRuntimeInstaller
+            key={JSON.stringify([agentBase, user?.id || user?.email])}
+            refreshAgent={refreshAgent}
             agentBase={agentBase}
             onInstallViewChange={setRuntimeInstallerActive}
             onboardingConfig={onboardingConfig}

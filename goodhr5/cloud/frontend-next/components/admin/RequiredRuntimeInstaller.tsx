@@ -12,6 +12,7 @@ import { cloudRequest, getToken, localRequest, startRuntimeInstall } from "@/lib
 import { publishOnboardingEvent, subscribeOnboardingEvents } from "@/lib/onboarding-events";
 import {
   type RequiredRuntimeComponent,
+  browserStartupPhase,
   buildRuntimeInstallPayload,
   formatRuntimeBytes,
   hasMissingDownloadableRuntime,
@@ -21,6 +22,7 @@ import {
   waitForRuntimeInstall,
 } from "@/lib/admin-runtime";
 import { AUTHOR_CONTACT } from "@/lib/author-contact";
+import { useBrowserCheckRecovery } from "./useBrowserCheckRecovery";
 import { reportUserFlow } from "@/lib/user-flow";
 
 type RequiredRuntimeInstallerProps = {
@@ -28,6 +30,7 @@ type RequiredRuntimeInstallerProps = {
   deferred?: boolean;
   onInstallViewChange: (active: boolean) => void;
   agentBase: string;
+  refreshAgent: (fresh: boolean, retryToken: string) => Promise<boolean>;
   onboardingConfig: any;
   notify: (
     message: string,
@@ -38,6 +41,7 @@ type RequiredRuntimeInstallerProps = {
 /** RequiredRuntimeInstaller 在 Node、浏览器或 OCR 缺失时展示必要组件安装进度。 */
 export default function RequiredRuntimeInstaller({
   agentBase,
+  refreshAgent,
   onboardingConfig,
   notify,
   onInstallViewChange,
@@ -47,8 +51,8 @@ export default function RequiredRuntimeInstaller({
   const [loadedAgentBase, setLoadedAgentBase] = useState("");
   const [installing, setInstalling] = useState(false);
   const [checkingSystem, setCheckingSystem] = useState(false);
-  const [error, setError] = useState("");
-  const timerRef = useRef<number | null>(null);
+  const [installError, setError] = useState("");
+  const reading = useRef<number | null>(null);
   const runtimeReadEpochRef = useRef(0);
   const autoInstallRef = useRef("");
   const pendingAgentRef = useRef("");
@@ -75,10 +79,13 @@ export default function RequiredRuntimeInstaller({
       loadedAgentBase === agentBase &&
       components.some((item) => !item.installed),
   );
-  const running = Boolean(installing || progress?.running);
-  // 本地程序在首次校验通过前会暂时报未安装，此时还不能判断是否需要下载。
-  const browserCheck = progress.component === "camoufox" && ["queued", "check"].includes(progress.stage);
-  const checkingBrowser = browserCheck && progress.running;
+  const phase = visible && missingDownloadable ? browserStartupPhase(runtime) : "";
+  const recovery = useBrowserCheckRecovery(phase, refreshAgent);
+  const browserCheck = Boolean(phase);
+  const error = browserCheck ? (recovery.error && phase === "failed" && progress.message
+    ? String(progress.message) : recovery.error) : installError;
+  const checkingBrowser = browserCheck && !error;
+  const running = browserCheck ? checkingBrowser : Boolean(installing || progress?.running);
   useAdminOverlay(visible || (!deferred && (running || checkingSystem)));
   // 自动安装和失败重试都要露出整个弹框；只缺 Windows 运行库时保留手动操作引导。
   const installView = visible && (missingDownloadable || running || progress.stage === "failed");
@@ -104,9 +111,11 @@ export default function RequiredRuntimeInstaller({
       setLoadedAgentBase("");
       return;
     }
+    if (reading.current === epoch) return;
+    reading.current = epoch;
     try {
       const status =
-        (await localRequest(agentBase, "/api/v1/runtime/status")) || {};
+        (await localRequest(agentBase, "/api/v1/runtime/status", { timeoutMS: 8000 })) || {};
       if (epoch !== runtimeReadEpochRef.current) return;
       setRuntime(status);
       setLoadedAgentBase(agentBase);
@@ -115,15 +124,17 @@ export default function RequiredRuntimeInstaller({
       setError(
         loadError instanceof Error ? loadError.message : "运行组件状态读取失败",
       );
+    } finally {
+      if (reading.current === epoch) reading.current = null;
     }
   }, [agentBase]);
 
   /** installRuntime 触发必要运行组件安装。 */
   async function installRuntime() {
-    if (!agentBase || running) return;
+    if (!agentBase || running || installing) return;
+    const epoch = ++runtimeReadEpochRef.current;
     setInstalling(true);
     setError("");
-    startPolling();
     try {
       const token = getToken();
       let config = onboardingConfig;
@@ -138,12 +149,17 @@ export default function RequiredRuntimeInstaller({
           `运行组件下载地址没拿到：${missing.join("、")}。我重新拉了一次还是空，请检查系统配置。`,
         );
       }
+      if (epoch !== runtimeReadEpochRef.current) return;
       await startRuntimeInstall(agentBase, buildRuntimeInstallPayload(config), token);
       const finalStatus = await waitForRuntimeInstall(
-        () => localRequest(agentBase, "/api/v1/runtime/status"),
-        (status) => setRuntime(status),
+        () => {
+          if (epoch !== runtimeReadEpochRef.current || getToken() !== token) throw new Error("组件检查已切换，请重试。");
+          return localRequest(agentBase, "/api/v1/runtime/status", { timeoutMS: 8000 });
+        },
+        (status) => { if (epoch === runtimeReadEpochRef.current) setRuntime(status); },
+        true,
       );
-      setRuntime(finalStatus);
+      if (epoch !== runtimeReadEpochRef.current || browserStartupPhase(finalStatus)) return;
       const finalSystem =
         finalStatus?.system_runtime &&
         typeof finalStatus.system_runtime === "object"
@@ -170,6 +186,7 @@ export default function RequiredRuntimeInstaller({
         notify("必要组件安装完成，可以继续搬砖了", "success");
       }
     } catch (installError) {
+      if (epoch !== runtimeReadEpochRef.current) return;
       const message =
         installError instanceof Error
           ? installError.message
@@ -217,20 +234,6 @@ export default function RequiredRuntimeInstaller({
     }
   }
 
-  /** startPolling 开始轮询安装进度。 */
-  function startPolling() {
-    if (timerRef.current != null) return;
-    void loadStatus();
-    timerRef.current = window.setInterval(() => void loadStatus(), 1000);
-  }
-
-  /** stopPolling 停止轮询安装进度。 */
-  function stopPolling() {
-    if (timerRef.current == null) return;
-    window.clearInterval(timerRef.current);
-    timerRef.current = null;
-  }
-
   useEffect(() => {
     void loadStatus();
     return () => { runtimeReadEpochRef.current += 1; };
@@ -243,10 +246,11 @@ export default function RequiredRuntimeInstaller({
     setLoadedAgentBase(agentBase);
   }), [agentBase]);
   useEffect(() => {
-    if (visible || running) startPolling();
-    else stopPolling();
-    return stopPolling;
-  }, [visible, running, loadStatus]);
+    // 手动安装由 waitForRuntimeInstall 读取，其他阶段只保留一个在途请求。
+    if (installing || (!visible && !progress.running)) return;
+    const timer = window.setInterval(() => void loadStatus(), 1000);
+    return () => window.clearInterval(timer);
+  }, [visible, installing, progress.running, loadStatus]);
   useEffect(() => {
     if (!agentBase || loadedAgentBase !== agentBase) {
       pendingAgentRef.current = "";
@@ -258,20 +262,22 @@ export default function RequiredRuntimeInstaller({
     }
   }, [visible, runtime, components, agentBase, loadedAgentBase]);
   useEffect(() => {
-    if (progress?.stage === "failed")
+    if (browserCheck) setError("");
+    else if (progress?.stage === "failed")
       setError(String(progress?.message || "必要组件安装失败"));
     else if (progress.running) setError("");
-  }, [progress?.stage, progress?.message, progress.running]);
+  }, [browserCheck, progress?.stage, progress?.message, progress.running]);
 
   useEffect(() => {
     // 新程序会在账号连接后自行校验并补装。老程序完成浏览器检查后，可能还缺 Node 或 OCR。
     // 同一组缺失项只自动提交一次，安装失败留给手动重试，避免被轮询反复触发。
-    if (!visible || !missingDownloadable || running || browserCheck || progress.stage === "failed" || !getToken()) return;
+    if (!missingDownloadable || browserCheck) autoInstallRef.current = "";
+    if (!visible || !missingDownloadable || installing || running || browserCheck || progress.stage === "failed" || !getToken()) return;
     const key = `${agentBase}/${missingComponentNames}`;
     if (autoInstallRef.current === key) return;
     autoInstallRef.current = key;
     void installRuntime();
-  }, [visible, missingDownloadable, running, browserCheck, progress.stage, agentBase, missingComponentNames]);
+  }, [visible, missingDownloadable, installing, running, browserCheck, progress.stage, agentBase, missingComponentNames]);
 
   return (
     <Modal
@@ -292,7 +298,7 @@ export default function RequiredRuntimeInstaller({
           <Card key={item.key} size="small" styles={{ body: { padding: "8px 12px" } }}>
             <Flex align="center" justify="space-between" gap={8}>
               <Typography.Text strong>{item.name}</Typography.Text>
-              {componentStatusTag(item, runtime)}
+              {componentStatusTag(item, runtime, browserCheck, error)}
             </Flex>
           </Card>
         ))}
@@ -330,7 +336,11 @@ export default function RequiredRuntimeInstaller({
         />
         </div>
       ) : null}
-      {partialInstall ? (
+      {browserCheck ? (
+        checkingBrowser && <Typography.Paragraph role="status" type="secondary" style={{ margin: "16px 0 0" }}>
+          {recovery.retrying ? "正在重新检查浏览器组件，缺少的组件会自动安装。" : "正在检查浏览器组件，缺少的组件会自动安装。"}
+        </Typography.Paragraph>
+      ) : partialInstall ? (
         <Alert
           type="info"
           showIcon
@@ -341,13 +351,13 @@ export default function RequiredRuntimeInstaller({
       ) : running || (progress?.message && progress.stage !== "space" && !(progress.stage === "failed" && !percent)) ? (
         <Card size="small" style={{ marginTop: 16 }}>
           <Typography.Text strong>
-            {browserCheck ? "检查浏览器组件" : runtimeProgressTitle(progress?.stage)}
+            {runtimeProgressTitle(progress?.stage)}
           </Typography.Text>
-          <Progress
+          {percent > 0 && <Progress
             percent={percent}
             status={progress.stage === "failed" ? "exception" : undefined}
             format={() => `${percent}%`}
-          />
+          />}
           {!error || progress.message !== error ? (
             <Typography.Paragraph type="secondary" style={{ overflowWrap: "anywhere" }}>
               {progress?.message || "正在准备安装"}
@@ -365,18 +375,14 @@ export default function RequiredRuntimeInstaller({
             title={diskFull ? "磁盘空间不足，请清理 GoodHR 数据目录所在盘，再点「重试安装」。" : error}
             showIcon
             style={{ overflowWrap: "anywhere" }}
-            description={diskFull ? error : browserCheck && !running ? (
-              <Typography.Link href="/download" target="_blank" rel="noreferrer">
-                下载新版 GoodHR 本地程序
-              </Typography.Link>
-            ) : null}
+            description={diskFull ? error : null}
           />
           <Flex align="center" justify="center" wrap gap={8}>
             <Flex vertical gap={6} style={{ flex: "1 1 154px" }}>
               <Typography.Text strong>出现问题别慌</Typography.Text>
-              <Typography.Text>
+              {!browserCheck && <Typography.Text>
                 如果确认是 360、电脑管家等杀毒软件拦截了 GoodHR 官网安装包，可临时关闭防护再试。重试后请立即恢复防护。
-              </Typography.Text>
+              </Typography.Text>}
               <Typography.Text strong>如果还不行，请添加作者微信，我来免费处理。</Typography.Text>
             </Flex>
             <Flex vertical align="center">
@@ -399,12 +405,12 @@ export default function RequiredRuntimeInstaller({
           data-onboarding="runtime-install"
           block
           type="primary"
-          icon={<DownloadOutlined />}
+          icon={browserCheck ? undefined : <DownloadOutlined />}
           loading={running}
-          onClick={() => void installRuntime()}
+          onClick={browserCheck ? recovery.retry : () => void installRuntime()}
           style={{ marginTop: error ? 8 : 20 }}
         >
-          {checkingBrowser ? "正在检查..." : running ? "正在安装..." : error ? "重试安装" : browserCheck ? "连接后自动安装" : "安装必要组件"}
+          {browserCheck ? (error ? "重新检查" : "正在检查...") : running ? "正在安装..." : error ? "重试安装" : "安装必要组件"}
         </Button>
       ) : null}
     </Modal>
@@ -412,15 +418,18 @@ export default function RequiredRuntimeInstaller({
 }
 
 /** componentStatusTag 展示单个组件状态，浏览器通过校验不等于所有组件已就绪。 */
-function componentStatusTag(item: RequiredRuntimeComponent, runtime: any) {
+function componentStatusTag(item: RequiredRuntimeComponent, runtime: any, browserCheck: boolean, error: string) {
   if (item.installed) return <Tag color="success">已可用</Tag>;
   if (item.key === "system_runtime") return <Tag color="warning">需安装或修复</Tag>;
   if (item.key === "camoufox" && runtime?.camoufox_verified) return <Tag color="success">已安装</Tag>;
+  if (item.key === "camoufox" && browserCheck) {
+    return error ? <Tag color="error">检查未完成</Tag> : <Tag color="processing">检查中</Tag>;
+  }
   const progress = runtime?.install_progress;
   if (item.key === progress?.component) {
     if (progress.stage === "failed") return <Tag color="error">安装失败</Tag>;
     if (progress.running) return <Tag color="processing">{runtimeProgressTitle(progress.stage)}</Tag>;
-    if (progress.stage === "queued") return <Tag color="warning">等账号连接</Tag>;
+    if (progress.stage === "queued") return <Tag color="warning">待安装</Tag>;
   }
   return <Tag color="warning">未安装</Tag>;
 }

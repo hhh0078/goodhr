@@ -295,9 +295,9 @@ function checkRuntimeAccount(token: string) {
 }
 
 /** readRuntimeAfterSession 在云端会话同步后，仅为仍在等待账号的旧版程序启动首次浏览器检查。 */
-export async function readRuntimeAfterSession(baseURL: string, token: string) {
+export async function readRuntimeAfterSession(baseURL: string, token: string, timeoutMS = 45000) {
   checkRuntimeAccount(token);
-  const status = await localRequest(baseURL, "/api/v1/runtime/status");
+  const status = await localRequest(baseURL, "/api/v1/runtime/status", { timeoutMS });
   checkRuntimeAccount(token);
   const progress = status?.install_progress;
   const version = /^v?6\.3\.4\.(\d+)$/i.exec(String(status?.agent_version || status?.version || "").trim());
@@ -305,9 +305,9 @@ export async function readRuntimeAfterSession(baseURL: string, token: string) {
   if (!version || Number(version[1]) >= 18 || status.camoufox_installed !== false ||
       progress?.component !== "camoufox" || progress.stage !== "queued" ||
       progress.running !== false || progress.percent !== 0) return status;
-  await localRequest(baseURL, "/api/v1/session/bind", { method: "POST", body: { token } });
+  await localRequest(baseURL, "/api/v1/session/bind", { method: "POST", body: { token }, timeoutMS });
   checkRuntimeAccount(token);
-  const refreshed = await localRequest(baseURL, "/api/v1/runtime/status");
+  const refreshed = await localRequest(baseURL, "/api/v1/runtime/status", { timeoutMS });
   checkRuntimeAccount(token);
   return refreshed;
 }
@@ -372,7 +372,8 @@ async function detectLocalAgentOnce(
   for (const port of ports) {
     const baseURL = `http://127.0.0.1:${port}`;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 450);
+    // 刚启动或正在解压组件时本地程序可能响应较慢，避免误报未安装。
+    const timeout = window.setTimeout(() => controller.abort(), 1500);
     try {
       const response = await fetch(`${baseURL}/health`, {
         cache: "no-store",
