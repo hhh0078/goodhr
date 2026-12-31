@@ -100,3 +100,18 @@ func TestNonstreamRewriteInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+// TestCompatibleChatRejectsPartialBody 验证超出传输上限的长对话不会截掉尾部后继续请求或计费。
+func TestCompatibleChatRejectsPartialBody(t *testing.T) {
+	service, _ := embeddingFixture(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("超长请求到达了上游")
+		return nil, nil
+	}))
+	req := httptest.NewRequest("POST", "/api/ai-compatible/v1/chat/completions", strings.NewReader(strings.Repeat("x", maxAICompatibleBodyBytes+1)))
+	req.Header.Set("Authorization", "Bearer embedding-user-key")
+	w := httptest.NewRecorder()
+	service.CompatibleChat(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("未明确拒绝超长请求：%d", w.Code)
+	}
+}

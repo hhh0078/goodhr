@@ -1,4 +1,4 @@
-// Package auto_reply 本文件验证AI提议没有业务副作用、证据校验、增量条件和上下文预算。
+// Package auto_reply 本文件验证AI提议没有业务副作用、证据校验、增量条件和完整上下文。
 package auto_reply
 
 import (
@@ -74,7 +74,7 @@ func TestUnconfiguredConditionCannotBeReviewedOrAsked(t *testing.T) {
 			{ID: "chengdu", PositionID: "position", SourceType: "position", PositionConditionID: "location", ItemType: "confirm", Content: "可以在成都工作", Status: "pending"},
 			{ID: "old-ai", PositionID: "position", SourceType: "ai", ItemType: "confirm", Content: "具备高中数学教学经验", Status: "pending"},
 		}
-		bounded, err := boundedReplyContext(input)
+		bounded, err := prepareReplyContext(input)
 		if err != nil || len(bounded.ConfirmationItems) != 1 || bounded.ConfirmationItems[0].ID != "chengdu" {
 			t.Fatalf("模型上下文包含未配置条件：%+v %v", bounded.ConfirmationItems, err)
 		}
@@ -105,7 +105,7 @@ func TestPendingBatchDoesNotLoseEarlierQuestion(t *testing.T) {
 	if got != "薪资为8千到1万。" {
 		t.Fatal(got)
 	}
-	bounded, err := boundedReplyContext(input)
+	bounded, err := prepareReplyContext(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,31 +113,79 @@ func TestPendingBatchDoesNotLoseEarlierQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(messages[1].Content, "薪资多少") || !strings.Contains(messages[1].Content, "pending_messages") {
-		t.Fatal(messages[1].Content)
+	if !strings.Contains(messages[len(messages)-1].Content, "薪资多少") || !strings.Contains(messages[len(messages)-1].Content, "pending_messages") {
+		t.Fatal(messages[len(messages)-1].Content)
 	}
 }
 
-// TestReplyContextBudgetKeepsPendingBatch 验证庞大历史会被裁剪，待处理批次完整保留且调用字节数有限。
-func TestReplyContextBudgetKeepsPendingBatch(t *testing.T) {
+// TestReplyContextKeepsHistoryAndPendingBatch 验证超出旧总预算及历史条数限制时仍完整传入，且每条待答消息只出现一次。
+func TestReplyContextKeepsHistoryAndPendingBatch(t *testing.T) {
 	input := ReplyContext{BasedOnMessageKey: "new"}
 	for index := 0; index < 5000; index++ {
-		input.Messages = append(input.Messages, cloud.AutoReplyMessage{Fingerprint: fmt.Sprint(index), Direction: "candidate", TextContent: strings.Repeat("历史", 2000)})
+		input.Messages = append(input.Messages, cloud.AutoReplyMessage{Fingerprint: fmt.Sprint(index), Direction: "candidate", TextContent: fmt.Sprintf("历史第%d条", index)})
 	}
-	latest := cloud.AutoReplyMessage{Fingerprint: "new", Direction: "candidate", TextContent: "工作地点在哪里"}
-	input.Messages = append(input.Messages, latest)
+	latest := cloud.AutoReplyMessage{Fingerprint: "new", Direction: "candidate", TextContent: strings.Repeat("长问题", 5000) + "本轮末尾"}
 	input.PendingMessages = []cloud.AutoReplyMessage{latest}
-	bounded, err := boundedReplyContext(input)
+	prepared, err := prepareReplyContext(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	messages, _ := initialToolMessages(bounded)
-	raw, _ := json.Marshal(messages)
-	if len(raw) > maxReplyContextBytes || len(bounded.Messages) >= 80 || len(bounded.PendingMessages) != 1 || bounded.PendingMessages[0].TextContent != latest.TextContent {
-		t.Fatalf("预算失效：%d字节 %d条", len(raw), len(bounded.Messages))
+	messages, err := initialToolMessages(prepared)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(input.Messages) != 5001 {
-		t.Fatal("修改了调用方原始历史")
+	var dynamic replyPromptInput
+	if err = json.Unmarshal([]byte(messages[len(messages)-1].Content), &dynamic); err != nil {
+		t.Fatal(err)
+	}
+	if len(dynamic.Messages) != 5000 || dynamic.Messages[0].TextContent != "历史第0条" || dynamic.Messages[4999].TextContent != "历史第4999条" ||
+		len(dynamic.PendingMessages) != 1 || dynamic.PendingMessages[0].TextContent != latest.TextContent || len(input.Messages) != 5000 {
+		t.Fatal("历史或本轮原文丢失、重复，或调用方原始消息被修改")
+	}
+}
+
+// TestReplyStablePrefixAcrossCandidates 验证同岗位不同候选人共用固定前缀，跨岗位变动即时生效。
+func TestReplyStablePrefixAcrossCandidates(t *testing.T) {
+	var system, position string
+	for i := 0; i < 20; i++ {
+		input := responderInput("https://example.test")
+		input.Position.Config.PositionDescription = strings.Repeat("岗", 20000) + "\n【已核实问答】提供班车"
+		input.Position.CompanyProfile.Overview = strings.Repeat("公", 9999) + "甲"
+		input.Position.CompanyProfile.ExtraInfo = strings.Repeat("补", 9999) + "乙"
+		candidate := fmt.Sprintf("候选人编号%d", i)
+		input.Messages[0].TextContent = candidate + "：班车几点开？"
+		input.Messages[0].Fingerprint = fmt.Sprintf("本轮%d", i)
+		input.BasedOnMessageKey = input.Messages[0].Fingerprint
+		input.CandidateState.Candidate = &cloud.AutoReplyStoredCandidate{RawText: strings.Repeat("简", 15000) + candidate, BasicInfo: strings.Repeat("基", 5000) + "基本信息末尾", PersonalDescription: strings.Repeat("介", 5000) + "个人简介末尾"}
+		prepared, err := prepareReplyContext(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := initialToolMessages(prepared)
+		if err != nil || len(rows) != 3 || rows[0].Role != "system" || rows[1].Role != "user" || rows[2].Role != "user" {
+			t.Fatal("请求顺序有误", err)
+		}
+		if i == 0 {
+			system, position = rows[0].Content, rows[1].Content
+		}
+		if rows[0].Content != system || rows[1].Content != position || !strings.HasPrefix(system, ReplyFactRules) || strings.Contains(system+position, candidate) || strings.Contains(rows[2].Content, "提供班车") {
+			t.Fatalf("第%d次对话固定前缀被打断或资料混用", i+1)
+		}
+		for _, v := range []string{"提供班车", input.Position.CompanyProfile.Overview, input.Position.CompanyProfile.ExtraInfo} {
+			if !strings.Contains(position, v) {
+				t.Fatal("岗位或公司正文被截断")
+			}
+		}
+		for _, v := range []string{input.CandidateState.Candidate.RawText, "基本信息末尾", "个人简介末尾", input.Messages[0].TextContent} {
+			if !strings.Contains(rows[2].Content, v) {
+				t.Fatal("候选人原文被截断")
+			}
+		}
+		input.Position.Config.PositionDescription = "岗位已修改"
+		next, err := PositionPromptJSON(input.Position)
+		if err != nil || !strings.Contains(next, "岗位已修改") || strings.Contains(next, "提供班车") {
+			t.Fatal("旧问答被复用", err)
+		}
 	}
 }
 

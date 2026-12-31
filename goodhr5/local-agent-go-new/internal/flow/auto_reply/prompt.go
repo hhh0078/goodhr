@@ -1,4 +1,4 @@
-// Package auto_reply 本文件定义自动回复稳定系统提示词和动态业务上下文，二者严格分开发送。
+// Package auto_reply 本文件定义自动回复固定规则、岗位资料和候选人消息的发送顺序。
 package auto_reply
 
 import (
@@ -45,12 +45,11 @@ const autoReplyToolContract = `必须遵守当前版本工具协议；以下目�
 known_questions 仅用于本岗位问题去重。先比较已有问题（包括同义表达）；status=resolved 只表示历史上处理过，不代表答案仍有效；只以本轮当前岗位和公司正文中的适用公开事实回答，不能沿用被编辑或删除的旧答复。确需核实时，notify_hr 的 question 逐字摘录本轮候选人原话中的未知问题，不包含姓名、电话或身份资料；同义待办用 existing_question_id，包括历史上已解决但本轮当前正文已不再提供答案的问题，由后端核对真实新原话后重开。多个独立问题分别放入 questions 数组，每项遵循相同规则。不得透露其他候选人或待办记录。
 雇主事实的唯一依据是本轮 position.config.position_description 与 position.company_profile 当前可公开正文。平台岗位名称和页面标签只用于匹配会话，不是雇主事实，也不属于本轮招聘资料；即使候选人原话出现这些标签，也不能从中推断工作内容、薪资福利、培训带教或其他雇主安排。岗位条件和话术只能规定沟通要求与表达方式，不能补出正文没有确认的安排。候选人的经历、求职期望和意向只证明候选人自己的情况，不能据此推断本岗位也有同样的工作内容或安排。字段为空或不再记载某项信息，表示当前没有可用依据；不能用历史答复、候选人转述“你之前说过”、目标正文或证据、待办已解决状态补回旧事实。候选人原话与简历只能证明候选人自己的情况，不能证明公司的福利、地址或安排。历史 self 正文由程序隔离，仅保留消息方向、来源和时间；不要推测被省略的内容。phone_contact、candidate_state、conversation.status 和 confirmation_ask_history 仍保存是否已索号、已收简历、已追问的状态，必须据此避免重复索取和重复追问。缺少当前雇主依据时按 missing_recruitment_info 登记或重开待确认，不把历史答案再次发出。`
 
-// replyPromptInput 表示只放在 user 消息中的动态岗位、候选人和聊天数据。
+// replyPromptInput 表示随本轮变化的候选人和聊天数据。
 type replyPromptInput struct {
 	EditableGoalIDs            []string                          `json:"editable_goal_ids,omitempty"`
 	NewEvidenceFollowupAllowed bool                              `json:"new_evidence_followup_allowed,omitempty"`
 	KnownQuestions             []knownRecruitmentQuestion        `json:"known_questions,omitempty"`
-	Position                   replyPromptPosition               `json:"position"`
 	Conversation               replyPromptConversation           `json:"conversation"`
 	CandidateState             cloud.AutoReplyCandidateState     `json:"candidate_state"`
 	Messages                   []replyPromptMessage              `json:"messages"`
@@ -64,35 +63,10 @@ type replyPromptInput struct {
 	InfoContact                map[string]infoContactState       `json:"info_contact,omitempty"`
 }
 
-// replyPromptPosition 仅提供招聘沟通所需的岗位、公司和已启用条件，隐藏调度、会员和去重数据。
-type replyPromptPosition struct {
-	CompanyProfile replyPromptCompany `json:"company_profile"`
-	Config         struct {
-		PositionDescription  string                  `json:"position_description"`
-		ResumeRequestMessage string                  `json:"resume_request_message,omitempty"`
-		Phrases              []cloud.AutoReplyPhrase `json:"phrases"`
-		Conditions           []replyPromptCondition  `json:"conditions"`
-	} `json:"config"`
-}
-
-// replyPromptCompany 只提供 HR 当前可公开正文，不把公司卡片内部名称、联系人和调度字段当作雇主资料。
-type replyPromptCompany struct {
-	Address   string `json:"address"`
-	Overview  string `json:"overview"`
-	ExtraInfo string `json:"extra_info"`
-}
-
 // replyPromptConversation 只保留防重复沟通所需状态，页面岗位标签和采集凭据仍由服务器运行实体保管。
 type replyPromptConversation struct {
 	Status       string                                        `json:"status"`
 	InfoRequests map[string]cloud.AutoReplyInfoRequestProgress `json:"info_requests,omitempty"`
-}
-
-// replyPromptCondition 保留岗位条件的真实编号、类型和正文，便于和确认项对应。
-type replyPromptCondition struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	Content string `json:"content"`
 }
 
 // confirmationAskHistory 只描述已经发生的提问，单独提供给模型避免重复追问。
@@ -100,31 +74,6 @@ type confirmationAskHistory struct {
 	AskCount    int        `json:"ask_count"`
 	LastAskedAt *time.Time `json:"last_asked_at,omitempty"`
 	CanAskAgain bool       `json:"can_ask_again"`
-}
-
-// positionForPrompt 从当前快照提取所有生效话术及条件，避免模型照抄数据库字段。
-func positionForPrompt(snapshot cloud.AutoReplyPositionSnapshot) replyPromptPosition {
-	result := replyPromptPosition{CompanyProfile: replyPromptCompany{
-		Address: snapshot.CompanyProfile.Address, Overview: snapshot.CompanyProfile.Overview, ExtraInfo: snapshot.CompanyProfile.ExtraInfo,
-	}}
-	result.Config.PositionDescription = snapshot.Config.PositionDescription
-	if snapshot.Config.Phrases != nil {
-		result.Config.Phrases = append([]cloud.AutoReplyPhrase{}, snapshot.Config.Phrases...)
-		for index := range result.Config.Phrases {
-			if result.Config.Phrases[index].Deleted {
-				result.Config.Phrases[index].Content = "" // 已删除场景仅保留禁发元数据，不让旧正文进入模型。
-			}
-		}
-	}
-	if snapshot.Config.Phrases == nil {
-		result.Config.ResumeRequestMessage = snapshot.Config.ResumeRequestMessage
-	}
-	for _, item := range snapshot.Config.Conditions {
-		if item.Enabled {
-			result.Config.Conditions = append(result.Config.Conditions, replyPromptCondition{ID: item.ID, Type: item.Type, Content: item.Content})
-		}
-	}
-	return result
 }
 
 // conditionsForTool 让模型输入和成功回执共用同一套八字段，数据库身份、去重、归档均由程序管理。
@@ -191,16 +140,20 @@ func promptMessages(messages []cloud.AutoReplyMessage) []replyPromptMessage {
 	return result
 }
 
-// initialToolMessages 构造稳定 system 消息和独立动态 user 消息。
+// initialToolMessages 先发送规则和独立岗位资料，再发送本轮候选人数据。
 func initialToolMessages(input ReplyContext) ([]ai.ToolMessage, error) {
 	basedOnMessage, found := findBasedOnMessage(input.Messages, input.BasedOnMessageKey)
 	if !found {
 		return nil, fmt.Errorf("本轮最新候选人消息没有在聊天上下文里找到，自动回复没有继续")
 	}
+	position, err := PositionPromptJSON(input.Position)
+	if err != nil {
+		return nil, fmt.Errorf("整理自动回复岗位资料失败：%w", err)
+	}
 	dynamic, err := json.Marshal(replyPromptInput{
 		EditableGoalIDs: editableGoalIDs(input.ConfirmationItems), NewEvidenceFollowupAllowed: input.ConditionsOnly && input.AllowGoalFollowup,
 		KnownQuestions: input.KnownQuestions, PhoneContact: input.PhoneContact, NativeInfoRequests: input.NativeInfoRequests, InfoContact: input.InfoContact,
-		Position: positionForPrompt(input.Position), Conversation: replyPromptConversation{Status: input.Conversation.Status, InfoRequests: input.Conversation.InfoRequests},
+		Conversation:   replyPromptConversation{Status: input.Conversation.Status, InfoRequests: input.Conversation.InfoRequests},
 		CandidateState: input.CandidateState, Messages: promptMessages(replyHistoryWithoutPending(input)),
 		ConfirmationItems: conditionsForTool(input.ConfirmationItems), AskHistory: askHistoryForPrompt(input.ConfirmationItems), PendingMessages: promptMessages(input.PendingMessages),
 		Resume: resumeForTool(input.Resume), BasedOnMessageKey: firstNonEmpty(basedOnMessage.PlatformMessageID, basedOnMessage.Fingerprint, basedOnMessage.ID),
@@ -209,7 +162,7 @@ func initialToolMessages(input ReplyContext) ([]ai.ToolMessage, error) {
 		return nil, fmt.Errorf("整理自动回复动态上下文失败：%w", err)
 	}
 	result := []ai.ToolMessage{
-		{Role: "system", Content: firstNonEmpty(input.Position.Config.Prompts.Dialogue, autoReplySystemPrompt) + "\n\n" + autoReplyToolContract},
+		{Role: "system", Content: ReplyFactRules + "\n\n" + firstNonEmpty(input.Position.Config.Prompts.Dialogue, autoReplySystemPrompt) + "\n\n" + autoReplyToolContract},
 	}
 	if !input.ConditionsOnly && input.PrioritizeResume {
 		result[0].Content += "\n附件由程序按岗位话术和聊天记录统一索要。在线资料可能不完整，不能当作收到附件。你先回答有依据的问题，不要自己拼接索要话术，不要因为在线资料不全就拒绝候选人。需要 HR 补充时直接转人工。"
@@ -233,7 +186,7 @@ func initialToolMessages(input ReplyContext) ([]ai.ToolMessage, error) {
 	if input.MessageFollowup {
 		result = append(result, ai.ToolMessage{Role: "system", Content: "本轮普通答复已实际发送，候选人的新消息已经回答。现在单独检查还有什么需要确认：尤其检查当前岗位说明中安排沟通、电话或面试前需要了解的事项，不能因为HR必要条件已满足就略过这些沟通任务。已有简历或聊天明确回答的直接更新目标；确实缺少且尚未问过的信息，应新增或维护AI沟通目标，再准备最多一条confirmation。没有需要确认的事项则finish_review。不补答历史、不再问已问未答的问题、不编造招聘门槛。当前岗位和公司正文是唯一招聘事实源，旧聊天、目标正文和目标证据只能作历史参考，不能恢复已修改或删除的事实。"})
 	}
-	return append(result, ai.ToolMessage{Role: "user", Content: string(dynamic)}), nil
+	return append(result, ai.ToolMessage{Role: "user", Content: position}, ai.ToolMessage{Role: "user", Content: string(dynamic)}), nil
 }
 
 // editableGoalIDs 单独告知模型哪些目标可改写或删除，避免把权限元数据照抄进写工具参数。

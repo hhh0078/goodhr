@@ -256,18 +256,18 @@ func TestPersonalAttributeMismatchNeedsHR(t *testing.T) {
 	}
 }
 
-// TestOnlineProfilePromptBudgetKeepsOneCopy 验证在线原文进入模型时受限且不重复，不会裁剪或清空服务器保存的原件。
+// TestOnlineProfilePromptBudgetKeepsOneCopy 验证在线原文完整进入模型且不重复，不会裁剪或清空服务器保存的原件。
 func TestOnlineProfilePromptBudgetKeepsOneCopy(t *testing.T) {
 	input := proposalState().input
 	raw := strings.Repeat("明确在线资料；", 4000)
 	input.CandidateState.Candidate = &cloud.AutoReplyStoredCandidate{RawText: raw, BasicInfo: raw, OnlineProfile: &cloud.AutoReplyOnlineProfileState{SourceKey: "proof", Profile: model.AutoReplyOnlineProfile{RawText: raw}}}
-	bounded, err := boundedReplyContext(input)
+	bounded, err := prepareReplyContext(input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	candidate := bounded.CandidateState.Candidate
-	if len([]rune(candidate.OnlineProfile.Profile.RawText)) != 12000 || candidate.RawText != "" || candidate.BasicInfo != "" {
-		t.Fatal("在线正文未压缩或重复送入模型")
+	if candidate.OnlineProfile.Profile.RawText != raw || candidate.RawText != "" || candidate.BasicInfo != "" {
+		t.Fatal("在线正文不完整或重复送入模型")
 	}
 	if input.CandidateState.Candidate.RawText != raw || input.CandidateState.Candidate.OnlineProfile.Profile.RawText != raw {
 		t.Fatal("模型压缩修改了服务器原件")

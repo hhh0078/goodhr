@@ -194,7 +194,7 @@ func (r *AIResponder) Reply(ctx context.Context, input ReplyContext) (ReplyDecis
 	if strings.TrimSpace(input.Conversation.ID) == "" || strings.TrimSpace(input.BasedOnMessageKey) == "" {
 		return ReplyDecision{}, fmt.Errorf("自动回复 AI 缺少会话或候选人消息编号")
 	}
-	input, err := boundedReplyContext(input)
+	input, err := prepareReplyContext(input)
 	if err != nil {
 		return ReplyDecision{}, err
 	}
@@ -229,10 +229,6 @@ func (r *AIResponder) Reply(ctx context.Context, input ReplyContext) (ReplyDecis
 	argumentRepairs := 0
 	protocolRepairs := 0
 	for round := 1; ; round++ {
-		encodedContext, encodeErr := json.Marshal(messages)
-		if encodeErr != nil || len(encodedContext) > maxReplyContextBytes {
-			return ReplyDecision{}, r.failRun(input, run, assistantMessages, totalTokens, "AI_CONTEXT_LIMIT", fmt.Errorf("本轮模型上下文已达到预算，请人工处理"))
-		}
 		r.report(input, "loading", "ai", fmt.Sprintf("AI 正在分析第%d轮", round), false)
 		billingCtx := shared.WithAIBilling(ctx, r.Logger, input.TaskID, input.Position.Position.ID, input.PageSnapshot.CandidateName, fmt.Sprintf("自动回复 AI 第%d轮", round))
 		result, chatErr := r.AI.ChatWithTools(billingCtx, input.AIConfig, ai.ToolChatRequest{

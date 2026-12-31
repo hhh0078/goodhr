@@ -334,9 +334,14 @@ func (s *AIWalletService) CompatibleChat(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusPaymentRequired, timeAwareBalanceMessage(s.wallet, email, "余额有点紧张啦，先充一点我再继续干活。"))
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxAICompatibleBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxAICompatibleBodyBytes+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "failed read ai request")
+		return
+	}
+	// 超出网关传输上限时整单拒绝，不能把截断的对话转发给模型。
+	if len(body) > maxAICompatibleBodyBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "本次 AI 请求超过 8 MB，未发送给模型，请分开处理。")
 		return
 	}
 	var cfg builtinAIConfig

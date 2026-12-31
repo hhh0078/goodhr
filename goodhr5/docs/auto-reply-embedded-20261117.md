@@ -20,3 +20,13 @@
 - 现有云端编排测试通过；前端1366px和390px验证实际错误显示、恢复后可开启；既有账号确认启动回归通过。
 - Windows amd64、macOS arm64/amd64的本地入口及Linux amd64/arm64后端编译通过。公共入口无系统调用，本地执行和安装代码未更改；未进行Windows安装或新的Mac安装测试。
 - 正式发布仍走不可变候选、隔离数据库验收、完整回退验证和激活流程。真实招聘账号收发未验证，不以模拟测试代替真实发送验收。
+
+## 自动回复和测试回答的输入
+
+两条路径通过 `cloudruntime/reply_prompt.go` 和 `internal/flow/auto_reply/position_prompt.go` 共用岗位资料和事实核对规则。固定规则在前，独立的岗位消息包含公司名称、公开联系方式、地址、简介、补充信息、完整岗位 JD、已核实问答、生效话术及启用的待确认点。候选人和当前对话单独放在后面。同岗位连续请求可复用相同前缀。每次都从当前资料重新生成，不缓存回复正文。
+
+试答使用表单传来的 JD、公司、问答及 AI 备注，未随试答提交的话术和待确认点读取保存版本。试答只生成文字，不执行招聘动作。模拟出题仍只用原有公开字段。正式回复的工具权限、人工接管和证据检查保持原样。
+
+云端不再按 6000 字、80 条消息或 128 KiB 裁剪对话。保留原有公开字段过滤、隐藏历史己方正文和相同简历去重。表单校验、设备同步范围和模型上下文限制独立生效。内置 AI 网关对超过原有 8 MiB 传输上限的请求整单返回 413，避免转发残缺内容。
+
+`TestReplyPreviewMatchesAgentSnapshot` 在独立测试库逐字比对试答和正式岗位消息。`TestReplyStablePrefixAcrossCandidates`、`TestReplyContextKeepsHistoryAndPendingBatch` 和 `TestAIResponderRepairsArgumentsAndKeepsPromptBoundary` 分别覆盖换人、长历史、长简历与多轮工具纠错。以上为云端通用逻辑，没有操作系统分支。Windows x64、macOS arm64 和 amd64 仅做入口编译回归，无需更换本地程序。

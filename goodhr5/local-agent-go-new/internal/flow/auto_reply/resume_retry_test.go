@@ -191,7 +191,7 @@ func TestResumeFailureAnswersThenRecoversWithoutNewMessage(t *testing.T) {
 // TestConditionsOnlyRejectsSendingAndUnparsedResume 验证补审不向模型暴露发送工具，也不信任未结构化的候选人字段。
 func TestConditionsOnlyRejectsSendingAndUnparsedResume(t *testing.T) {
 	input := ReplyContext{ConditionsOnly: true, BasedOnMessageKey: "question", Messages: []cloud.AutoReplyMessage{{PlatformMessageID: "question", Direction: "candidate", TextContent: "工作地点？"}}, CandidateState: cloud.AutoReplyCandidateState{Candidate: &cloud.AutoReplyStoredCandidate{RawText: "五年教学经验"}}}
-	bounded, err := boundedReplyContext(input)
+	bounded, err := prepareReplyContext(input)
 	if err != nil || len(bounded.PendingMessages) != 0 {
 		t.Fatalf("补审把历史问题重新当作待答：%+v %v", bounded.PendingMessages, err)
 	}

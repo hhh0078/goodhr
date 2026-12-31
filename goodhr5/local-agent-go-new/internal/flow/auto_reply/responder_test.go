@@ -231,6 +231,8 @@ func TestAIResponderRepairsArgumentsAndKeepsPromptBoundary(t *testing.T) {
 
 	responder := &AIResponder{AI: newAIClient(), Cloud: cloud.New(server.URL)}
 	input := responderInput(server.URL)
+	// 让真实 HTTP 请求和参数修正的第二轮都超过旧的 128 KiB 限制。
+	input.Resume = &model.AutoReplyResumeBundle{OnlineResumeText: strings.Repeat("完整简历", 12000) + "在线简历末尾"}
 	decision, err := responder.Reply(context.Background(), input)
 	if err != nil {
 		t.Fatalf("Reply() error = %v", err)
@@ -255,19 +257,22 @@ func TestAIResponderRepairsArgumentsAndKeepsPromptBoundary(t *testing.T) {
 	if err = json.Unmarshal(state.aiRequests[0], &firstRequest); err != nil {
 		t.Fatal(err)
 	}
-	if len(firstRequest.Messages) < 2 || strings.Contains(firstRequest.Messages[0].Content, "AI应用开发工程师") {
+	if len(firstRequest.Messages) != 3 || strings.Contains(firstRequest.Messages[0].Content, "AI应用开发工程师") {
 		t.Fatalf("system 消息混入动态岗位：%+v", firstRequest.Messages)
 	}
-	if strings.Contains(firstRequest.Messages[1].Content, input.Position.Position.Name) || !strings.Contains(firstRequest.Messages[1].Content, input.Position.Config.PositionDescription) || !strings.Contains(firstRequest.Messages[1].Content, "薪资是多少") {
+	if strings.Contains(firstRequest.Messages[1].Content, input.Position.Position.Name) || !strings.Contains(firstRequest.Messages[1].Content, input.Position.Config.PositionDescription) || strings.Contains(firstRequest.Messages[1].Content, "薪资是多少") || !strings.Contains(firstRequest.Messages[2].Content, "薪资是多少") {
 		t.Fatalf("user 消息缺少动态上下文：%s", firstRequest.Messages[1].Content)
 	}
 	var dynamic replyPromptInput
-	if err = json.Unmarshal([]byte(firstRequest.Messages[1].Content), &dynamic); err != nil {
+	if err = json.Unmarshal([]byte(firstRequest.Messages[2].Content), &dynamic); err != nil {
 		t.Fatalf("动态上下文无法解析：%v", err)
 	}
 	if len(dynamic.PendingMessages) != 1 || dynamic.PendingMessages[0].TextContent != "薪资是多少" ||
 		dynamic.PendingMessages[0].SourceRef != dynamic.BasedOnMessageKey || dynamic.BasedOnMessageKey != input.BasedOnMessageKey {
 		t.Fatalf("本轮唯一消息没有按来源键定位：%+v", dynamic.PendingMessages)
+	}
+	if dynamic.Resume == nil || dynamic.Resume.OnlineResumeText != input.Resume.OnlineResumeText || !strings.Contains(string(state.aiRequests[1]), "在线简历末尾") {
+		t.Fatal("首轮或工具修正时遗漏了简历末尾")
 	}
 	if state.toolCalls[1].Status != "failed" || state.toolCalls[1].ErrorCode != "INVALID_TOOL_ARGUMENTS" {
 		t.Fatalf("first tool finish = %+v", state.toolCalls[1])
@@ -847,7 +852,7 @@ func TestModelHTTPUsesWritableConditionFields(t *testing.T) {
 	if err = json.Unmarshal(state.aiRequests[1], &request); err != nil {
 		t.Fatal(err)
 	}
-	var seenUser, seenReceipt bool
+	var seenPosition, seenUser, seenReceipt bool
 	for _, msg := range request.Messages {
 		if msg.Role != "user" && msg.Role != "tool" {
 			continue
@@ -860,16 +865,23 @@ func TestModelHTTPUsesWritableConditionFields(t *testing.T) {
 		switch msg.Role {
 		case "user":
 			var body struct {
-				Position replyPromptPosition               `json:"position"`
+				Position *replyPromptPosition              `json:"position"`
 				Items    []map[string]any                  `json:"confirmation_items"`
 				History  map[string]confirmationAskHistory `json:"confirmation_ask_history"`
 			}
 			if err = json.Unmarshal([]byte(msg.Content), &body); err != nil {
 				t.Fatal(err)
 			}
-			c := body.Position.Config.Conditions
+			if body.Position != nil {
+				c := body.Position.Config.Conditions
+				if seenPosition || seenUser || len(c) != 1 || c[0].ID != "location" || body.Items != nil || body.History != nil {
+					t.Fatal("固定岗位条件错误或混入候选人数据")
+				}
+				seenPosition = true
+				continue
+			}
 			h := body.History["item"]
-			if len(c) != 1 || c[0].ID != "location" || len(body.Items) != 1 || len(body.Items[0]) != 8 || body.Items[0]["id"] != "item" || h.AskCount != 2 || h.LastAskedAt == nil || !h.LastAskedAt.Equal(asked) {
+			if !seenPosition || len(body.Items) != 1 || len(body.Items[0]) != 8 || body.Items[0]["id"] != "item" || h.AskCount != 2 || h.LastAskedAt == nil || !h.LastAskedAt.Equal(asked) {
 				t.Fatalf("确认项、条件或只读追问记录错误：%+v", body)
 			}
 			seenUser = true
@@ -886,7 +898,7 @@ func TestModelHTTPUsesWritableConditionFields(t *testing.T) {
 			seenReceipt = true
 		}
 	}
-	if !seenUser || !seenReceipt {
+	if !seenPosition || !seenUser || !seenReceipt {
 		t.Fatal("缺少动态上下文或实际工具回执")
 	}
 	var args confirmationToolArgs

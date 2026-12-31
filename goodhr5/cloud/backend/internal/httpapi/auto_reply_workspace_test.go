@@ -11,6 +11,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"goodhr5/local-agent-go-new/cloudruntime"
 )
 
 // runReplyAction 用合成登录身份访问指定处理器，不连接招聘浏览器或第三方服务。
@@ -84,12 +87,14 @@ func TestReplyCustomLimit(t *testing.T) {
 	if err != nil || saved.FAQ["custom:需要自备电脑吗？"] != "公司提供电脑" {
 		t.Fatal("保存话术丢失已填问答", err)
 	}
-	saved.PositionDescription = strings.Repeat("岗", 6000)
-	if _, err = f.store.SavePositionAutoReplyConfig(ctx, email, saved, saved.Version); err == nil || !strings.Contains(err.Error(), "6000") {
-		t.Fatal("过长的说明截掉了问答", err)
+	saved.PositionDescription = strings.Repeat("岗", 20000)
+	saved, err = f.store.SavePositionAutoReplyConfig(ctx, email, saved, saved.Version)
+	if err != nil || saved.forAgent().PositionDescription != withReplyAnswers(strings.Repeat("岗", 20000), answers) {
+		t.Fatal("长岗位说明没有完整保留末尾的问答", err)
 	}
-	if validateCustomFAQSize(saved.PositionDescription, answers, "岗位") == nil || validateCustomFAQSize(saved.PositionDescription, map[string]string{"rest": "休一天", "custom:空题": ""}, "岗位") != nil {
-		t.Fatal("长度校验影响了原有岗位")
+	saved.PositionDescription += "超"
+	if _, err = f.store.SavePositionAutoReplyConfig(ctx, email, saved, saved.Version); err == nil {
+		t.Fatal("原有岗位说明填写上限失效")
 	}
 }
 
@@ -214,16 +219,15 @@ func TestReplyWorkspacePreview(t *testing.T) {
 		b, _ := io.ReadAll(req.Body)
 		var payload struct{ Messages []AIMsg }
 		var question struct {
-			Public   json.RawMessage    `json:"本岗位公开资料"`
 			History  []replyPreviewTurn `json:"前几轮模拟问答"`
 			Question string             `json:"候选人提问"`
 		}
-		if json.Unmarshal(b, &payload) != nil || len(payload.Messages) != 2 ||
-			json.Unmarshal([]byte(payload.Messages[1].Content), &question) != nil ||
+		if json.Unmarshal(b, &payload) != nil || len(payload.Messages) != 3 ||
+			json.Unmarshal([]byte(payload.Messages[2].Content), &question) != nil ||
 			question.Question != "休几天？" || len(question.History) != 1 || question.History[0].Answer != "只是假设" {
 			t.Fatal("本轮提问和之前的模拟对话应单独传入")
 		}
-		public := string(question.Public)
+		public := payload.Messages[1].Content
 		if !strings.Contains(public, "提供班车吗") || !strings.Contains(public, "地铁口接送") || strings.Contains(public, "带宠物") || !strings.Contains(public, "周末双休") || !strings.Contains(public, "原有岗位职责") ||
 			strings.Contains(public, "只是假设") || strings.Contains(public, "休几天？") {
 			t.Error("岗位事实应包含公开说明与非空问答，不包含模拟对话")
@@ -241,6 +245,79 @@ func TestReplyWorkspacePreview(t *testing.T) {
 	cfg, err := f.store.GetPositionAutoReplyConfig(context.Background(), f.tenant, f.pos)
 	if err != nil || calls != 1 || len(cfg.FAQ) != 0 || cfg.Version != 1 {
 		t.Fatal("试答影响真实配置", calls, cfg.Version, err)
+	}
+}
+
+// TestReplyPreviewMatchesAgentSnapshot 对照真实岗位快照和试答请求，覆盖长正文、已保存问答、公开联系方式及显式清空。
+func TestReplyPreviewMatchesAgentSnapshot(t *testing.T) {
+	f, s, machine := newQuestionMailFixture(t)
+	const email = "fact-hr@example.test"
+	s.subscriptions.(*MemorySubscriptionStore).items[email] = Subscription{MemberType: memberTypePlus, ExpiresAt: time.Now().Add(time.Hour)}
+	jd := strings.Repeat("岗", 19996) + "岗位末尾"
+	overview := strings.Repeat("公", 9996) + "公司末尾"
+	extra := strings.Repeat("补", 9996) + "补充末尾"
+	if _, err := f.db.Exec(`UPDATE tenant_company_profiles SET overview=$2,extra_info=$3,contact='recruit@example.test' WHERE id=$1`, f.company, overview, extra); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE position_auto_reply_configs SET position_description=$2,faq_answers='{"custom:有班车吗？":"园区东门发车"}',ai_note='称呼用亲' WHERE position_id=$1`, f.pos, jd); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/api/auto-reply/agent/positions/"+f.pos+"/snapshot", nil)
+	req.Header.Set("Authorization", "Bearer rollout-web-token")
+	req.Header.Set("X-GoodHR-Machine-ID", machine)
+	w := httptest.NewRecorder()
+	s.Agent(w, req)
+	if w.Code != 200 {
+		t.Fatalf("真实快照读取失败：%d %s", w.Code, w.Body.String())
+	}
+	fixed, err := cloudruntime.ReplyPositionPrompt(w.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{jd, overview, extra, "园区东门发车", "验收公司", "recruit@example.test", "request_resume"} {
+		if !strings.Contains(fixed, want) {
+			t.Fatal("岗位快照缺少当前正文、问答、话术或公开公司资料")
+		}
+	}
+	for _, private := range []string{f.tenant, f.pos, f.company, f.user, "称呼用亲", "开发工程师"} {
+		if strings.Contains(fixed, private) {
+			t.Fatal("内部字段混入了对外资料")
+		}
+	}
+	store := NewMemoryAIConfigStore()
+	if _, err = store.SaveUserConfig(email, AIConfig{Enabled: true, BaseURL: "https://ai.example.test", APIKey: "example", Model: "mock"}); err != nil {
+		t.Fatal(err)
+	}
+	s.ai = NewAIConfigService(s.auth, store, s.systemConfigs)
+	calls := 0
+	s.ai.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var payload struct {
+			Messages []AIMsg
+			Tools    json.RawMessage
+		}
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil || len(payload.Messages) != 3 || payload.Tools != nil {
+			t.Fatal("试答应仅包含三段文字", err)
+		}
+		system, job, turn := payload.Messages[0].Content, payload.Messages[1].Content, payload.Messages[2].Content
+		if !strings.HasPrefix(system, cloudruntime.ReplyFactRules) || !strings.Contains(system, "称呼用亲") || !strings.Contains(turn, "几点发车") || strings.Contains(turn, "岗位末尾") {
+			t.Fatal("共同规则、备注或提问位置错误")
+		}
+		if calls == 0 && job != fixed {
+			t.Fatal("相同岗位的试答和正式快照未使用完全相同的资料")
+		}
+		if calls == 1 && (strings.Contains(job, "园区东门发车") || !strings.Contains(job, jd)) {
+			t.Fatal("显式清空的问答仍进入试答，或岗位原文丢失")
+		}
+		calls++
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"我确认一下。"}}]}`))}, nil
+	})
+	path := "/api/auto-reply/positions/" + f.pos + "/preview"
+	body := map[string]any{"question": "几点发车？", "version": 1, "company_profile_id": f.company}
+	runReplyAction(t, s.Position, "POST", path, body, 200)
+	body["faq_answers"] = map[string]string{}
+	runReplyAction(t, s.Position, "POST", path, body, 200)
+	if calls != 2 {
+		t.Fatalf("收到%d次试答请求", calls)
 	}
 }
 

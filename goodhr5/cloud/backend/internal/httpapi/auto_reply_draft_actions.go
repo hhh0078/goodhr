@@ -60,9 +60,6 @@ func (d *replyDraftSession) apply(raw string) (replyDraftPlan, error) {
 		if err := validateReplyAnswers(j.FAQ); err != nil {
 			return p, err
 		}
-		if err := validateCustomFAQSize(j.Settings.Description, j.FAQ, j.Name); err != nil {
-			return p, err
-		}
 		// 执行完同一轮的全部指令再移除，避免后面的条件序号发生变化。
 		j.Settings.Conditions = slices.DeleteFunc(j.Settings.Conditions, func(c PositionReplyCondition) bool { return c.Type == deletedDraftCondition })
 		item := j.Settings.config(j.ID, "draft", j.Company, j.Enabled)
