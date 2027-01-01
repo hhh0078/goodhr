@@ -136,9 +136,9 @@ const commonQuestions = [
 
 /** HomePage 输出新版官网首页。 */
 export default async function HomePage() {
-  const { greetingLimit, signupBonus } = await getPublicPricing();
+  const { greetingLimit, signupTrialDays } = await getPublicPricing();
   const freeMessage = greetingLimit ? `免费版每天可打 ${greetingLimit} 个招呼` : "免费体验关键词筛选和自动打招呼";
-  const bonus = signupBonus ? `注册即送 ${signupBonus} 元 AI 余额` : "注册免费试用";
+  const bonus = signupTrialDays ? `注册即送 ${signupTrialDays} 天体验套餐` : "注册免费试用";
   const faqs = commonQuestions.map(item => item.question === "GoodHR 可以免费试用吗？"
     ? { ...item, answer: `${item.answer}${freeMessage}，所有岗位和平台共用，每天北京时间零点重置。只在启动时检查，已开始的任务可以跑完。会员有效或 AI 余额超过 5 元，打招呼不限次数。` }
     : item);

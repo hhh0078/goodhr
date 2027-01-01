@@ -121,7 +121,7 @@ export default function RecruitmentGuidePage({ guide }: { guide: RecruitmentGuid
             </nav>
           </section>
           <section className="platform-guide-start" aria-labelledby="guide-start">
-            <div><h2 id="guide-start">先从一个岗位开始，少做一点重复工作</h2><p>注册即送体验金额。先免费试用，满意再充值。</p></div>
+            <div><h2 id="guide-start">先从一个岗位开始，少做一点重复工作</h2><p>新用户注册即送 2 天体验套餐，用得顺手再订阅。</p></div>
             <Link className="recruitment-guide-button" href="/download">下载免费试用 <span aria-hidden="true">→</span></Link>
           </section>
         </> : null}

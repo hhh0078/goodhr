@@ -29,7 +29,6 @@ const (
 	defaultBuiltinAIBaseURL      = "https://goodhr.58it.cn/api/ai-compatible/v1/chat/completions"
 	legacyBuiltinAIBaseURL       = "https://goodhr.transit.ai.58it.cn/api/ai-compatible/v1/chat/completions"
 	defaultBuiltinAIModel        = "qwen3.7-plus"
-	defaultSignupBonusCents      = 70
 	defaultAIRechargeAmountCents = 1000
 	aiWalletUnitsPerYuan         = 10000
 	aiWalletUnitsPerCent         = 100
@@ -90,13 +89,12 @@ type AIWalletStore interface {
 
 // builtinAIConfig 表示 system.app_config 中的内置 AI 配置。
 type builtinAIConfig struct {
-	Fallback         *BuiltinAIFallbackConfig `json:"fallback,omitempty"`
-	PublicBaseURL    string                   `json:"public_base_url"`
-	UpstreamBaseURL  string                   `json:"upstream_base_url"`
-	UpstreamAPIKey   string                   `json:"upstream_api_key"`
-	DefaultModel     string                   `json:"default_model"`
-	SignupBonusCents int                      `json:"signup_bonus_cents"`
-	Models           []builtinAIModel         `json:"models"`
+	Fallback        *BuiltinAIFallbackConfig `json:"fallback,omitempty"`
+	PublicBaseURL   string                   `json:"public_base_url"`
+	UpstreamBaseURL string                   `json:"upstream_base_url"`
+	UpstreamAPIKey  string                   `json:"upstream_api_key"`
+	DefaultModel    string                   `json:"default_model"`
+	Models          []builtinAIModel         `json:"models"`
 }
 
 // builtinAIModel 表示一个可用的内置 AI 模型和计费价格。
@@ -613,24 +611,10 @@ func (s *AIWalletService) ConfigureUserBuiltinAI(email string) (AIConfig, error)
 	if memory, ok := s.wallet.(*MemoryAIWalletStore); ok {
 		memory.BindAIKey(apiKey, email)
 	}
-	if !hasConfig {
-		bonus := cfg.SignupBonusCents
-		if bonus <= 0 {
-			bonus = defaultSignupBonusCents
-		}
-		if _, err := s.wallet.AdjustBalance(AIWalletRecord{
-			UserEmail:   email,
-			ChangeUnits: centsToAIUnits(bonus),
-			Category:    "signup_bonus",
-			Reason:      "注册赠送内置AI余额",
-		}); err != nil {
-			return AIConfig{}, err
-		}
-	}
 	return saved, nil
 }
 
-// EnsureUserDefaultAI 确保用户有默认内置 AI 配置，并在首次初始化时赠送余额。
+// EnsureUserDefaultAI 确保用户有默认内置 AI 配置，注册赠礼只在创建账号时发放。
 func (s *AIWalletService) EnsureUserDefaultAI(email string) error {
 	if s == nil || s.aiConfigs == nil || s.wallet == nil {
 		return nil
@@ -661,17 +645,7 @@ func (s *AIWalletService) EnsureUserDefaultAI(email string) error {
 	if memory, ok := s.wallet.(*MemoryAIWalletStore); ok {
 		memory.BindAIKey(apiKey, email)
 	}
-	bonus := cfg.SignupBonusCents
-	if bonus <= 0 {
-		bonus = defaultSignupBonusCents
-	}
-	_, err = s.wallet.AdjustBalance(AIWalletRecord{
-		UserEmail:   email,
-		ChangeUnits: centsToAIUnits(bonus),
-		Category:    "signup_bonus",
-		Reason:      "注册赠送内置AI余额",
-	})
-	return err
+	return nil
 }
 
 // loadBuiltinAIConfig 从 system.app_config 读取内置 AI 配置。
@@ -693,9 +667,8 @@ func builtinAIPublicURL(value string) string {
 // loadBuiltinAIConfig 读取公共系统配置，并统一使用有效模型列表的第一项作为默认模型。
 func loadBuiltinAIConfig(systemConfigs SystemConfigStore) (builtinAIConfig, error) {
 	cfg := builtinAIConfig{
-		PublicBaseURL:    builtinAIPublicURL(defaultBuiltinAIBaseURL),
-		DefaultModel:     defaultBuiltinAIModel,
-		SignupBonusCents: defaultSignupBonusCents,
+		PublicBaseURL: builtinAIPublicURL(defaultBuiltinAIBaseURL),
+		DefaultModel:  defaultBuiltinAIModel,
 		Models: []builtinAIModel{{
 			ID:                    defaultBuiltinAIModel,
 			Name:                  "通义千问 Plus",
@@ -756,9 +729,6 @@ func parseBuiltinAIConfig(cfg builtinAIConfig, value string) (builtinAIConfig, e
 	cfg.DefaultModel = strings.TrimSpace(cfg.DefaultModel)
 	if cfg.DefaultModel == "" {
 		cfg.DefaultModel = defaultBuiltinAIModel
-	}
-	if cfg.SignupBonusCents <= 0 {
-		cfg.SignupBonusCents = defaultSignupBonusCents
 	}
 	models := make([]builtinAIModel, 0, len(cfg.Models))
 	seen := make(map[string]bool, len(cfg.Models))

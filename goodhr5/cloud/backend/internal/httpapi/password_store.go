@@ -26,8 +26,9 @@ type PasswordStore interface {
 
 // MemoryPasswordStore 为无数据库的本地开发环境保存临时账号密码。
 type MemoryPasswordStore struct {
-	mu       sync.Mutex
-	accounts map[string]string
+	signupTrial *MemoryAITimeStore
+	mu          sync.Mutex
+	accounts    map[string]string
 }
 
 // NewMemoryPasswordStore 创建内存密码存储。
@@ -60,6 +61,9 @@ func (s *MemoryPasswordStore) CreateAccount(email string, passwordHash string) e
 	defer s.mu.Unlock()
 	if _, exists := s.accounts[email]; exists {
 		return ErrAccountAlreadyExists
+	}
+	if s.signupTrial != nil {
+		s.signupTrial.grantSignupTrial(email)
 	}
 	s.accounts[email] = passwordHash
 	return nil
@@ -96,7 +100,8 @@ func (s *MemoryPasswordStore) AddLegacyAccount(email string) {
 
 // PostgresPasswordStore 使用 users 表保存用户密码摘要。
 type PostgresPasswordStore struct {
-	db *sql.DB
+	signupTrial *PostgresAITimeStore
+	db          *sql.DB
 }
 
 // NewPostgresPasswordStore 创建 PostgreSQL 密码存储。
@@ -141,7 +146,12 @@ func (s *PostgresPasswordStore) PasswordHash(email string) (string, error) {
 func (s *PostgresPasswordStore) CreateAccount(email string, passwordHash string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO users (email, password_hash)
 		VALUES ($1, $2)
 		ON CONFLICT (email) DO NOTHING`, email, passwordHash)
@@ -155,7 +165,12 @@ func (s *PostgresPasswordStore) CreateAccount(email string, passwordHash string)
 	if rows == 0 {
 		return ErrAccountAlreadyExists
 	}
-	return nil
+	if s.signupTrial != nil {
+		if err := s.signupTrial.grantSignupTrial(ctx, tx, email); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SavePasswordHash 保存 PostgreSQL 账号的密码摘要，同时创建尚不存在的账号。

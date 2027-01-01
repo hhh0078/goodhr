@@ -52,8 +52,9 @@ func TestRegisterOnlyNewAccount(t *testing.T) {
 	}
 	subscription, err := server.auth.subscriptions.UserSubscription(email)
 	if err != nil || subscription.ExpiresAt.After(time.Now()) {
-		t.Fatal("registration with zero gift days must not create active trial")
+		t.Fatal("注册不应额外开启旧版会员")
 	}
+	checkSignupTrial(t, server.aiWallet.wallet, email)
 	inviter, err := server.auth.invitations.InviterEmailByInvitee(email)
 	if err != nil || inviter != "registration-inviter@example.com" {
 		t.Fatal("registration did not preserve invitation initialization")

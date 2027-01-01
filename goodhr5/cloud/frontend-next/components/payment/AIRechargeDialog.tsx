@@ -49,7 +49,7 @@ export default function AIRechargeDialog({
   return (
     <AdminDialog
       open={open}
-      title="购买套餐 / 充值"
+      title="订阅套餐，不限招呼数量，不限Tokens"
       maxWidth="xs"
       cancelText="先等等"
       confirmText="去支付"
@@ -102,10 +102,6 @@ export default function AIRechargeDialog({
         </div>
         */}
         <div>
-          <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
-            <Typography.Text>订阅套餐</Typography.Text>
-            {timePlans.length > 0 && <span className={styles.allowance}>额度无限</span>}
-          </Flex>
           {timePlans.length ? (
             <Radio.Group aria-label="订阅套餐" className="goodhr-choice-grid goodhr-choice-compact goodhr-time-plans"
               value={balanceSelected ? "" : selectedPlan} disabled={loading || plansLoading}

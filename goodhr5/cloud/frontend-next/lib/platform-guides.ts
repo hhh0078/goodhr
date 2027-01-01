@@ -8,13 +8,13 @@ export type PlatformGuide = RecruitmentGuide & { slug: string; platformId: strin
 export const ACCOUNT_SUPPORT_NOTICE = "我们无法保证招聘账号始终不受平台限制。GoodHR 有百人微信交流群，发现异常情况后，会通过群消息和软件内提醒及时同步。遇到异常请先暂停任务，查看提醒，也可以联系作者进群反馈。";
 
 const limits = [
-  { title: "先免费试用，满意再充值", text: "注册即送体验金额，最低1元起充，无需购买会员。AI 按所选模型的实际用量扣余额，费用随模型和简历内容变化，先用一个岗位试试。" },
+  { title: "先免费试用，满意再订阅", text: "新用户注册即送 2 天体验套餐。先用一个岗位试试 AI 筛选和自动打招呼，用得顺手再选套餐。" },
   { title: "账号安全不打包票，异常及时提醒", text: ACCOUNT_SUPPORT_NOTICE },
   { title: "已开放的功能，和你说明白", text: `本地程序负责筛选与打招呼，浏览器插件负责手动确认并导入简历，两者分别使用。${AUTO_REPLY_RELEASE_NOTICE}` },
 ];
 const commonFAQs = [
   { question: "Windows 和 Mac 都能用吗？", answer: "GoodHR 提供 Windows 和 macOS 本地程序，Mac 包含 Apple 芯片与 Intel 芯片版本。请从下载页选择适合电脑的版本，按安装说明完成准备。招聘任务需要本地程序和招聘浏览器保持运行。" },
-  { question: "怎么收费，可以先免费试用吗？", answer: "可以。注册即送体验金额，先免费试用，满意再充值，最低1元起充。无需购买会员；AI 消耗取决于所选模型与简历内容，具体价格在产品内查看。" },
+  { question: "怎么收费，可以先免费试用吗？", answer: "可以。新用户注册即送 2 天体验套餐，试用后可以按招聘周期选择套餐。" },
   { question: "使用工具能保证招聘账号安全吗？", answer: ACCOUNT_SUPPORT_NOTICE },
   { question: "自动打招呼后，可以继续 AI 自动回复吗？", answer: `自动打招呼是筛选后主动发起沟通，自动回复是收到候选人消息后继续对话。${AUTO_REPLY_RELEASE_NOTICE}请继续人工处理候选人的回复。` },
 ];

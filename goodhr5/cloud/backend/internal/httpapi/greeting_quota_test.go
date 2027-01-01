@@ -69,6 +69,7 @@ func TestGreetingSubscriptionAndBalance(t *testing.T) {
 	s := mustNewServer(t)
 	routes := s.Routes()
 	email := "quota-legacy@example.com"
+	s.auth.passwords.(*MemoryPasswordStore).AddLegacyAccount(email)
 	token := loginForTest(t, routes, email)
 	service := s.positionExecution
 	if _, err := service.subscriptions.AdjustSubscriptionDays(email, memberTypeMax, -100); err != nil {

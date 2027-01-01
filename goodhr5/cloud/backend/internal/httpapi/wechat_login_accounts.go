@@ -113,6 +113,9 @@ func (s *MemoryWechatFollowStore) ResolveWechatLogin(ctx context.Context, appID,
 	if err != nil {
 		return "", err
 	}
+	if s.signupTrial != nil {
+		s.signupTrial.grantSignupTrial(email)
+	}
 	s.loginIdentities[key] = email
 	s.bindings[email] = wechatCurrentBinding{appID: appID, openID: openID}
 	return email, nil
@@ -153,6 +156,11 @@ func (s *PostgresWechatFollowStore) ResolveWechatLogin(ctx context.Context, appI
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO users(email,wechat_app_id,wechat_openid,wechat_bound_at) VALUES($1,$2,$3,NOW())`, email, appID, openID); err != nil {
 			return "", err
+		}
+		if s.signupTrial != nil {
+			if err = s.signupTrial.grantSignupTrial(ctx, tx, email); err != nil {
+				return "", err
+			}
 		}
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO wechat_login_identities(app_id,openid_fingerprint,user_email) VALUES($1,$2,$3)

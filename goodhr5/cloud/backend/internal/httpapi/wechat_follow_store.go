@@ -79,6 +79,7 @@ type wechatCurrentBinding struct {
 
 // MemoryWechatFollowStore 用同一把锁保护关注、挑战和奖励，适合本地开发与单元测试。
 type MemoryWechatFollowStore struct {
+	signupTrial     *MemoryAITimeStore
 	mu              sync.Mutex
 	subscriptions   *MemorySubscriptionStore
 	pending         map[string]wechatPendingBinding

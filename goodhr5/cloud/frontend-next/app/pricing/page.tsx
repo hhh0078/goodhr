@@ -1,4 +1,4 @@
-/** 本文件按后台配置展示注册赠送的 AI 余额和当前在售的订阅套餐。 */
+/** 本文件按后台配置展示注册赠送的体验套餐和当前在售的订阅套餐。 */
 import ArrowRightOutlined from "@ant-design/icons/lib/icons/ArrowRightOutlined";
 import GiftOutlined from "@ant-design/icons/lib/icons/GiftOutlined";
 import FileSearchOutlined from "@ant-design/icons/lib/icons/FileSearchOutlined";
@@ -15,18 +15,18 @@ import { absoluteURL, createPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = createPageMetadata({
   title: "GoodHR 价格与订阅套餐 - 注册免费试用",
-  description: "查看 GoodHR 新用户注册赠送的 AI 余额、在售套餐价格和有效期。先试用 AI 简历筛选，再按招聘周期选择套餐。",
+  description: "查看 GoodHR 新用户注册赠送的体验套餐、在售套餐价格和有效期。先试用 AI 简历筛选，再按招聘周期选择套餐。",
   path: "/pricing",
   keywords: ["GoodHR价格", "招聘软件免费试用", "AI筛选简历费用", "GoodHR订阅套餐"],
 });
 
-/** PricingPage 使用本次读取的价格生成页面与搜索摘要，未读取到的金额不作承诺。 */
+/** PricingPage 使用本次读取的价格生成页面与搜索摘要，未读取到的赠礼不作承诺。 */
 export default async function PricingPage() {
-  const { plans, signupBonus, greetingLimit } = await getPublicPricing();
-  const title = signupBonus ? `注册即送 ${signupBonus} 元` : "注册免费试用";
+  const { plans, signupTrialDays, greetingLimit } = await getPublicPricing();
+  const title = signupTrialDays ? `注册即送 ${signupTrialDays} 天体验套餐` : "注册免费试用";
   const freeMessage = greetingLimit ? `每天可打 ${greetingLimit} 个招呼` : "每天可免费打招呼";
-  const description = signupBonus
-    ? "用赠送的 AI 余额试试简历筛选。用得顺手，再按招聘周期选套餐。"
+  const description = signupTrialDays
+    ? "体验期内打招呼不限次数。用得顺手，再按招聘周期选套餐。"
     : "先试试 AI 简历筛选，用得顺手再按招聘周期选套餐。";
   return <>
     <StructuredData data={{
@@ -45,7 +45,7 @@ export default async function PricingPage() {
         <header className="public-pricing-heading">
           <h1 className="public-text" id="pricing-plans">订阅套餐</h1>
           <div className="public-pricing-gift">
-            {signupBonus ? <span><GiftOutlined aria-hidden="true" /> 注册即送 <b>{signupBonus} 元</b> AI 余额</span> : null}
+            {signupTrialDays ? <span><GiftOutlined aria-hidden="true" /> 注册即送 <b>{signupTrialDays} 天</b> 体验套餐</span> : null}
             <Link href="/login">注册免费试用 <ArrowRightOutlined aria-hidden="true" /></Link>
           </div>
         </header>

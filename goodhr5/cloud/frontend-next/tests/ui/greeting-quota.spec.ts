@@ -36,7 +36,7 @@ for (const width of [1440, 390]) {
     await start.click();
     await exhausted.getByRole("button",{name:"订阅或充值"}).click();
     await expect(exhausted).toBeHidden();
-    await expect(page.getByText("购买套餐 / 充值",{exact:true})).toBeVisible();
+    await expect(page.getByText("订阅套餐，不限招呼数量，不限Tokens",{exact:true})).toBeVisible();
     expect(state.writes).toEqual([]);
     expect(state.errors).toEqual([]);
   });

@@ -274,7 +274,7 @@ func TestTransitAIRequestDoesNotNestRetries(t *testing.T) {
 	}
 }
 
-// TestBuiltinAIUserInitializationAndSwitchUseFirstModel 验证初始化和切回内置均选首项，保留现有外部配置和赠送幂等性。
+// TestBuiltinAIUserInitializationAndSwitchUseFirstModel 验证初始化和切回内置均选首项，保留现有外部配置且不因切换而发放注册赠礼。
 func TestBuiltinAIUserInitializationAndSwitchUseFirstModel(t *testing.T) {
 	t.Setenv("GOODHR_PUBLIC_BASE_URL", "https://goodhr.example.com")
 	systemConfigs := NewMemorySystemConfigStore()
@@ -292,6 +292,9 @@ func TestBuiltinAIUserInitializationAndSwitchUseFirstModel(t *testing.T) {
 		t.Fatalf("initial config = %+v, err = %v", config, err)
 	}
 	balance, _ := wallet.BalanceUnits(email)
+	if balance != 0 {
+		t.Fatalf("初始化 AI 不能赠送按量余额: %d", balance)
+	}
 	if err := service.EnsureUserDefaultAI(email); err != nil {
 		t.Fatal(err)
 	}

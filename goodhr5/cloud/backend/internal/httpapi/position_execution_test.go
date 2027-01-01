@@ -101,7 +101,7 @@ func TestPositionStartRejectsInsufficientAIBalance(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = wallet.AdjustBalance(AIWalletRecord{
-		UserEmail: email, ChangeUnits: -balance, Category: "test", Reason: "测试清空余额",
+		UserEmail: email, ChangeUnits: -balance, Category: "admin_adjust", Reason: "测试清空当前套餐余额",
 	}); err != nil {
 		t.Fatal(err)
 	}

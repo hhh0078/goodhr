@@ -28,14 +28,15 @@ func TestPublicAppConfigHidesBuiltinAISecrets(t *testing.T) {
 	}
 	var payload struct {
 		Config struct {
-			Version string         `json:"local_agent_version"`
-			Builtin map[string]any `json:"builtin_ai"`
+			TrialDays int            `json:"signup_trial_days"`
+			Version   string         `json:"local_agent_version"`
+			Builtin   map[string]any `json:"builtin_ai"`
 		} `json:"config"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Config.Version != "6" || len(payload.Config.Builtin) != 4 || payload.Config.Builtin["default_model"] != "test-model" {
+	if payload.Config.Version != "6" || payload.Config.TrialDays != 2 || len(payload.Config.Builtin) != 3 || payload.Config.Builtin["signup_bonus_cents"] != nil || payload.Config.Builtin["default_model"] != "test-model" {
 		t.Fatalf("公开展示字段不完整: %+v", payload.Config)
 	}
 	stored, err := server.systemConfigs.Get("system.app_config")

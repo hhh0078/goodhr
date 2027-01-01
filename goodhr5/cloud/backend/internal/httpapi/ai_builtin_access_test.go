@@ -47,6 +47,8 @@ func TestPositionStartBuiltinAndBalanceBoundary(t *testing.T) {
 			server := mustNewServer(t)
 			routes := server.Routes()
 			email := "builtin-start-" + tc.name + "@example.com"
+			// 此用例验证个人余额门槛，使用没有新人套餐的已有账号。
+			server.auth.passwords.(*MemoryPasswordStore).AddLegacyAccount(email)
 			token := loginForTest(t, routes, email)
 			bindPositionDeviceForTest(t, routes, token)
 			positionID := createPositionWithConfigForTest(t, routes, token, "历史关键词岗位", `{"mode_default":"keyword","detail_mode":"dom"}`)

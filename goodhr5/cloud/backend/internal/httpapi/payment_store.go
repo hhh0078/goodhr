@@ -325,7 +325,7 @@ func (s *PostgresPaymentStore) ListByUser(email string) ([]PaymentOrder, error) 
 			amount_cents, bonus_amount_cents, payment_provider,
 			trade_no, status, paid_at, expired_at, notify_data::text, created_at, updated_at
 		FROM payment_orders
-		WHERE user_email=$1
+		WHERE user_email=$1 AND order_type IS DISTINCT FROM 'signup_trial'
 		ORDER BY created_at DESC
 		`, email)
 	if err != nil {
@@ -343,6 +343,7 @@ func (s *PostgresPaymentStore) ListAll() ([]PaymentOrder, error) {
 			amount_cents, bonus_amount_cents, payment_provider,
 			trade_no, status, paid_at, expired_at, notify_data::text, created_at, updated_at
 		FROM payment_orders
+		WHERE order_type IS DISTINCT FROM 'signup_trial'
 		ORDER BY created_at DESC
 		LIMIT 500
 		`)

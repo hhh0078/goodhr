@@ -97,17 +97,17 @@ async function readPricingData(path: "/api/payment/time-plans" | "/api/system/ap
   }
 }
 
-/** getPublicPricing 复用支付和注册的配置，只给官网返回在售套餐与有效的注册赠送金额。 */
+/** getPublicPricing 复用支付和注册的配置，只给官网返回在售套餐与有效的注册体验天数。 */
 export async function getPublicPricing() {
   const [timePlans, app] = await Promise.all([
     readPricingData("/api/payment/time-plans"),
     readPricingData("/api/system/app-config"),
   ]);
-  const cents = app?.config?.builtin_ai?.signup_bonus_cents;
+  const days = app?.config?.signup_trial_days;
   return {
     plans: publicTimePlans(timePlans?.plans),
     greetingLimit: validGreetingLimit(app?.config?.free_daily_greet_limit) ? Number(app.config.free_daily_greet_limit) : null,
-    signupBonus: Number.isSafeInteger(cents) && cents > 0 ? (cents / 100).toFixed(2) : null,
+    signupTrialDays: Number.isSafeInteger(days) && days > 0 ? days : null,
   };
 }
 

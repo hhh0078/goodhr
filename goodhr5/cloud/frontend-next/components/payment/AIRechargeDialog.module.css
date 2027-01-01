@@ -1,5 +1,5 @@
 /* 本文件只负责购买弹框的纵向套餐卡片和支付按钮，选中态跟随后台主题。 */
-.allowance, .daily, .discount {
+.daily, .discount {
   color: var(--goodhr-text-secondary);
   font-size: 12px;
 }

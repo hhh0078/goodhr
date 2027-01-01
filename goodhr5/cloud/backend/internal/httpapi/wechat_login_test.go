@@ -87,6 +87,7 @@ func TestWechatLoginSignedCallback(t *testing.T) {
 			if !isWechatAccount(email) || user["display_name"] != "微信用户" {
 				t.Fatal(user)
 			}
+			trial := checkSignupTrial(t, s.aiWallet.wallet, email)
 			me := wechatTestRequest(s.Routes(), http.MethodGet, "/api/auth/me", token, "")
 			if me.Code != http.StatusOK || !strings.Contains(me.Body.String(), `"requires_password_setup":false`) {
 				t.Fatal(me.Body.String())
@@ -101,6 +102,9 @@ func TestWechatLoginSignedCallback(t *testing.T) {
 			again := pollWechatLoginForTest(t, s, ticket2, false)
 			if again["user"].(map[string]any)["email"] != email {
 				t.Fatal("重复登录创建了新账号")
+			}
+			if again := checkSignupTrial(t, s.aiWallet.wallet, email); again != trial {
+				t.Fatal("微信重复登录重新发放套餐")
 			}
 		})
 	}

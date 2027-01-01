@@ -117,12 +117,19 @@ func NewServer() (*Server, error) {
 		articleStore = NewPostgresArticleStore(db)
 	}
 	aiConfigStore := newModelRestrictedAIConfigStore(config.AIConfigStore(db), systemConfigStore)
+	passwordStore := config.PasswordStore(db)
 	aiWalletStore := config.AIWalletStore(db)
 	if wallet, ok := aiWalletStore.(*MemoryAIWalletStore); ok {
-		wallet.timePackages = NewMemoryAITimeStore(wallet)
+		trial := NewMemoryAITimeStore(wallet)
+		wallet.timePackages = trial
+		passwordStore.(*MemoryPasswordStore).signupTrial = trial
+		wechatFollowStore.(*MemoryWechatFollowStore).signupTrial = trial
 	}
 	if wallet, ok := aiWalletStore.(*PostgresAIWalletStore); ok {
-		wallet.timePackages = NewPostgresAITimeStore(db)
+		trial := NewPostgresAITimeStore(db)
+		wallet.timePackages = trial
+		passwordStore.(*PostgresPasswordStore).signupTrial = trial
+		wechatFollowStore.(*PostgresWechatFollowStore).signupTrial = trial
 		wallet.accountCache = newAIAccountCache(config)
 	}
 	if memory, ok := subscriptionStore.(*MemorySubscriptionStore); ok {
@@ -130,7 +137,7 @@ func NewServer() (*Server, error) {
 	}
 	aiWalletService := NewAIWalletService(nil, aiWalletStore, aiConfigStore, systemConfigStore)
 	aiConfigStore.cooldown = &aiWalletService.primaryCooldown
-	auth := NewAuthService(authStore, config.PasswordStore(db), mailer, exposeDebugCode, tenantStore, invitationStore, subscriptionStore, systemConfigStore, config.UserActivityStore(db), aiWalletService, config.SuperAdmins, config.UniversalLoginCodeOffsetMin)
+	auth := NewAuthService(authStore, passwordStore, mailer, exposeDebugCode, tenantStore, invitationStore, subscriptionStore, systemConfigStore, config.UserActivityStore(db), aiWalletService, config.SuperAdmins, config.UniversalLoginCodeOffsetMin)
 	auth.wechatFollowStore = wechatFollowStore
 	aiWalletService.auth = auth
 	agentWS := NewAgentWSHub(auth)
@@ -608,9 +615,10 @@ func (s *Server) GetAppConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	// 公开接口仅保留内置 AI 的展示字段，防止上游密钥或后续新增内部配置泄露。
 	if appConfig, ok := value.(map[string]any); ok {
+		appConfig["signup_trial_days"] = signupTrialDays
 		if builtinAI, ok := appConfig["builtin_ai"].(map[string]any); ok {
 			publicBuiltinAI := make(map[string]any)
-			for _, key := range []string{"public_base_url", "default_model", "signup_bonus_cents", "models"} {
+			for _, key := range []string{"public_base_url", "default_model", "models"} {
 				if field, exists := builtinAI[key]; exists {
 					publicBuiltinAI[key] = field
 				}

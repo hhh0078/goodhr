@@ -25,7 +25,7 @@ for (const width of [1366, 390]) {
     await expect(balance).toBeVisible();
     await expect(balance).toHaveText("余额 ￥12");
     await balance.click();
-    const dialog = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
+    const dialog = page.getByRole("dialog", { name: "订阅套餐，不限招呼数量，不限Tokens", exact: true });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText(/当前余额不足|套餐可用额度不足/)).toHaveCount(0);
     await expect(dialog.getByText(models[0].name, { exact: true })).toBeVisible();
@@ -122,7 +122,7 @@ for (const width of [1366, 390]) for (const entry of ["岗位", "自动回复"])
     await page.getByTestId("auto-reply-global").click();
     await page.getByRole("region", { name: "自动回复工作台", exact: true }).getByRole("button", { name: "开始自动回复", exact: true }).click();
   }
-  const recharge = page.getByRole("dialog", { name: "购买套餐 / 充值", exact: true });
+  const recharge = page.getByRole("dialog", { name: "订阅套餐，不限招呼数量，不限Tokens", exact: true });
   const notice = recharge.getByRole("alert").filter({ hasText: "当前余额不足 0.1 元，请充值余额或订阅后再试。" });
   await expect(notice).toBeVisible();
   await expect(notice).toHaveClass(/ant-typography-danger/);

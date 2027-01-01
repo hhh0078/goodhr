@@ -557,7 +557,7 @@ async function runHeavyChecks(baseURL = "http://127.0.0.1:5190") {
     checks.push("模型选择正确提交");
     await page.getByRole("button", { name: /^充\s*值$/ }).click();
     const recharge = page.getByRole("dialog", {
-      name: "购买套餐 / 充值",
+      name: "订阅套餐，不限招呼数量，不限Tokens",
       exact: true,
     });
     await expectVisible(recharge, "充值弹框打开");

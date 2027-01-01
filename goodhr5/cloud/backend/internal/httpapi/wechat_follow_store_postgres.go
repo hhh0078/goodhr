@@ -14,7 +14,8 @@ import (
 
 // PostgresWechatFollowStore 共享云端用户表，只在当前绑定中保留原始 OpenID。
 type PostgresWechatFollowStore struct {
-	db *sql.DB
+	signupTrial *PostgresAITimeStore
+	db          *sql.DB
 }
 
 // NewPostgresWechatFollowStore 创建生产公众号存储，迁移由现有启动入口统一执行。
