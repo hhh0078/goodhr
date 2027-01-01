@@ -13,11 +13,11 @@ func checkSignupTrial(t *testing.T, wallet AIWalletStore, email string) AITimeAc
 	t.Helper()
 	now := time.Now()
 	a, err := timeStoreOf(wallet).Current(email, now)
-	if err != nil || a.PlanID != "signup_trial" || !a.active(now) || a.BalanceUnits != 9990000 ||
+	if err != nil || a.PlanID != "signup_trial" || !a.active(now) || a.BalanceUnits != 99_990_000 ||
 		a.ExpiresAt.After(now.Add(48*time.Hour)) || a.ExpiresAt.Before(now.Add(48*time.Hour-time.Minute)) {
 		t.Fatalf("注册权益不对: %+v %v", a, err)
 	}
-	if got, err := wallet.BalanceUnits(email); err != nil || got != 9990000 {
+	if got, err := wallet.BalanceUnits(email); err != nil || got != 99_990_000 {
 		t.Fatalf("当前套餐额度不对: %d %v", got, err)
 	}
 	if got, err := balanceForFunding(wallet, email, aiUsageFunding{}); err != nil || got != 0 {

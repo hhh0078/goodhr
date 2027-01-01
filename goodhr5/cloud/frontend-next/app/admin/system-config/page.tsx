@@ -355,7 +355,7 @@ export default function SystemConfigPage() {
                     style={{ marginBottom: 16 }}
                   />
                 ) : null}
-                {activeKey === "system.ai_time_plans" ? <Alert type="info" showIcon style={{ marginBottom: 12 }} title="价格 price_cents、额度 balance_cents 均填分；天数 duration_days。默认额度99900分（999元），续费补足、到期清零。新价格只影响新订单。" /> : null}
+                {activeKey === "system.ai_time_plans" ? <Alert type="info" showIcon style={{ marginBottom: 12 }} title="价格 price_cents、额度 balance_cents 均填分；天数 duration_days。省略 balance_cents 时默认 999900 分（9,999 元），续费补足、到期清零。修改价格或额度只影响新订单。" /> : null}
                 {activeKey === "system.subscription_plans" ? (
                   <Alert
                     type={"info"}

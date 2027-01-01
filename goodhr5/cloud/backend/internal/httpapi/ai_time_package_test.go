@@ -161,6 +161,8 @@ func TestAITimePaymentSnapshotAndRetry(t *testing.T) {
 	server := mustNewServer(t)
 	routes := server.Routes()
 	email := "time-payment@example.com"
+	// 使用无赠送的老账号，确保付款入账金额确实来自下单快照。
+	server.auth.passwords.(*MemoryPasswordStore).AddLegacyAccount(email)
 	token := loginForTest(t, routes, email)
 	provider := &fakeWechatPaymentProvider{}
 	server.payments.providers = map[string]PaymentProvider{provider.Name(): provider}

@@ -44,6 +44,7 @@ AI_URL_RULES = {
 
 
 TIME_CONFIG_MIGRATIONS = {
+    "0145_ai_time_default_balance.sql": "43c8af2c586cff0e48b5f5a9088b3528ca01354b7c4d5af683f54e112112125b",
     "0137_daily_greeting_quota.sql": "c8c0bdf5ec324f8b7e8a9bce5002d68981b68c1cf888ccc2ff7ef1d289819ce9",
     "0129_ai_time_packages.sql": "c8763619efe9a5567b9cfa0974af57a2388c97b2aa2bff3581c2189e08ab5cea",
     "0130_zero_registration_trial.sql": "d877dfb0905bea1f535eb5c75fd89e5034c4c294e923776c943c5d9e36783858",
@@ -52,12 +53,13 @@ TIME_CONFIG_MIGRATIONS = {
 
 
 def verify_time_config_upgrade(before, after, migrations, start, end):
-    """逐行核对固定套餐种子、注册赠送归零及新订单调价，旧权益、额度和其他配置全部保留。"""
+    """逐行核对套餐初始化、注册赠送归零及新订单的价格和额度调整，保留旧权益和其他配置。"""
     old = keyed_rows(before, "config_key") if before else {}
     new = keyed_rows(after, "config_key") if after else {}
     seed = "0129_ai_time_packages.sql" in migrations
     trial = "0130_zero_registration_trial.sql" in migrations
     pricing = "0131_ai_time_package_prices.sql" in migrations
+    allowance = "0145_ai_time_default_balance.sql" in migrations
     greeting = "0137_daily_greeting_quota.sql" in migrations
     prices = {"monthly": 6900, "quarterly": 17900, "yearly": 54900}
     additions = {"system.ai_time_plans"} if seed and "system.ai_time_plans" not in old else set()
@@ -74,6 +76,11 @@ def verify_time_config_upgrade(before, after, migrations, start, end):
             for plan in expected["config_value"]:
                 if isinstance(plan, dict) and plan.get("id") in prices:
                     plan["price_cents"] = prices[plan["id"]]
+        if allowance and key == "system.ai_time_plans" and isinstance(row.get("config_value"), list):
+            for plan in expected["config_value"]:
+                if (isinstance(plan, dict) and plan.get("id") in ("2day", "monthly", "quarterly", "yearly")
+                        and plan.get("balance_cents") == 99900):
+                    plan["balance_cents"] = 999900
         require(same_ai_config_value(new[key], expected), "套餐迁移改变了其他配置字段或原更新时间")
     if additions:
         from decimal import ROUND_HALF_UP
@@ -88,7 +95,7 @@ def verify_time_config_upgrade(before, after, migrations, start, end):
             return int((value * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
         monthly, yearly = price("plus", 4000), price("max", 34000)
         expected = [{"id": key, "name": name, "duration_days": days, "price_cents": amount,
-                     "balance_cents": 99900, "enabled": True}
+                     "balance_cents": 999900 if allowance else 99900, "enabled": True}
                     for key, name, days, amount in (("monthly", "包月套餐", 30, monthly),
                                                    ("quarterly", "季度套餐", 90, monthly * 3),
                                                    ("yearly", "包年套餐", 365, yearly))]
@@ -106,7 +113,8 @@ def verify_time_config_upgrade(before, after, migrations, start, end):
         in_window(row["updated_at"], start, end)
     return {"migrations": {name: TIME_CONFIG_MIGRATIONS[name] for name in migrations},
             "exact_config_changes_verified": True, "legacy_member_and_wallet_data_preserved": True,
-            "allowed_data_changes": (["system.app_config.free_daily_greet_limit缺省值改为50"] if greeting else []) + (["新增system.ai_time_plans"] if seed else []) + (["system.onboarding_config.trial_days=0"] if trial else []) + (["system.ai_time_plans月季年价格=6900/17900/54900分"] if pricing else [])}
+            "allowed_data_changes": (["system.app_config.free_daily_greet_limit缺省值改为50"] if greeting else []) + (["新增system.ai_time_plans"] if seed else []) + (["system.onboarding_config.trial_days=0"] if trial else []) + (["system.ai_time_plans月季年价格=6900/17900/54900分"] if pricing else [])
+            + (["标准时间套餐默认额度从99900分调整为999900分"] if allowance else [])}
 
 
 def same_ai_config_value(before, after):

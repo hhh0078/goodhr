@@ -91,6 +91,7 @@ async function mockRecharge(page: Page, options: { trial?: boolean; noActivities
       };
     } else if (path === "/api/admin/system/configs/") data = { configs: [
       { config_key: "system.app_config", config_value: JSON.stringify(state.appConfig), enabled: true },
+      { config_key: "system.ai_time_plans", config_value: '[{"id":"monthly","name":"包月套餐","duration_days":30,"price_cents":6900,"balance_cents":999900,"enabled":true}]', enabled: true },
       { config_key: "system.wechat_official_account", config_value: '{"enabled":false}', enabled: true },
     ] };
     else if (path === "/api/admin/system/configs/system.app_config" && method === "PUT") state.appConfig = JSON.parse(body.config_value);
@@ -436,5 +437,22 @@ for (const width of [1366, 390]) {
     await expect(check).toBeChecked();
     expect(state.calls.some(call => call.path === "/api/payment/time-plan")).toBe(false);
     expect(state.errors).toEqual([]);
+  });
+}
+
+for (const width of [1366, 390]) {
+  test(`后台套餐额度单位和默认值 ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 880 });
+    await mockRecharge(page);
+    await page.goto(`${previewOrigin}/admin/system-config`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("tab", { name: "订阅支付", exact: true }).click();
+    if (width > 600) {
+      await page.getByRole("menuitem", { name: /AI 时间套餐/ }).click();
+    } else {
+      await page.getByRole("combobox", { name: "选择配置" }).click();
+      await page.locator(".ant-select-item-option").filter({ hasText: "AI 时间套餐" }).click();
+    }
+    await expect(page.getByText(/省略 balance_cents 时默认 999900 分（9,999 元）/)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`plan-${width}.png`), animations: "disabled" });
   });
 }

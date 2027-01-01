@@ -12,7 +12,11 @@ import (
 	"time"
 )
 
-const aiTimePlansKey = "system.ai_time_plans"
+const (
+	aiTimePlansKey = "system.ai_time_plans"
+	// 默认套餐额度单位为分，独立于实付价格和个人余额。
+	defaultAITimeBalanceCents = 999_900
+)
 
 // AITimePlan 表示按后台价格购买的使用期限，余额单位为分，不作为可退款本金。
 type AITimePlan struct {
@@ -225,6 +229,29 @@ func loadAITimePlans(store SystemConfigStore) ([]AITimePlan, error) {
 		return []AITimePlan{}, nil
 	}
 	return parseAITimePlans(cfg.ConfigValue)
+}
+
+// prepareAITimePlans 只在后台保存时为省略额度的套餐补默认值，保留自定义额度和其他扩展字段。
+func prepareAITimePlans(raw string) (string, error) {
+	var plans []map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &plans) == nil && len(plans) <= 20 {
+		changed := false
+		for _, plan := range plans {
+			if plan != nil && plan["balance_cents"] == nil {
+				plan["balance_cents"] = json.RawMessage(fmt.Sprint(defaultAITimeBalanceCents))
+				changed = true
+			}
+		}
+		if changed {
+			value, err := json.Marshal(plans)
+			if err != nil {
+				return "", err
+			}
+			raw = string(value)
+		}
+	}
+	_, err := parseAITimePlans(raw)
+	return raw, err
 }
 
 // parseAITimePlans 校验价格、天数和额度边界，避免空套餐或溢出进入支付和钱包。

@@ -929,7 +929,8 @@ func (s *Server) UpdateAdminPlatformConfig(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if configKey == aiTimePlansKey {
-		if _, err := parseAITimePlans(string(raw)); err != nil {
+		raw, err = prepareAITimePlans(raw)
+		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}

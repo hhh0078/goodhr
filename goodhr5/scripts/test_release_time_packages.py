@@ -1,4 +1,4 @@
-"""文件作用：验证套餐升级只允许固定套餐种子及注册赠送归零，其他配置和历史数据必须保留。"""
+"""文件作用：验证套餐升级只允许既定的套餐、价格、额度和注册赠送变化，其他配置和历史数据必须保留。"""
 import copy
 import hashlib
 from pathlib import Path
@@ -25,9 +25,14 @@ class TimePackageReleaseTests(unittest.TestCase):
         after.append({"id": "11111111-1111-4111-8111-111111111111", "config_key": "system.ai_time_plans",
                       "config_value": plans, "description": "AI时间套餐：价格、天数和独立可用额度（金额单位分）",
                       "enabled": True, "created_at": "2026-11-27T00:30:00Z", "updated_at": "2026-11-27T00:30:00Z"})
-        migrations = [name for name in TIME_CONFIG_MIGRATIONS if not name.startswith("0131_")]
+        migrations = [name for name in TIME_CONFIG_MIGRATIONS if not name.startswith(("0131_", "0145_"))]
         result = verify_time_config_upgrade(before, after, migrations, "2026-11-27T00:00:00Z", "2026-11-27T01:00:00Z")
         self.assertTrue(result["exact_config_changes_verified"])
+        # 从旧库连续升级到最新版本时，种子套餐需同时套用之后的调价和额度调整。
+        latest = copy.deepcopy(after)
+        for plan, price in zip(latest[-1]["config_value"], (6900, 17900, 54900)):
+            plan.update(price_cents=price, balance_cents=999900)
+        verify_time_config_upgrade(before, latest, sorted(TIME_CONFIG_MIGRATIONS), "2026-11-27T00:00:00Z", "2026-11-27T01:00:00Z")
         bad = copy.deepcopy(after)
         bad[-1]["config_value"][0]["price_cents"] = 1
         with self.assertRaises(CutoverError):
@@ -73,6 +78,23 @@ class TimePackageReleaseTests(unittest.TestCase):
         broken[0]["updated_at"] = "changed"
         with self.assertRaises(CutoverError):
             verify_time_config_upgrade(before, broken, migrations, "a", "b")
+
+    def test_only_standard_allowances_change(self):
+        """只允许调整四档旧默认额度，拒绝误改历史配置、价格和不同目标额度。"""
+        before = [{"config_key": "system.ai_time_plans", "updated_at": "keep", "config_value": [
+            {"id": key, "balance_cents": amount, "price_cents": 590, "extra": True}
+            for key, amount in (("2day", 99900), ("monthly", 99900), ("quarterly", 99900), ("yearly", 99900),
+                                ("custom", 99900), ("monthly", 12345))]}]
+        after = copy.deepcopy(before)
+        for plan in after[0]["config_value"][:4]:
+            plan["balance_cents"] = 999900
+        migration = ["0145_ai_time_default_balance.sql"]
+        verify_time_config_upgrade(before, after, migration, "", "")
+        for i, field in ((0, "price_cents"), (1, "balance_cents"), (4, "balance_cents"), (5, "balance_cents")):
+            broken = copy.deepcopy(after)
+            broken[0]["config_value"][i][field] = 1
+            with self.assertRaises(CutoverError):
+                verify_time_config_upgrade(before, broken, migration, "", "")
 
     def test_frozen_sql(self):
         """数据变化例外只适用于本次实际审查的精确SQL。"""

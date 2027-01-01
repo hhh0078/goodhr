@@ -7,16 +7,13 @@ import (
 	"time"
 )
 
-const (
-	signupTrialDays  = 2
-	signupTrialCents = 99900
-)
+const signupTrialDays = 2
 
 // newSignupTrial 固定注册当时的权益，不受在售套餐改价、下架或旧赠送配置影响。
 func newSignupTrial(id, email string, now time.Time) (AITimeAccount, AIWalletRecord) {
 	account := AITimeAccount{
 		ID: id, UserEmail: email, PlanID: "signup_trial", PlanName: "新人体验套餐",
-		ExpiresAt: now.Add(signupTrialDays * 24 * time.Hour), BalanceUnits: centsToAIUnits(signupTrialCents),
+		ExpiresAt: now.Add(signupTrialDays * 24 * time.Hour), BalanceUnits: centsToAIUnits(defaultAITimeBalanceCents),
 	}
 	record := AIWalletRecord{Category: "time_package_grant", ChangeUnits: account.BalanceUnits, Reason: "新用户注册赠送 2 天体验套餐"}
 	return account, record
